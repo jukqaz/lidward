@@ -22,13 +22,16 @@ final class SettingsWindow: NSWindow, NSWindowDelegate {
         collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         delegate = self
         tabs.onChange = { [weak self] pane in
+            guard let self else { return }
+            title = pane.title
             // Building the window also selects a pane.
-            guard let self, isVisible else { return }
+            guard isVisible else { return }
             UserDefaults.standard.set(pane.rawValue, forKey: Self.lastPane)
             onPaneChange?(pane)
         }
         let last = UserDefaults.standard.string(forKey: Self.lastPane).flatMap(SettingsPane.init)
         tabs.selectedTabViewItemIndex = last.flatMap(SettingsPane.allCases.firstIndex) ?? 0
+        title = tabs.pane.title
         center()
     }
 

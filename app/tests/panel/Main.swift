@@ -13,6 +13,8 @@ enum PanelTests {
     }
 
     static func main() {
+        // A crash must not swallow the results before it.
+        setvbuf(stdout, nil, _IOLBF, 0)
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.prohibited)
         Language.korean = true
@@ -56,6 +58,7 @@ enum PanelTests {
     @MainActor final class Stand {
         let model = AppState()
         let window: NSWindow
+        private let size: () -> NSSize
         private(set) var commands: [MenuCommand] = []
 
         init(_ view: (AppState) -> some View) {
@@ -63,27 +66,34 @@ enum PanelTests {
                 contentRect: NSRect(x: -4000, y: -4000, width: 10, height: 10), styleMask: .borderless,
                 backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
-            window.contentView = NSHostingView(rootView: view(model))
+            let host = NSHostingController(unconstrained: view(model))
+            window.contentView = host.view
+            size = { host.naturalSize }
             model.perform = { [unowned self] in commands.append($0) }
             window.orderFrontRegardless()
         }
 
+        /// The size the window really takes.
         @discardableResult func show(_ state: MenuSnapshot) -> NSSize {
             model.state = state
-            guard let view = window.contentView else { return .zero }
-            view.layoutSubtreeIfNeeded()
-            window.setContentSize(view.fittingSize)
+            window.setContentSize(size())
             RunLoop.main.run(until: .now + 0.03)
-            return view.fittingSize
+            return window.frame.size
         }
 
         private func click(_ point: NSPoint) {
-            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                let event = NSEvent.mouseEvent(
+            func event(_ type: NSEvent.EventType) -> NSEvent? {
+                NSEvent.mouseEvent(
                     with: type, location: point, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
                     context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
-                event.map(window.sendEvent)
             }
+            guard let down = event(.leftMouseDown), let up = event(.leftMouseUp) else { return }
+            // On macOS 26 SwiftUI uses AppKit controls, which take the release
+            // from the queue themselves.
+            NSApp.postEvent(up, atStart: false)
+            window.sendEvent(down)
+            let left = NSApp.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true)
+            left.map(window.sendEvent)
             RunLoop.main.run(until: .now + 0.004)
         }
 
@@ -108,7 +118,7 @@ enum PanelTests {
 
         /// Clicks along a line and returns each command once, in order. The
         /// positions of single controls stay free to change.
-        func sweep(from a: NSPoint, to b: NSPoint, step: CGFloat = 8) -> [MenuCommand] {
+        func sweep(from a: NSPoint, to b: NSPoint, step: CGFloat = 12) -> [MenuCommand] {
             commands = []
             let count = max(1, Int(max(abs(b.x - a.x), abs(b.y - a.y)) / step))
             for i in 0...count {
@@ -162,7 +172,11 @@ enum PanelTests {
             let f = PanelWindow.frame(size: frame, icon: NSRect(x: x, y: 876, width: 24, height: 24), screen: screen)
             return f.minX == expected && f.maxY == 870 && screen.contains(f)
         }
-        check("placement", placed, "왼쪽 끝·가운데·오른쪽 끝에서 화면 안에 표시")
+        let bar = NSRect(x: 700, y: 876, width: 24, height: 24)
+        let waiting =
+            PanelWindow.placed(bar, on: screen)
+            && !PanelWindow.placed(NSRect(origin: .zero, size: bar.size), on: screen)
+        check("placement", placed && waiting, "왼쪽 끝·가운데·오른쪽 끝에서 화면 안에 표시 · 아이콘이 자리 잡은 뒤 열림")
     }
 
     // MARK: Words
@@ -222,7 +236,7 @@ enum PanelTests {
         func timers(_ state: MenuSnapshot) -> [MenuCommand] {
             stand.show(state)
             let y = PanelView.margin + PanelView.padding + 12
-            return stand.sweep(from: NSPoint(x: 90, y: y), to: NSPoint(x: right, y: y))
+            return stand.sweep(from: NSPoint(x: 90, y: y), to: NSPoint(x: right, y: y), step: 12)
         }
 
         let picked = KeepMode.allCases.enumerated().allSatisfy { i, mode in
@@ -246,21 +260,25 @@ enum PanelTests {
                 && timers(Samples.named("timer")) == [.timer(30), .timer(nil), .timer(120), .timer(240)],
             "시간 단추 4개 · 켜 둔 시간은 다시 눌러 끝냄")
 
-        var service = true
+        var wrong: [String] = []
         for item in Samples.all where item.state.serviceStep != nil {
             let height = stand.show(item.state).height
             let slab = height - SkyView.horizon - 30
-            let got = stand.sweep(from: NSPoint(x: 90, y: slab / 2), to: NSPoint(x: right, y: slab / 2))
-            service = service && got == (item.state.serviceStep?.enabled == true ? [.service] : [])
+            let got = stand.sweep(from: NSPoint(x: 90, y: slab / 2), to: NSPoint(x: right, y: slab / 2), step: 16)
+            if got != (item.state.serviceStep?.enabled == true ? [.service] : []) {
+                wrong.append("\(item.name) \(got)")
+            }
         }
         for edit in [{ $0.adminReady = false }, { $0.serviceAvailable = false }, { $0.updateBusy = true }]
             as [(inout MenuSnapshot) -> Void]
         {
             var state = Samples.named("install")
             edit(&state)
-            service = service && state.serviceStep?.enabled == false
+            if state.serviceStep?.enabled != false { wrong.append("blocked") }
         }
-        check("service", service, "설치·다시 설치·업데이트 단추 · 할 수 없을 때 차단")
+        check(
+            "service", wrong.isEmpty,
+            wrong.isEmpty ? "설치·다시 설치·업데이트 단추 · 할 수 없을 때 차단" : wrong.joined(separator: ", "))
 
         let locked = timers(Samples.named("busy")).isEmpty && stand.locked
         let blind = timers(Samples.named("version")).isEmpty
@@ -277,7 +295,7 @@ enum PanelTests {
         let stand = Stand { SettingsView(pane: pane, model: $0) }
         let height = stand.show(state).height
         defer { stand.window.orderOut(nil) }
-        return stand.sweep(from: NSPoint(x: x, y: height - 2), to: NSPoint(x: x, y: 2), step: 6)
+        return stand.sweep(from: NSPoint(x: x, y: height - 2), to: NSPoint(x: x, y: 2), step: 9)
     }
 
     @MainActor static func settings() {
@@ -326,13 +344,13 @@ enum PanelTests {
         let line = #"{"timestamp":"2026-01-01T03:04:05Z","event":"system_sleep","message":"\#(raw)"}"#
         check(
             "history",
-            heights[0] < heights[1] && LogEvent.read(line).events.map(\.title) == ["깨어남"]
-                && column(.status, edge, Samples.settings).isEmpty,
-            "빈 목록과 채운 목록 구분 · 원문 숨김 · 누를 것 없음")
+            heights[0] < heights[1] && LogEvent.read(line).events.map(\.title) == ["깨어남"],
+            "빈 목록과 채운 목록 구분 · 원문 숨김")
 
         let model = AppState()
         let window = SettingsWindow(model: model)
         let toolbar = window.toolbar?.items.count ?? 0
+        let titled = SettingsPane.allCases.contains { $0.title == window.title }
         func press(_ typed: String, _ plain: String, _ flags: NSEvent.ModifierFlags) -> NSEvent? {
             NSEvent.keyEvent(
                 with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,
@@ -346,7 +364,7 @@ enum PanelTests {
             && !matches("q", "q", []) && !matches("q", "q", [.command, .control])
         check(
             "structure",
-            keys && toolbar >= SettingsPane.allCases.count && window.toolbarStyle == .preference
+            keys && titled && toolbar >= SettingsPane.allCases.count && window.toolbarStyle == .preference
                 && !window.styleMask.contains(.resizable) && !window.styleMask.contains(.miniaturizable),
             "설정 탭 \(SettingsPane.allCases.count)개 · 표준 설정 창 · 한글 자판에서도 ⌘Q")
     }

@@ -24,7 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Opening the app again is the way in when the icon is hidden.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        settings.present()
+        perform(.settings)
         return false
     }
 
@@ -41,9 +41,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.changed = { [weak self] in self?.render($0) }
         model.start(inheriting: pending)
         // A first launch would otherwise look like nothing happened.
-        if !content.state.status.installed {
-            DispatchQueue.main.async { item.button.map(self.panel.present) }
+        if !content.state.status.installed { welcome() }
+    }
+
+    /// Opens the panel once the new icon is in the menu bar.
+    private func welcome(tries: Int = 20) {
+        guard let button = item?.button, !panel.isVisible else { return }
+        let bar = PanelWindow.iconWindow(of: button)
+        let ready = bar.map { PanelWindow.placed($0.frame, on: ($0.screen ?? .main)?.frame ?? .infinite) } ?? false
+        guard !ready, tries > 0 else {
+            panel.present(from: button)
+            return
         }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.welcome(tries: tries - 1) }
     }
 
     private func render(_ state: MenuSnapshot) {
