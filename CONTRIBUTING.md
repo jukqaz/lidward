@@ -26,7 +26,7 @@ python3 -B scripts/field-sim.py app/build/Lidward.app/Contents/MacOS/lidward-cli
 
 ## 화면 확인
 
-`sh app/build.sh --dev`는 [디자인 검사](docs/STYLE.md#디자인-검사)를 실행하고 `app/build/dev/design-score.md`에 결과를 기록한다. `sh app/tests/run.sh --panel`로 실제 패널과 메뉴에 모의 상태와 명령 기록기를 연결해 검사만 다시 실행할 수 있다. 두 명령 모두 설치판을 교체하지 않는다. 개발용 앱을 직접 실행하면 실제 서비스와 화면을 제어하므로 실기기 절차를 따른다.
+`sh app/build.sh --dev`는 [디자인 검사](docs/STYLE.md#디자인-검사)를 실행하고 `app/build/dev/design-score.md`에 결과를 기록한다. `sh app/tests/run.sh --panel`로 실제 패널과 설정 창에 모의 상태와 명령 기록기를 연결해 검사만 다시 실행할 수 있다. 두 명령 모두 설치판을 교체하지 않는다. 개발용 앱을 직접 실행하면 실제 서비스와 화면을 제어하므로 실기기 절차를 따른다.
 
 ## 장애 확인과 복구
 

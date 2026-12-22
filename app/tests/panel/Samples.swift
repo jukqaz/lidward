@@ -1,0 +1,168 @@
+// Sample states for the real panel and settings window.
+import AppKit
+
+enum Samples {
+    static let holding = DaemonStatus(
+        fresh: true, installed: true, phase: "holding", sleepDisabled: true, owned: true, power: "AC", battery: 80,
+        lidClosed: false, clamshellSleeps: true, displayHeld: true, displayRequested: true,
+        version: DaemonStatus.minimumServiceVersion, thermalPressure: 0)
+
+    static func snapshot(_ edit: (inout MenuSnapshot) -> Void = { _ in }) -> MenuSnapshot {
+        var s = MenuSnapshot(status: holding, idleMinutes: 5, login: true)
+        edit(&s)
+        return s
+    }
+
+    static func onBattery(_ s: inout MenuSnapshot) {
+        s.status.power = "battery"
+        s.status.discharging = true
+        s.status.battery = 64
+    }
+
+    static func released(_ s: inout MenuSnapshot) {
+        s.status.phase = "released"
+        s.status.sleepDisabled = false
+        s.status.owned = false
+        s.status.displayHeld = false
+        s.status.displayRequested = false
+    }
+
+    static func paused(_ phase: String, _ s: inout MenuSnapshot) {
+        onBattery(&s)
+        released(&s)
+        s.status.phase = phase
+        s.status.mode = .on
+        if phase == "battery-low" { s.status.battery = 19 }
+    }
+
+    static func timer(_ minutes: Int, picked: Int, _ s: inout MenuSnapshot) {
+        s.minutesLeft = minutes
+        s.timerMinutes = picked
+        s.status.until = Date(timeIntervalSinceNow: Double(minutes) * 60)
+    }
+
+    struct Item {
+        let name: String
+        let sky: MenuSnapshot.Sky
+        let glyph: MenuBarIcon.Glyph
+        let title: String
+        let note: String
+        let state: MenuSnapshot
+
+        init(
+            _ name: String, _ sky: MenuSnapshot.Sky, _ glyph: MenuBarIcon.Glyph, _ title: String, _ note: String,
+            _ edit: (inout MenuSnapshot) -> Void = { _ in }
+        ) {
+            (self.name, self.sky, self.glyph, self.title, self.note) = (name, sky, glyph, title, note)
+            state = Samples.snapshot(edit)
+        }
+    }
+
+    private static let (on, off) = ("절전 방지 켜짐", "절전 방지 꺼짐")
+    private static let wait = "잠시 기다려 주세요"
+    private static let password = "관리자 암호 한 번 입력"
+
+    /// Every state a person can meet, with what it must look like and say.
+    static let all: [Item] = [
+        Item("auto", .day, .on, on, "전원 연결 중"),
+        Item("auto-battery", .night, .off, off, "전원을 연결하면 켜짐") {
+            released(&$0)
+            onBattery(&$0)
+        },
+        Item("always", .day, .on, on, "전원을 빼도 켜짐") { $0.status.mode = .on },
+        Item("always-battery", .day, .on, on, "배터리 20%에서 중지") {
+            onBattery(&$0)
+            $0.status.mode = .on
+        },
+        Item("off", .night, .off, off, "덮으면 절전") {
+            released(&$0)
+            $0.status.mode = .off
+        },
+        Item("timer", .day, .on, on, "42분 남음 · 끝나면 자동") {
+            onBattery(&$0)
+            timer(42, picked: 60, &$0)
+        },
+        Item("timer-long", .day, .on, on, "3시간 58분 남음 · 끝나면 계속 켜기") {
+            timer(238, picked: 240, &$0)
+            $0.status.mode = .on
+        },
+        Item("timer-off", .day, .on, on, "2시간 남음 · 끝나면 꺼짐") {
+            timer(120, picked: 120, &$0)
+            $0.status.mode = .off
+        },
+        Item("heat", .cloudy, .alert, "과열로 중지됨", "식으면 다시 켜짐") { paused("thermal", &$0) },
+        Item("low", .cloudy, .alert, "배터리 부족", "전원을 연결하면 다시 켜짐") { paused("battery-low", &$0) },
+        Item("limit", .cloudy, .alert, "4시간이 지나 중지됨", "열거나 전원을 연결하면 다시 켜짐") {
+            paused("closed-limit", &$0)
+        },
+        Item("other", .cloudy, .alert, off, "다른 앱이 절전 막는 중") {
+            released(&$0)
+            $0.status.mode = .off
+            $0.status.sleepDisabled = true
+        },
+        Item("both", .day, .on, on, "전원 연결 중") { $0.status.owned = false },
+        Item("display", .night, .off, off, "외장 화면 · 덮어도 켜짐") {
+            released(&$0)
+            $0.status.mode = .off
+            $0.status.clamshellSleeps = false
+        },
+        Item("weak", .day, .on, on, "전력이 부족해 배터리가 줄어듦") {
+            $0.status.discharging = true
+            $0.status.battery = 60
+        },
+        Item("install", .night, .alert, "설치 필요", password) { $0.status = DaemonStatus() },
+        Item("installing", .night, .alert, "설치 필요", "설치 중") {
+            $0.status = DaemonStatus()
+            ($0.busy, $0.installing) = (true, true)
+        },
+        Item("silent", .night, .alert, "다시 설치 필요", password) { $0.status.fresh = false },
+        Item("old", .day, .alert, "업데이트 필요", password) { $0.status.version = "0.6.0" },
+        Item("old-battery", .day, .alert, "업데이트 필요", "전원을 연결하세요") {
+            onBattery(&$0)
+            $0.status.version = "0.6.0"
+        },
+        Item("version", .day, .alert, "상태 확인 안 됨", wait) { $0.status.version = nil },
+        Item("owner", .day, .alert, "상태 확인 안 됨", wait) { $0.status.owned = nil },
+        Item("power", .day, .alert, "상태 확인 안 됨", wait) {
+            $0.status.power = "unknown"
+            $0.status.battery = nil
+        },
+        Item("unread", .night, .alert, "상태 확인 안 됨", wait) { $0.status.sleepDisabled = nil },
+        Item("starting", .night, .alert, "켜는 중", wait) {
+            $0.status.sleepDisabled = false
+            $0.status.pendingSleepDisabled = true
+        },
+        Item("ending", .night, .alert, "끄는 중", wait) {
+            released(&$0)
+            $0.status.sleepDisabled = true
+            $0.status.pendingSleepDisabled = false
+        },
+        Item("left", .night, .alert, "끄는 중", wait) {
+            released(&$0)
+            $0.status.sleepDisabled = true
+            $0.status.owned = true
+        },
+        Item("lock", .day, .alert, "화면이 잠길 수 있음", wait) { $0.status.displayHeld = false },
+        Item("file", .day, .alert, "설정을 읽지 못함", "아래에서 다시 고르세요") { $0.status.settingsError = "bad" },
+        Item("busy", .day, .on, on, "전원 연결 중") { $0.busy = true },
+    ]
+
+    static func named(_ name: String) -> MenuSnapshot {
+        guard let item = all.first(where: { $0.name == name }) else { fatalError("no sample \(name)") }
+        return item.state
+    }
+
+    /// The settings window with real-looking content.
+    static let settings = snapshot {
+        $0.others = ["/System/Applications/Music.app", "/usr/bin/caffeinate"]
+        $0.updateNote = tr("최신 버전입니다", "Up to date")
+        let events: [(LogEvent.Kind, String, String, Double)] = [
+            (.updated, "0.7.0 버전으로 업데이트", "Updated to 0.7.0", 40), (.on, "켜짐", "Turned on", 95),
+            (.off, "꺼짐", "Turned off", 300), (.paused, "과열로 중지", "Paused: too hot", 1500),
+        ]
+        $0.recent = .init(
+            events: events.map {
+                LogEvent(date: Date(timeIntervalSinceNow: -$0.3 * 60), kind: $0.0, title: tr($0.1, $0.2))
+            }, complete: true)
+    }
+}

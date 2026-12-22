@@ -16,16 +16,16 @@ struct DaemonStatus: Equatable {
     var battery: Int?
     var discharging = false
     var lidClosed: Bool?
+    /// False with an external display: closing the lid doesn’t cause sleep.
+    var clamshellSleeps: Bool?
     var displayHeld = false
     var displayRequested: Bool?
     var displayHold = "always"
     var settingsError: String?
     var version: String?
     var thermalPressure: Int?
-    /// Names of the conditions that are switched on: ac, task, timer.
-    var conditions = ["ac"]
-    /// The running task the service is waiting for.
-    var task: String?
+    var mode = KeepMode.auto
+    /// The end of a running timer, which outranks the mode.
     var until: Date?
     var floor = 20
 
@@ -78,12 +78,12 @@ struct DaemonStatus: Equatable {
         if let value = o["battery_percent"] as? Int, (0...100).contains(value) { s.battery = value }
         s.discharging = o["discharging"] as? Bool ?? false
         s.lidClosed = o["lid_closed"] as? Bool
+        s.clamshellSleeps = o["clamshell_sleeps"] as? Bool
         s.displayHeld = o["display_held"] as? Bool ?? false
         s.displayRequested = o["display_requested"] as? Bool
         s.displayHold = o["display_hold"] as? String ?? s.displayHold
         s.settingsError = o["settings_error"] as? String
-        if let on = o["triggers"] as? [String] { s.conditions = on.filter { ["ac", "task", "timer"].contains($0) } }
-        if let name = o["task"] as? String, !name.isEmpty { s.task = String(name.prefix(40)) }
+        s.mode = (o["mode"] as? String).flatMap(KeepMode.init) ?? .auto
         s.until = (o["mode_until"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) }
         if let value = o["battery_floor"] as? Int, (10...50).contains(value) { s.floor = value }
         return s
@@ -100,190 +100,27 @@ struct DaemonStatus: Equatable {
     var protecting: Bool { ["thermal", "battery-low", "closed-limit"].contains(phase) }
     /// Older services ignore the conditions file.
     var canChoose: Bool { running && !needsServiceUpdate && !serviceVersionUnknown }
-    /// Whether the service would still hold with these choices.
+    /// Whether the service would hold with these choices.
     var keepsAwake: Bool {
         if discharging, let battery, battery < floor { return false }
-        if power == "AC" { return conditions.contains("ac") }
-        return conditions.contains("timer") || (conditions.contains("task") && task != nil)
+        return until != nil || mode == .on || (mode == .auto && power == "AC")
     }
-    mutating func toggle(_ condition: String, _ on: Bool) {
-        conditions.removeAll { $0 == condition }
-        if on { conditions.append(condition) }
-        if condition == "timer" && !on { until = nil }
+    /// Letting go now puts the Mac to sleep before anyone opens the lid.
+    var sleepsAtOnce: Bool { lidClosed == true && clamshellSleeps != false }
+    func minutesLeft(at now: Date = Date()) -> Int? {
+        guard let until, until > now else { return nil }
+        // A minute that has started still counts.
+        return Int((until.timeIntervalSince(now) / 60).rounded(.up))
     }
-    /// When the timer ends, like “오후 3:20”. It never runs longer than a day.
-    var clock: String? {
-        guard conditions.contains("timer"), let until else { return nil }
-        var parts = Locale.Components(locale: .current)
-        parts.languageComponents = .init(languageCode: Language.korean ? .korean : .english)
-        parts.hourCycle = Locale.current.hourCycle
-        return until.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: Locale(components: parts)))
-    }
-    var batteryChoice: String {
-        if let clock { return tr("\(clock)까지", "Until \(clock)") }
-        return conditions.contains("task") ? tr("작업이 끝날 때까지", "Until task ends") : tr("잠자기", "Sleep")
-    }
-    var waitsForTask: Bool { running && conditions.contains("task") }
-    /// A task is using up the one-time battery choice.
-    var spendsTask: Bool { waitsForTask && holding && power == "battery" && task != nil }
     var externalHold: Bool { running && sleepDisabled == true && pendingSleepDisabled == nil && owned == false }
-
-    func versionLabel(appVersion: String) -> String {
-        let service: String
-        if !installed {
-            service = tr("미설치", "not installed")
-        } else if fresh, let version, !serviceVersionUnknown {
-            if version == appVersion { return tr("앱·서비스 \(appVersion)", "App and service \(appVersion)") }
-            service = version
-        } else {
-            service = tr("버전 미확인", "version unknown")
-        }
-        return tr("앱 \(appVersion) · 서비스 \(service)", "App \(appVersion) · Service \(service)")
-    }
 
     // First release with the current service. The signing preflight verifies
     // that the service sources and dependencies still match this release.
-    static let minimumServiceVersion = "0.6.1"
+    static let minimumServiceVersion = "0.7.0"
 
     private var olderService: Bool? {
         version.flatMap { LidwardVersion.isOlder($0, than: Self.minimumServiceVersion) }
     }
     var needsServiceUpdate: Bool { running && olderService == true }
     var serviceVersionUnknown: Bool { running && olderService == nil }
-    static var versionHelp: String {
-        tr(
-            "전원 서비스 버전을 읽을 수 없습니다. 잠시 후 다시 확인하세요. 버전을 확인하기 전에는 교체하지 않습니다.",
-            "The power service version can’t be read. Try again shortly. It won’t be replaced until the version is known."
-        )
-    }
-
-    var serviceWaitReason: String? {
-        var report = self
-        // The new service ignores settings left by releases before 0.5.4.
-        if lidClosed == false, let version, LidwardVersion.isOlder(version, than: "0.5.4") == true {
-            report.settingsError = nil
-        }
-        if let reason = report.updateWaitReason { return reason }
-        if lidClosed == true {
-            guard let thermalPressure, let battery else {
-                return tr("발열과 배터리 상태를 확인하고 있습니다.", "Checking temperature and battery.")
-            }
-            if !(0...2).contains(thermalPressure) {
-                return tr("발열이 가라앉은 뒤 업데이트할 수 있습니다.", "Wait until your Mac cools down.")
-            }
-            if battery < 20 { return tr("배터리를 20% 이상 충전하세요.", "Charge the battery to at least 20%.") }
-        }
-        return nil
-    }
-
-    var updateWaitReason: String? {
-        guard installed else { return tr("서비스를 먼저 설치하세요.", "Install the service first.") }
-        guard running else { return tr("서비스 응답을 기다리고 있습니다.", "Waiting for the service.") }
-        if serviceVersionUnknown { return Self.versionHelp }
-        guard power == "AC" || power == "battery", let lidClosed else {
-            return tr("전원과 덮개 상태를 확인하고 있습니다.", "Checking power and lid.")
-        }
-        if power == "battery" { return tr("전원을 연결해 주세요.", "Connect power first.") }
-        if discharging { return tr("전원이 연결돼도 배터리가 줄고 있습니다.", "The battery is draining despite the charger.") }
-        if settingsError != nil { return tr("설정 파일 오류를 먼저 해결해 주세요.", "Fix the settings error first.") }
-        if externalHold && (lidClosed || !wantsHold) {
-            return tr("Lidward 이외의 잠자기 방지 설정을 확인해 주세요.", "Another app is blocking sleep. Check it first.")
-        }
-        guard pendingSleepDisabled == nil, issue == nil,
-            lidClosed ? (phase == "holding" && displayHeld) : ["holding", "released", "off"].contains(phase)
-        else { return tr("잠자기 방지와 화면 설정을 확인하고 있습니다.", "Checking the sleep and screen settings.") }
-        return nil
-    }
-
-    var issue: String? {
-        guard running else { return nil }
-        if phase == "unknown-power" || (power != "AC" && power != "battery" && !protecting) {
-            return tr("전원 상태를 알 수 없습니다", "Can’t read the power state")
-        }
-        guard let sleepDisabled else { return tr("잠자기 설정을 알 수 없습니다", "Can’t read the sleep setting") }
-        if wantsHold && !sleepDisabled { return tr("잠자기 방지를 켜고 있습니다", "Turning on…") }
-        if serviceVersionUnknown { return tr("서비스 버전을 알 수 없습니다", "Unknown service version") }
-        if sleepDisabled && pendingSleepDisabled == nil && owned == nil {
-            return tr("잠자기 방지 출처를 모릅니다", "Unknown app blocks sleep")
-        }
-        if !wantsHold && sleepDisabled {
-            if externalHold { return Self.external }
-            return pendingSleepDisabled == false
-                ? tr("잠자기 방지를 풀고 있습니다", "Turning off…") : tr("잠자기 방지가 남아 있습니다", "Sleep is still blocked")
-        }
-        if !displayHeld && (holding || displayRequested == true) {
-            return tr("화면이 잠길 수 있습니다", "The screen may lock")
-        }
-        if displayHeld && displayRequested == false { return tr("화면 유지를 풀고 있습니다", "Releasing the screen") }
-        if settingsError != nil { return tr("설정을 읽지 못했습니다", "Can’t read the settings") }
-        return nil
-    }
-
-    private static var external: String { tr("다른 앱이 잠자기를 막습니다", "Another app blocks sleep") }
-
-    var title: String {
-        if !installed { return tr("전원 서비스를 설치하세요", "Install the power service") }
-        if !fresh { return tr("전원 서비스가 멈췄습니다", "Power service stopped") }
-        if let issue { return issue }
-        if externalHold { return Self.external }
-        switch phase {
-        case "holding": return tr("덮어도 계속 켜져 있습니다", "Stays on with the lid closed")
-        case "released", "off": return tr("덮으면 잠듭니다", "Sleeps when closed")
-        case "battery-low": return tr("배터리가 부족해 멈췄습니다", "Paused to save battery")
-        case "thermal": return tr("뜨거워서 잠시 멈췄습니다", "Paused to cool down")
-        case "closed-limit": return tr("4시간이 지나 멈췄습니다", "Paused after 4 hours")
-        default: return tr("상태를 확인하고 있습니다", "Checking…")
-        }
-    }
-
-    var summary: String {
-        if !installed { return tr("덮은 Mac을 켜 두는 데 필요합니다", "Needed to keep a closed Mac on") }
-        guard fresh else { return tr("지금 상태를 확인할 수 없습니다", "The current state is unknown") }
-        if issue == nil {
-            switch phase {
-            case "thermal": return tr("식으면 다시 켜 둡니다", "Stays on again once it cools")
-            case "battery-low":
-                let left = battery.map { tr("\($0)% 남음 · ", "\($0)% left · ") } ?? ""
-                return left + tr("충전하면 다시 켜 둡니다", "Stays on again when charged")
-            case "closed-limit": return tr("덮개를 열거나 충전하면 다시 켜 둡니다", "Open the lid or plug in to go on")
-            case "holding", "grace", "released", "off":
-                if externalHold { return tr("Lidward를 꺼도 잠들지 않습니다", "It won’t sleep even without Lidward") }
-                if !(power == "AC" && discharging) { return next }
-            default: break
-            }
-        }
-        let source =
-            power == "AC"
-            ? (discharging ? tr("전원 연결됨 · 방전 중", "Plugged in, draining") : tr("전원 연결됨", "Plugged in"))
-            : power == "battery" ? tr("배터리 사용 중", "On battery") : tr("전원 미확인", "Power unknown")
-        guard let battery else { return source }
-        return power == "AC" && !discharging
-            ? source + tr(" · 배터리 \(battery)%", " · Battery \(battery)%") : "\(source) · \(battery)%"
-    }
-
-    /// What would change the state in the title.
-    private var next: String {
-        let (plugged, waits) = (power == "AC", conditions.contains("task"))
-        if holding && plugged && conditions.contains("ac") {
-            if let clock { return tr("충전기를 빼도 \(clock)까지 켜 둡니다", "Until \(clock) even when unplugged") }
-            if !waits { return tr("충전기를 빼면 잠듭니다", "Sleeps when unplugged") }
-            return task == nil
-                ? tr("진행 중인 작업이 없어 충전기를 빼면 잠듭니다", "No task running: sleeps when unplugged")
-                : tr("충전기를 빼도 작업이 끝날 때까지 켜 둡니다", "Until the task ends even when unplugged")
-        }
-        if holding, !plugged, let clock { return tr("\(clock)까지 켜 둔 뒤 잠듭니다", "Sleeps after \(clock)") }
-        if holding, !plugged, let name = task?.prefix(20) {
-            return tr("\(name) 작업이 끝나면 잠듭니다", "Sleeps when \(name) is done")
-        }
-        if !plugged && waits && task == nil { return tr("진행 중인 작업이 없습니다", "No task is running") }
-        return plugged
-            ? tr("켜 두려면 ‘충전 중’에서 고르세요", "Choose under “Charger” to stay on")
-            : tr("켜 두려면 ‘배터리’에서 고르세요", "Choose under “Battery” to stay on")
-    }
-
-    var serviceAction: String? {
-        if !installed { return tr("전원 서비스 설치…", "Install Power Service…") }
-        if !fresh { return tr("전원 서비스 복구…", "Repair Power Service…") }
-        return needsServiceUpdate ? tr("전원 서비스 업데이트…", "Update Power Service…") : nil
-    }
 }

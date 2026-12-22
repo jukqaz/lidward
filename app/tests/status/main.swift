@@ -18,29 +18,22 @@ func status(_ change: (inout DaemonStatus) -> Void) -> DaemonStatus {
     return copy
 }
 
-check("confirmed hold", ready.holding && ready.title == "덮어도 계속 켜져 있습니다" && ready.updateWaitReason == nil)
-check("service absent", DaemonStatus().serviceAction == "전원 서비스 설치…" && !DaemonStatus().holding)
-check("stale service hides old power", status { $0.fresh = false }.summary == "지금 상태를 확인할 수 없습니다")
-check("needs service update on 0.4.6", status { $0.version = "0.4.6" }.needsServiceUpdate)
-check("0.5.0 needs the power transition fixes", status { $0.version = "0.5.0" }.needsServiceUpdate)
-check("0.5.1 needs protection fixes", status { $0.version = "0.5.1" }.needsServiceUpdate)
-check("0.5.2 needs closed service replacement", status { $0.version = "0.5.2" }.needsServiceUpdate)
-check("0.5.3 still runs the old service", status { $0.version = "0.5.3" }.needsServiceUpdate)
-check("0.5.4 needs restart protection", status { $0.version = "0.5.4" }.needsServiceUpdate)
-check("0.5.5 ignores conditions", status { $0.version = "0.5.5" }.needsServiceUpdate)
-check("do not downgrade a newer service", !status { $0.version = "0.7.0" }.needsServiceUpdate)
+check("confirmed hold", ready.holding && ready.title == "절전 방지 켜짐" && ready.updateWaitReason == nil)
+check("service absent", DaemonStatus().serviceAction == "설치" && !DaemonStatus().holding)
+check("a silent service hides the old state", status { $0.fresh = false }.title == "다시 설치 필요")
+for old in ["0.4.6", "0.5.5", "0.6.0", "0.6.9"] {
+    check("\(old) doesn’t know the lasting choice", status { $0.version = old }.needsServiceUpdate)
+}
+check("do not downgrade a newer service", !status { $0.version = "9.0.0" }.needsServiceUpdate)
 check("ambiguous versions cannot force a reinstall", !status { $0.version = "0.5-beta" }.needsServiceUpdate)
 let current = DaemonStatus.minimumServiceVersion
 for version in [nil, "", "broken", "1.2", "0.01.2", "0.5.1\n"] {
     let invalid = status { $0.version = version }
     check(
         "unreadable service version has a warning without a privileged action: \(String(describing: version))",
-        invalid.serviceVersionUnknown && invalid.title == "서비스 버전을 알 수 없습니다" && !invalid.canChoose
-            && invalid.serviceAction == nil
-            && invalid.versionLabel(appVersion: current) == "앱 \(current) · 서비스 버전 미확인"
-            && invalid.updateWaitReason != nil && MenuBarIcon.glyph(for: invalid) == .alert)
+        invalid.serviceVersionUnknown && invalid.title == "상태 확인 안 됨" && !invalid.canChoose
+            && invalid.serviceAction == nil && invalid.updateWaitReason != nil)
 }
-check("one version label when equal", ready.versionLabel(appVersion: current) == "앱·서비스 \(current)")
 for invalid in ["", "1.1", "-1.0.0", "+1.0.0", "v0.4.0", "01.0.0", "0..4.6", "1.1.1.dev"] {
     check("strict release version \(invalid)", LidwardVersion.isOlder(invalid, than: "2.0.0") == nil)
 }
@@ -48,23 +41,23 @@ let pending = status {
     $0.sleepDisabled = false
     $0.pendingSleepDisabled = true
 }
-check("a request alone is not a confirmed hold", !pending.holding && pending.issue == "잠자기 방지를 켜고 있습니다")
+check("a request alone is not a confirmed hold", !pending.holding && pending.issue == "켜는 중")
 let effective = status { $0.owned = false }
 check(
     "effective external hold keeps display management without claiming ownership",
-    effective.holding && effective.externalHold && effective.title.contains("다른 앱")
-        && MenuBarIcon.glyph(for: effective) == .alert && effective.updateWaitReason == nil)
+    effective.holding && effective.externalHold && effective.title == ready.title
+        && effective.updateWaitReason == nil)
 let foreign = status {
     $0.owned = false
     $0.phase = "off"
 }
 check(
     "external hold after release explains the conflict",
-    !foreign.holding && foreign.title.contains("다른 앱") && foreign.updateWaitReason?.contains("Lidward 이외") == true)
+    !foreign.holding && foreign.summary.contains("다른 앱") && foreign.updateWaitReason?.contains("다른 앱") == true)
 let unknownOwner = status { $0.owned = nil }
 check(
     "missing ownership is not a confirmed external hold",
-    !unknownOwner.externalHold && unknownOwner.title.contains("출처"))
+    !unknownOwner.externalHold && unknownOwner.title == "상태 확인 안 됨")
 let overheated = status {
     $0.phase = "thermal"
     $0.power = "unknown"
@@ -72,16 +65,16 @@ let overheated = status {
     $0.displayRequested = false
     $0.displayHeld = false
 }
-check("heat has priority even with missing power", overheated.title == "뜨거워서 잠시 멈췄습니다" && overheated.issue == nil)
+check("heat has priority even with missing power", overheated.title == "과열로 중지됨" && overheated.issue == nil)
 let releasing = status {
     $0.phase = "thermal"
     $0.pendingSleepDisabled = false
 }
-check("unconfirmed release", releasing.title == "잠자기 방지를 풀고 있습니다")
+check("unconfirmed release", releasing.title == "끄는 중")
 let failedDisplay = status { $0.displayHeld = false }
-check("separate display failure", failedDisplay.holding && failedDisplay.title == "화면이 잠길 수 있습니다")
+check("separate display failure", failedDisplay.holding && failedDisplay.title == "화면이 잠길 수 있음")
 let noPower = status { $0.power = "?" }
-check("unknown power is not battery", noPower.title == "전원 상태를 알 수 없습니다" && noPower.summary.hasPrefix("전원 미확인"))
+check("unknown power is not battery", noPower.title == "상태 확인 안 됨")
 let closed = status { $0.lidClosed = true }
 check("closed on AC with service and display holds", closed.updateWaitReason == nil && closed.serviceWaitReason == nil)
 for (thermal, percent, ok) in [
@@ -121,7 +114,7 @@ check(
     status {
         $0.lidClosed = true
         $0.power = "battery"
-    }.updateWaitReason == "전원을 연결해 주세요.")
+    }.updateWaitReason == "전원을 연결하세요")
 let blocked = [
     DaemonStatus(), status { $0.fresh = false }, noPower, status { $0.lidClosed = nil },
     status {
@@ -149,19 +142,34 @@ func line(_ event: String, _ second: Int, message: String = "private raw data") 
 }
 let many = (0..<50).map { line($0 % 2 == 0 ? "holding" : "released", $0) }.joined(separator: "\n")
 let logs = LogEvent.read(many)
-check("latest five, newest first", logs.complete && logs.events.count == 5 && logs.events.first?.title == "잠자기 방지 해제")
-check("no raw output in the menu", logs.events.allSatisfy { !$0.title.contains("private") })
+check(
+    "only the latest changes, newest first",
+    logs.complete && logs.events.count == LogEvent.limit && logs.events.first?.title == "꺼짐")
+check("no raw output on screen", logs.events.allSatisfy { !$0.title.contains("private") })
+let repeated = ["holding", "start", "holding", "power", "holding"].enumerated().map { line($1, $0) }
+check(
+    "a restarted service is not a new change",
+    LogEvent.read(repeated.joined(separator: "\n")).events.map(\.title) == ["켜짐"])
 let folded = LogEvent.read([line("sleep", 7), line("sleep", 6), line("system_sleep", 8)].joined(separator: "\n"))
-check("sleep request differs from observed wake", folded.events.map(\.title) == ["Mac이 잠자기에서 깨어남", "Mac 잠자기 요청"])
-let tie = LogEvent.read([line("power", 2, message: "power: AC"), line("holding", 2)].joined(separator: "\n"))
-check("keep original sequence for equal timestamps", tie.events.map(\.title) == ["잠자기 방지 요청", "전원 연결됨"])
+check("going to sleep differs from waking", folded.events.map(\.title) == ["깨어남", "절전"])
+let tie = LogEvent.read([line("released", 2), line("holding", 2)].joined(separator: "\n"))
+check("keep original sequence for equal timestamps", tie.events.map(\.title) == ["켜짐", "꺼짐"])
+func started(_ version: String, _ second: Int) -> String {
+    line("start", second).replacingOccurrences(of: #""event""#, with: #""version":"\#(version)","event""#)
+}
+let versions = [started("0.6.0", 1), started("0.6.0", 2), started("0.7.0", 3), started("private", 4)]
+check(
+    "only a new version of the service is worth a line",
+    LogEvent.read(versions.joined(separator: "\n")).events.map(\.title) == ["0.7.0 버전으로 업데이트"])
 check(
     "empty logs are distinct from failure", LogEvent.read("").complete && !LogEvent.read("", commandOK: false).complete)
-let partial = LogEvent.read(line("start", 1) + "\nmalformed")
+let partial = LogEvent.read(line("holding", 1) + "\nmalformed")
 check("partial output is visible and marked", !partial.complete && partial.events.count == 1)
 check(
     "routine samples are hidden",
-    ["phase", "inputs", "snapshot"].allSatisfy { LogEvent.read(line($0, 0)).events.isEmpty })
+    ["phase", "inputs", "snapshot", "power", "conditions", "task", "stop"].allSatisfy {
+        LogEvent.read(line($0, 0)).events.isEmpty
+    })
 
 let oldNetworkEvents = LogEvent.read(
     [line("wifi", 1, message: "power cycle starting"), line("network", 2, message: "network is back")].joined(
@@ -199,25 +207,23 @@ report["owned"] = 1
 check("numeric values cannot claim ownership", try loadReport().owned == nil)
 report["owned"] = true
 report["version"] = "0.5-invalid"
-check(
-    "a malformed version cannot be shown verbatim",
-    try loadReport().versionLabel(appVersion: current).hasSuffix("서비스 버전 미확인"))
+check("a malformed version is unknown", try loadReport().serviceVersionUnknown)
 report["version"] = current
-report["triggers"] = ["ac", "task", "process:ffmpeg"]
-report["task"] = String(repeating: "x", count: 400)
+report["mode"] = "on"
 report["mode_until"] = 1_800_000_000
 report["battery_floor"] = 35
+report["clamshell_sleeps"] = false
 let chosen = try loadReport()
 check(
-    "read conditions and ignore unknown ones",
-    chosen.conditions == ["ac", "task"] && chosen.task?.count == 40 && chosen.floor == 35
-        && chosen.until == Date(timeIntervalSince1970: 1_800_000_000))
+    "read the choice",
+    chosen.mode == .on && chosen.floor == 35 && chosen.until == Date(timeIntervalSince1970: 1_800_000_000)
+        && chosen.clamshellSleeps == false)
 report["battery_floor"] = 5
-report["task"] = NSNull()
+report["mode"] = "always"
 report["mode_until"] = NSNull()
 check(
-    "no task, no timer, safe floor",
-    try loadReport().floor == 20 && loadReport().task == nil && loadReport().until == nil)
+    "unknown values read as the defaults",
+    try loadReport().floor == 20 && loadReport().mode == .auto && loadReport().until == nil)
 check("invalid battery percentage is hidden", try loadReport().battery == nil)
 let link = settingsFile.appendingPathExtension("alias")
 try FileManager.default.createSymbolicLink(at: link, withDestinationURL: settingsFile)
@@ -244,109 +250,73 @@ report.removeValue(forKey: "discharging")
 check("unknown discharge state cannot authorize an update", try !(loadReport().updateWaitReason == nil))
 try FileManager.default.removeItem(at: settingsFile)
 
-let choice = status { $0.toggle("ac", false) }
-check("switching the last condition off ends the reason to stay awake", ready.keepsAwake && !choice.keepsAwake)
-check("power alone does not keep a battery Mac awake", !status { $0.power = "battery" }.keepsAwake)
-var timed = choice
-timed.toggle("timer", true)
-timed.until = Date()
-check("a battery timer does not count while plugged in", !timed.keepsAwake)
-timed.power = "battery"
-check("a timer keeps it awake on battery", timed.keepsAwake)
-timed.discharging = true
-timed.battery = 35
-timed.floor = 35
-check("a cutoff at the battery level still holds", timed.keepsAwake)
-timed.floor = 40
-check("raising the cutoff above the battery level ends the hold", !timed.keepsAwake)
-timed.toggle("timer", false)
-check("ending the timer drops its time", timed.conditions.isEmpty && timed.until == nil)
-
-let working = status {
+// The lasting choice and a timer, by supply.
+for (mode, plugged, battery) in [(KeepMode.off, false, false), (.auto, true, false), (.on, true, true)] {
+    for (power, stays) in [("AC", plugged), ("battery", battery)] {
+        var s = status {
+            $0.mode = mode
+            $0.power = power
+        }
+        check("\(mode) on \(power)", s.keepsAwake == stays)
+        s.until = Date(timeIntervalSinceNow: 60)
+        check("a timer outranks \(mode) on \(power)", s.keepsAwake)
+    }
+}
+var draining = status {
+    $0.mode = .on
     $0.power = "battery"
-    $0.conditions = ["ac", "task"]
-    $0.task = "Codex"
+    $0.discharging = true
+    $0.battery = 35
+    $0.floor = 35
 }
-check("a task on battery uses the one-time choice", working.waitsForTask && working.spendsTask)
-for change in [
-    { $0.power = "AC" }, { $0.conditions = ["ac"] }, { $0.fresh = false }, { $0.task = nil },
-    {
-        $0.phase = "thermal"
-        $0.sleepDisabled = false
-    },
-] as [(inout DaemonStatus) -> Void] {
-    var other = working
-    change(&other)
-    check("the choice is not used yet", !other.spendsTask)
-}
+check("a cutoff at the battery level still holds", draining.keepsAwake)
+draining.floor = 40
+check("raising the cutoff above the battery level ends the hold", !draining.keepsAwake)
 
-// Agents at work, in a home folder of our own.
-let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-let claude = home.appendingPathComponent(".claude/projects/-tmp-app/one/subagents")
-let codex = home.appendingPathComponent(".codex/sessions/2026/12/22")
-for folder in [claude, codex] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
-func touch(_ file: URL, _ age: TimeInterval) throws {
-    try Data("{}".utf8).write(to: file)
-    try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-age)], ofItemAtPath: file.path)
-}
-func found() -> String? { Agents.working(home: home) { [] } }
-let (log, rollout) = (claude.appendingPathComponent("a.jsonl"), codex.appendingPathComponent("rollout.jsonl"))
+let now = Date()
+func left(_ seconds: Double) -> Int? { status { $0.until = now.addingTimeInterval(seconds) }.minutesLeft(at: now) }
 check(
-    "no agent without logs", found() == nil && Agents.working(home: home.appendingPathComponent("none")) { [] } == nil)
-try touch(log, 400)
-try touch(rollout, 400)
-try touch(claude.appendingPathComponent("notes.txt"), 0)
-check("a silent log is not a working agent", found() == nil)
-try touch(rollout, 200)
-check("a recent log is a working agent", found() == "Codex")
-try touch(log, 5)
-check("nested logs count", found() == "Claude Code")
-let linked = home.appendingPathComponent("linked")
-try FileManager.default.createDirectory(at: linked, withIntermediateDirectories: true)
-try FileManager.default.createSymbolicLink(
-    at: linked.appendingPathComponent(".claude"), withDestinationURL: home.appendingPathComponent(".claude"))
-check("linked folders count", Agents.working(home: linked) { [] } == "Claude Code")
-try touch(log, 400)
-try touch(rollout, 400)
+    "a started minute still counts", left(1) == 1 && left(60) == 1 && left(61) == 2 && left(0) == nil && left(-5) == nil
+)
+check(
+    "durations read naturally",
+    [1, 60, 61, 240].map(DaemonStatus.duration) == ["1분", "1시간", "1시간 1분", "4시간"])
+check(
+    "closing the lid matters only without an external display",
+    closed.sleepsAtOnce && !ready.sleepsAtOnce
+        && !status {
+            $0.lidClosed = true
+            $0.clamshellSleeps = false
+        }.sleepsAtOnce)
 
-func tools(_ text: String) -> [Agents.Tool] { text.split(separator: "\n").compactMap { Agents.Tool(line: $0) } }
-let parsed = tools(
-    "  12     1 03-02:01:09 /opt/tools/claude --resume a b\n 40 12 01:05 -zsh\nbroken line\n 41 12 x:05 zsh")
-check(
-    "read process ages and commands",
-    parsed == [
-        Agents.Tool(pid: 12, parent: 1, age: 266_469, command: "/opt/tools/claude --resume a b"),
-        Agents.Tool(pid: 40, parent: 12, age: 65, command: "-zsh"),
-    ] && parsed[0].agent == "Claude Code" && parsed[1].name == "zsh")
-let agent = "10 1 02:00:00 /Users/me/.local/share/claude/versions/2.1.0 -p hi\n20 1 02:00:00 /opt/codex-aarch64\n"
-let snapshot = "/bin/zsh -c source /Users/me/.claude/shell-snapshots/snapshot-zsh-a.sh && make"
-for (line, name) in [
-    ("30 10 10:00 \(snapshot)", "Claude Code"), ("30 20 10:00 /bin/bash -lc make", "Codex"),
-    // Claude Code's own helper, a server left running, another tool and a shell in a terminal.
-    ("30 10 10:00 /bin/sh -c watch git", nil), ("30 10 01:10:00 \(snapshot)", nil),
-    ("30 10 10:00 /usr/bin/node /shell-snapshots/", nil), ("30 1 10:00 \(snapshot)", nil),
-] as [(String, String?)] {
-    let list = tools(agent + line)
-    check("a running command: \(line)", list.count == 3 && Agents.working(home: home) { list } == name)
-}
-let told = home.appendingPathComponent("working.json")
-Agents.tell("Claude Code", at: told.path)
-let sent = try JSONSerialization.jsonObject(with: Data(contentsOf: told)) as? [String: Any]
-check(
-    "the report has a name and a time",
-    sent?.count == 2 && sent?["name"] as? String == "Claude Code"
-        && abs((sent?["at"] as? Double ?? 0) - Date().timeIntervalSince1970) < 5)
-Agents.tell("Codex", at: home.appendingPathComponent("missing/working.json").path)
-try FileManager.default.removeItem(at: home)
+// A choice shows at once and gives way to the service's report.
+let start = ContinuousClock.now
+var wanted = Choice(ready)
+wanted.mode = .off
+var waiting = PendingChoice()
+check("nothing pending", waiting.shown(over: ready, now: start) == ready)
+waiting.set(wanted, now: start)
+let optimistic = waiting.shown(over: ready, now: start.advanced(by: .seconds(1)))
+check("show the choice, keep the reported hold", optimistic.mode == .off && optimistic.holding)
+check("give up after five seconds", waiting.shown(over: ready, now: start.advanced(by: .seconds(5))).mode == .auto)
+waiting.set(wanted, now: start)
+_ = waiting.shown(over: wanted.applied(to: ready), now: start)
+check("a confirmed choice stops overriding", waiting.shown(over: ready, now: start).mode == .auto)
+wanted.until = now
+var close = wanted.applied(to: ready)
+close.until = now.addingTimeInterval(9)
+check("the service may round the end of a timer", wanted.matches(close))
+close.until = now.addingTimeInterval(60)
+check("another timer is another choice", !wanted.matches(close))
 
-let invalid = LidwardCLI.exec("/usr/bin/printf", ["\\377"])
-check("malformed command output is not an empty success", !invalid.ok)
+let garbled = LidwardCLI.exec("/usr/bin/printf", ["\\377"])
+check("malformed command output is not an empty success", !garbled.ok)
 let output = LidwardCLI.exec("/usr/bin/printf", ["%090000d", "1"], timeout: 5)
 check("read large CLI output before waiting", output.ok && output.output.count == 90000)
-let start = Date()
+let began = Date()
 let timeout = LidwardCLI.exec("/bin/sh", ["-c", "trap '' TERM; /bin/sleep 3; exit 0"], timeout: 0.25)
-check("time out even when TERM is ignored", !timeout.ok && Date().timeIntervalSince(start) < 2)
+check("time out even when TERM is ignored", !timeout.ok && Date().timeIntervalSince(began) < 2)
 let inherited = LidwardCLI.exec("/bin/sh", ["-c", "/bin/sleep 3 & exit 0"], timeout: 0.25)
-check("a grandchild holding the pipe cannot block the queue", !inherited.ok && Date().timeIntervalSince(start) < 2)
+check("a grandchild holding the pipe cannot block the queue", !inherited.ok && Date().timeIntervalSince(began) < 2)
 check("next command still runs", LidwardCLI.exec("/usr/bin/true", []).ok)
 exit(failed == 0 ? 0 : 1)

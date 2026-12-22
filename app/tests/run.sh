@@ -11,10 +11,10 @@ cleanup() {
 }
 trap cleanup EXIT
 if [ "${1-}" = --panel ]; then
-  # Send real clicks and menu actions to a recorder, with no service or device access.
+  # Send real clicks to a recorder, with no service or device access.
   swiftc -swift-version 5 -parse-as-library -target arm64-apple-macos26.0 \
     Lidward/Models/*.swift Lidward/Services/*.swift Lidward/Stores/*.swift \
-    Lidward/Support/*.swift Lidward/Views/*.swift tests/panel.swift -o "$out/panel"
+    Lidward/Support/*.swift Lidward/Views/*.swift tests/panel/*.swift -o "$out/panel"
   "$out/panel"
   exit 0
 fi
@@ -31,14 +31,15 @@ if [ -n "$outside" ]; then
   exit 1
 fi
 echo "PASS  unsafe code only in Brightness.swift and FileSwap.swift"
+status="Lidward/Models/DaemonStatus.swift Lidward/Models/StatusText.swift Lidward/Models/KeepMode.swift"
 swiftc Lidward/Services/BrightnessPolicy.swift tests/brightness-policy/main.swift -o "$out/brightness-policy"
 "$out/brightness-policy"
 swiftc Lidward/Services/BrightnessPolicy.swift Lidward/Services/BrightnessSession.swift \
-  Lidward/Models/DaemonStatus.swift Lidward/Services/LidwardCLI.swift Lidward/Support/Language.swift \
+  $status Lidward/Services/LidwardCLI.swift Lidward/Support/Language.swift \
   tests/brightness-session/main.swift -o "$out/brightness-session"
 "$out/brightness-session"
-swiftc Lidward/Models/DaemonStatus.swift Lidward/Models/LogEvent.swift Lidward/Services/Agents.swift \
-  Lidward/Services/LidwardCLI.swift Lidward/Support/Language.swift Lidward/Support/MenuBarIcon.swift tests/status/main.swift -o "$out/status"
+swiftc $status Lidward/Models/Choice.swift Lidward/Models/LogEvent.swift \
+  Lidward/Services/LidwardCLI.swift Lidward/Support/Language.swift tests/status/main.swift -o "$out/status"
 "$out/status"
 swiftc Lidward/Services/LidwardCLI.swift Lidward/Services/AppUpdate.swift Lidward/Services/FileSwap.swift \
   Lidward/Support/Language.swift tests/updates/main.swift -o "$out/updates"

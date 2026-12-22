@@ -39,7 +39,10 @@ enum LidwardCLI {
         exec(newest, ["logs", "-n", "300", "--json"])
     }
 
-    /// Writes the conditions file. Administrators need no password for it.
+    /// Other apps that prevent sleep, as a JSON list of paths.
+    static func others() -> Result { exec(newest, ["others", "--json"], timeout: 10) }
+
+    /// Writes the user's choice. Administrators need no password for it.
     static func set(_ arguments: [String]) -> Result { exec(newest, ["set"] + arguments, timeout: 10) }
 
     static var newest: String { bundled ?? path }
@@ -55,7 +58,7 @@ enum LidwardCLI {
                 "-e", "do shell script (item 1 of argv) with administrator privileges with prompt (item 2 of argv)",
                 "-e", "end run",
                 "\(path) install 2>&1",
-                tr("Lidward 전원 서비스를 설치하거나 업데이트합니다.", "Lidward wants to install or update its power service."),
+                tr("Lidward가 절전 방지에 필요한 구성 요소를 설치합니다.", "Lidward needs to install what keeps your Mac awake."),
             ], timeout: nil)
         r.cancelled = r.output.contains("(-128)")
         return r

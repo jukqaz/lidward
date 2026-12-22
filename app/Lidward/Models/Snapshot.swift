@@ -1,48 +1,30 @@
 import Foundation
 
 enum MenuCommand: Equatable {
-    case service, checkServiceVersion
-    /// While plugged in: stay on, or sleep.
-    case power(Bool)
-    case battery(BatteryChoice)
+    /// Install, update or repair the service.
+    case service
+    case mode(KeepMode)
+    /// Stay on for this many minutes; `nil` ends the timer early.
+    case timer(Int?)
     case floor(Int)
     case idle(Int)
-    case login, automatic, update, logs, restart, quit
+    case idleFloor(Int)
+    case login, notify, automatic, update, restart, settings, quit
 }
 
-/// What a closed Mac does on battery.
-enum BatteryChoice: Equatable {
-    case sleep, task
-    case minutes(Int)
-}
-
-/// What a closed Mac does on one supply: a row in the panel.
-struct Supply: Equatable {
-    enum Kind { case power, battery }
-
-    let kind: Kind
-    /// The Mac runs on this supply now.
-    let now: Bool
-    let value: String
-
-    var title: String { kind == .power ? tr("충전 중", "Charger") : tr("배터리", "Battery") }
-    var symbol: String { kind == .power ? "powerplug.fill" : "battery.75percent" }
-    var help: String {
-        kind == .power
-            ? tr("충전기를 연결한 동안 덮개를 닫으면 어떻게 할지 고릅니다.", "What a closed Mac does while plugged in.")
-            : tr(
-                "배터리로 쓰는 동안 덮개를 닫으면 어떻게 할지 고릅니다. 끝나면 다시 잠자기로 돌아갑니다.",
-                "What a closed Mac does on battery. It goes back to sleeping afterwards.")
-    }
-}
-
+/// Everything the panel and the settings window show.
 struct MenuSnapshot: Equatable {
     var status = DaemonStatus()
+    /// Counts down while a timer runs.
+    var minutesLeft: Int?
     var panel: BrightnessSession.State = .normal
     var brightnessAvailable = true
-    var measuredBrightness: Float?
-    var idleMinutes = 5
+    /// The timer button the user pressed.
+    var timerMinutes: Int?
+    var idleMinutes = 0
+    var idleFloor = 20
     var login = false
+    var notify = true
     var automatic = true
     var updateReady = true
     var updateBusy = false
@@ -51,86 +33,78 @@ struct MenuSnapshot: Equatable {
     var adminReady = true
     var serviceAvailable = true
     var busy = false
+    var installing = false
+    /// Other apps and tools that keep the Mac awake, as paths; nil if unreadable.
+    var others: [String]? = []
     var recent: LogEvent.ReadResult?
 
     static let delays = [0, 1, 5, 10, 15]
-    static let floors = [10, 20, 30, 40, 50]
+    static let floors = 10...50
+    static let idleFloors = 0...50
     /// A closed Mac on battery stops after 4 hours anyway.
     static let timers = [30, 60, 120, 240]
 
     static func delayTitle(_ minutes: Int) -> String {
-        minutes == 0 ? tr("사용 안 함", "Off") : duration(minutes)
+        minutes == 0 ? tr("안 함", "Never") : tr("\(minutes)분 후", "After \(minutes) min")
     }
 
-    static func duration(_ minutes: Int) -> String {
-        minutes < 60 ? tr("\(minutes)분", "\(minutes) min") : tr("\(minutes / 60)시간", "\(minutes / 60) hr")
+    static func timerTitle(_ minutes: Int) -> String {
+        minutes < 60 ? tr("\(minutes)분", "\(minutes)m") : tr("\(minutes / 60)시간", "\(minutes / 60)h")
     }
 
-    enum Light: CaseIterable { case on, off, stopped }
+    enum Sky: CaseIterable { case day, night, cloudy }
 
-    var light: Light {
+    /// Sun while on, moon while off, clouds while a safety limit or another
+    /// app overrides the choice.
+    var sky: Sky {
+        if status.holding { return .day }
+        return status.running && (status.protecting || status.externalHold) ? .cloudy : .night
+    }
+
+    var glyph: MenuBarIcon.Glyph {
+        if serviceStep != nil || status.issue != nil || status.protecting { return .alert }
         if status.holding { return .on }
-        return status.running && status.protecting ? .stopped : .off
+        return status.externalHold ? .alert : .off
     }
 
-    var glyph: MenuBarIcon.Glyph { notice == nil ? MenuBarIcon.glyph(for: status) : .alert }
-
-    /// Trouble with the panel brightness. The hold itself still works.
-    var notice: String? {
-        guard status.running, status.issue == nil else { return nil }
-        if panel == .retrying { return tr("화면 밝기 조절 재시도 중", "Retrying screen brightness") }
-        if panel == .checking { return tr("화면 밝기 확인 중", "Checking screen brightness") }
-        if status.holding && !brightnessAvailable { return tr("화면 밝기 조절 불가", "Can’t dim this screen") }
-        return nil
+    /// The line under the title: what changes the state, or what to do.
+    var note: String {
+        if let serviceStep { return serviceStep.note }
+        guard status.holding, status.issue == nil, let minutesLeft else { return status.summary }
+        let (left, next) = (DaemonStatus.duration(minutesLeft), status.mode.next)
+        return tr("\(left) 남음 · 끝나면 \(next)", "\(left) left · then \(next)")
     }
 
-    var footer: String {
-        notice ?? tr("배터리 \(status.floor)%에서 멈춤", "Stops at \(status.floor)% battery")
+    /// The timer button to highlight. One set elsewhere gets the closest.
+    var pickedTimer: Int? {
+        guard status.running, let minutesLeft else { return nil }
+        if let timerMinutes, minutesLeft <= timerMinutes { return timerMinutes }
+        return Self.timers.first { minutesLeft <= $0 } ?? Self.timers.last
     }
 
-    var supplies: [Supply] {
-        let plugged = status.conditions.contains("ac") ? tr("켜 두기", "Stay on") : tr("잠자기", "Sleep")
-        return [
-            Supply(kind: .power, now: status.running && status.power == "AC", value: plugged),
-            Supply(kind: .battery, now: status.running && status.power == "battery", value: status.batteryChoice),
-        ]
+    var canChoose: Bool { status.canChoose && !busy }
+    var canDim: Bool { brightnessAvailable && !busy }
+
+    /// Trouble with the built-in screen. Keeping awake still works.
+    var screenNote: String? {
+        if !brightnessAvailable { return tr("이 화면은 밝기 조절을 지원하지 않습니다.", "This screen’s brightness can’t be changed.") }
+        return panel == .retrying ? tr("화면 밝기를 다시 조절하는 중입니다.", "Trying to change the brightness again.") : nil
     }
 
-    var screenSummary: String {
-        let lid: String =
-            switch status.running ? status.lidClosed : nil {
-            case true: tr("덮개 닫힘", "Lid closed")
-            case false: tr("덮개 열림", "Lid open")
-            case nil: tr("덮개 미확인", "Lid unknown")
-            }
-        guard let level = measuredBrightness, (0...1).contains(level) else {
-            return lid + tr(" · 내장 화면 밝기 미확인", " · Built-in screen brightness unknown")
-        }
-        let percent = Int((level * 100).rounded())
-        return lid + tr(" · 내장 화면 밝기 \(percent)%", " · Built-in screen at \(percent)%")
-    }
-
-    /// What must happen with the service before conditions can be chosen.
+    /// What must happen with the service before anything can be chosen.
     struct ServiceStep: Equatable {
         let title: String
         let note: String
-        let command: MenuCommand
         let enabled: Bool
     }
 
     var serviceStep: ServiceStep? {
-        let versions = status.versionLabel(appVersion: appVersion)
-        if status.serviceVersionUnknown {
-            return ServiceStep(
-                title: tr("서비스 버전 다시 확인", "Check Service Version Again"), note: versions,
-                command: .checkServiceVersion, enabled: !busy && !updateBusy)
-        }
         guard let action = status.serviceAction else { return nil }
+        if installing { return ServiceStep(title: action, note: tr("설치 중", "Installing"), enabled: false) }
+        let blocked = serviceAvailable ? nil : tr("Lidward를 다시 받으세요", "Download Lidward again")
         let wait = status.running ? status.serviceWaitReason : nil
-        let blocked = serviceAvailable ? nil : tr("이 앱에 서비스가 들어 있지 않습니다.", "This copy of the app has no service.")
         return ServiceStep(
-            title: action,
-            note: blocked ?? wait ?? tr("관리자 암호가 한 번 필요합니다.", "Asks once for an administrator password."),
-            command: .service, enabled: !busy && serviceAvailable && adminReady && !updateBusy)
+            title: action, note: blocked ?? wait ?? status.summary,
+            enabled: !busy && blocked == nil && wait == nil && adminReady && !updateBusy)
     }
 }

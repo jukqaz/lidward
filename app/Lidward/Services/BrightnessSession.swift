@@ -21,6 +21,9 @@ final class BrightnessSession {
         let original: Float
         var forLid: Bool
         var withInput = false
+        /// The level of an idle dim. Kept while the lid is closed on it: macOS
+        /// can show it again on opening, and it is still not a choice.
+        var idleLevel: Float?
         struct Unconfirmed: Codable, Equatable {
             let restoring: Bool
             let observed: Float?
@@ -124,7 +127,7 @@ final class BrightnessSession {
     /// Only a reading that still describes the panel at the end of this
     /// tick can be reused by the menu. Never carry it across ticks.
     @discardableResult func tick(
-        status: DaemonStatus, idleMinutes: Int, replacingService: Bool = false,
+        status: DaemonStatus, idleMinutes: Int, idleFloor: Float = 0, replacingService: Bool = false,
         now: Instant = .now, sessionIdle: () -> TimeInterval
     ) -> Float? {
         // A single missing report can trigger several folder notifications
@@ -169,7 +172,7 @@ final class BrightnessSession {
         }
         var input = Policy.Inputs(
             holding: holding, displayHeld: status.displayHeld, lidClosed: lid,
-            dimOnLidClose: dimForLid, idleDimMinutes: idleDelay,
+            dimOnLidClose: dimForLid, idleDimMinutes: idleDelay, idleFloor: idleFloor, idleLevel: saved?.idleLevel,
             lidAge: lidChangedAt.map { $0.duration(to: now) / .seconds(1) } ?? .infinity,
             inputIdle: .infinity, dimmedByUs: ownsPanel, dimmedForLid: saved?.forLid ?? true,
             closedPanel: saved?.withInput == true ? .adjustedWithInput : (stableZero ? .dark : .settling),
@@ -235,12 +238,15 @@ final class BrightnessSession {
             // Save before the first write, so an interrupted dim can recover.
             idleDimmedAt = lid == false ? now : nil
             saved = Saved(level: target, original: target, forLid: lid == true)
-            if dim(now, from: current, initial: true) { log("dimmed to 0 (\(reason); restore \(target))") }
+            let level = lid == true ? 0 : idleFloor
+            if dim(now, from: current, to: level, initial: true) {
+                log("dimmed to \(level) (\(reason); restore \(target))")
+            }
         case .redim(let next):
             if let next, observed.map({ !Policy.matches($0, next) }) ?? true {
                 remember(next, withInput: Policy.inputAfterClose(input), now: now)
             }
-            if ready(now) { dim(now, from: current) }
+            if ready(now) { dim(now, from: current, to: lid == true ? 0 : idleFloor) }
         case .none:
             // If macOS already darkened the panel, a later rise is a new
             // level. Never replace that choice with the pre-close sample.
@@ -253,7 +259,7 @@ final class BrightnessSession {
             // A later zero, beyond the initial closing transition, is
             // stronger evidence than a fixed delay alone.
             stableZero = current == 0 && input.lidAge >= 2
-            recovered(ownsPanel && current == 0 ? .dark : .normal)
+            recovered(ownsPanel && (current == 0 || lid == false) ? .dark : .normal)
             return current
         case .restore:
             break  // handled above
@@ -282,12 +288,14 @@ final class BrightnessSession {
             restoring: restoring, observed: nil, from: from, writtenAt: ProcessInfo.processInfo.systemUptime)
     }
 
-    @discardableResult private func dim(_ now: Instant, from: Float, initial: Bool = false) -> Bool {
+    @discardableResult private func dim(_ now: Instant, from: Float, to level: Float, initial: Bool = false) -> Bool {
         openSample = nil
         recordWrite(from: from, restoring: false)
-        let accepted = panel.write(0)
+        let accepted = panel.write(level)
         let actual = Policy.readBack(panel.read)
-        if actual == 0 {
+        // A closed panel must be fully dark. An idle one may round.
+        if let actual, level > Policy.lit ? Policy.matches(actual, level) : actual == 0 {
+            if level > Policy.lit { saved?.idleLevel = level }
             recovered(.dark)
             return true
         }
@@ -311,7 +319,7 @@ final class BrightnessSession {
         if failure?.restoring == false { failure = nil }
         guard force || ready(now) else { return }
         switch Policy.finishRestore(
-            read: panel.read, saved: record.level,
+            read: panel.read, saved: record.level, idle: !record.forLid, idleLevel: record.idleLevel,
             beforeAdjustment: record.original,
             retrying: record.unconfirmed?.observed,
             interrupted: record.unconfirmed?.interruptedRange(target: record.level, idle: sessionIdle),

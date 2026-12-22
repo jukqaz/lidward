@@ -10,6 +10,9 @@ import Foundation
 /// - Never turn the display off: that would lock the screen.
 /// - The first confirmed closed report is sufficient to dim.
 /// - Opening the lid counts as activity for the idle timer.
+/// - An idle dim stops at the level the user chose and never brightens. A
+///   closed lid always means 0. Input after an idle dim returns the level
+///   from before it, whatever the panel shows by then.
 /// - A brightness adjustment with the lid closed changes the value to
 ///   restore, never the target of 0 while the lid stays closed.
 enum BrightnessPolicy {
@@ -42,7 +45,7 @@ enum BrightnessPolicy {
     }
 
     static func finishRestore(
-        read: () -> Float?, saved: Float, beforeAdjustment: Float? = nil,
+        read: () -> Float?, saved: Float, idle: Bool = false, idleLevel: Float? = nil, beforeAdjustment: Float? = nil,
         retrying: Float? = nil, interrupted: ClosedRange<Float>? = nil,
         willWrite: (Float) -> Void = { _ in }, write: (Float) -> Bool
     ) -> Restoration {
@@ -52,9 +55,13 @@ enum BrightnessPolicy {
         // A different lit value may be a newer choice at the keyboard.
         if current > lit {
             if matches(current, saved) { return .done }
-            let oldLevel = beforeAdjustment.map { matches(current, $0) } ?? false
-            let unconfirmed = retrying.map { matches(current, $0) } ?? false
-            guard oldLevel || unconfirmed || interrupted?.contains(current) == true else { return .done }
+            if idle {
+                guard current < saved else { return .done }
+            } else {
+                let oldLevel = beforeAdjustment.map { matches(current, $0) } ?? false
+                let ours = [retrying, idleLevel].contains { $0.map { matches(current, $0) } ?? false }
+                guard oldLevel || ours || interrupted?.contains(current) == true else { return .done }
+            }
         }
         // A rejected write can still leave the panel partially changed.
         willWrite(current)
@@ -76,6 +83,10 @@ enum BrightnessPolicy {
         var dimOnLidClose: Bool
         /// 0 = off.
         var idleDimMinutes: Int
+        /// How far an idle dim goes.
+        var idleFloor: Float = 0
+        /// The level of our idle dim, also after the lid closed on it.
+        var idleLevel: Float?
         /// Seconds since the lid reading last changed.
         var lidAge: TimeInterval
         /// Session idle time. A remote client may or may not reset it.
@@ -92,11 +103,16 @@ enum BrightnessPolicy {
 
     enum Action: Equatable {
         case none
-        /// Save the current value and set 0.
+        /// Save the current value and set 0, or the idle level.
         case dim(reason: String)
         /// Return to 0, optionally remembering an adjustment for reopening.
         case redim(restore: Float?)
         case restore(reason: String)
+    }
+
+    /// Anything brighter than this still has to be dimmed.
+    static func idleLimit(_ i: Inputs) -> Float {
+        i.idleFloor > lit ? i.idleFloor + 0.01 + Float.ulpOfOne : lit
     }
 
     static func wantsLid(_ i: Inputs) -> Bool {
@@ -138,9 +154,12 @@ enum BrightnessPolicy {
         }
         guard let v = i.brightness, (0...1).contains(v) else { return .none }
         if !i.dimmedByUs {
-            return v > lit ? .dim(reason: wantsLid(i) ? "lid closed" : "idle") : .none
+            if wantsLid(i) { return v > lit ? .dim(reason: "lid closed") : .none }
+            return v > idleLimit(i) ? .dim(reason: "idle") : .none
         }
-        guard wantsLid(i) else { return v > lit ? .redim(restore: nil) : .none }
+        guard wantsLid(i) else { return v > idleLimit(i) ? .redim(restore: nil) : .none }
+        // The lid closed on an idle dim. That level is ours, not a new choice.
+        if let level = i.idleLevel, matches(v, level) { return .redim(restore: nil) }
         guard v > lit else { return v > 0 ? .redim(restore: nil) : .none }
         // During the transition, only count input after the initial dim.
         let settled =

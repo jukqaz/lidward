@@ -39,6 +39,7 @@ final class Rig {
         fresh: true, installed: true, phase: "holding",
         sleepDisabled: true, displayHeld: true, displayRequested: true)
     var idleMinutes = 5
+    var idleFloor: Float = 0
     var idleReads = 0
     lazy var session = start()
     func start() -> BrightnessSession {
@@ -47,12 +48,18 @@ final class Rig {
     func tick(_ seconds: Int, _ lid: Bool? = true, idle: Double = 90) {
         status.lidClosed = lid
         session.tick(
-            status: status, idleMinutes: idleMinutes,
+            status: status, idleMinutes: idleMinutes, idleFloor: idleFloor,
             now: epoch.advanced(by: .seconds(seconds))
         ) {
             self.idleReads += 1
             return idle
         }
+    }
+    /// Dimmed to 20 % after five idle minutes with the lid open.
+    func dimToFloor() {
+        idleFloor = 0.2
+        tick(0, false)
+        tick(301, false, idle: 310)
     }
     func close() {
         tick(0, false)
@@ -610,6 +617,75 @@ test("idle dimming is released by keyboard or remote input") { r in
     r.tick(301, false, idle: 360)
     r.tick(302, false, idle: 0)
     return r.panel.writes == [0, 0.64]
+}
+test("an idle dim stops at the chosen level, stays there and returns on input") { r in
+    r.dimToFloor()
+    for t in 302...360 { r.tick(t, false, idle: Double(t)) }
+    guard r.panel.writes == [0.2], r.session.state == .dark else { return false }
+    r.tick(361, false, idle: 0)
+    return r.panel.writes == [0.2, 0.64] && !r.session.ownsPanel
+}
+test("an idle dim never brightens a darker panel") { r in
+    r.panel.value = 0.15
+    r.dimToFloor()
+    r.tick(302, false, idle: 311)
+    return r.panel.writes.isEmpty && !r.session.ownsPanel
+}
+test("a changed level applies to the next dim, not upwards to this one") { r in
+    r.dimToFloor()
+    r.idleFloor = 0.4
+    r.tick(302, false, idle: 311)
+    guard r.panel.writes == [0.2] else { return false }
+    r.idleFloor = 0.1
+    r.tick(303, false, idle: 312)
+    guard r.panel.writes == [0.2, 0.1] else { return false }
+    r.tick(304, false, idle: 0)
+    return r.panel.writes == [0.2, 0.1, 0.64] && !r.session.ownsPanel
+}
+test("closing the lid on an idle dim goes dark and opens at the first level") { r in
+    r.dimToFloor()
+    r.tick(310)
+    r.tick(313)
+    guard r.panel.writes == [0.2, 0] else { return false }
+    r.tick(320, false)
+    return r.panel.writes == [0.2, 0, 0.64] && !r.session.ownsPanel
+}
+test("macOS showing the idle level again after closing is not a new choice") { r in
+    r.dimToFloor()
+    r.tick(310)
+    r.panel.value = 0.2
+    r.tick(325, idle: 0)
+    r.tick(330, false)
+    return r.panel.value == 0.64 && !r.session.ownsPanel
+}
+test("closing and opening within a second still returns the first level") { r in
+    r.dimToFloor()
+    r.tick(310)
+    r.panel.value = 0.2
+    r.tick(311, false, idle: 0)
+    return r.panel.value == 0.64 && !r.session.ownsPanel
+}
+test("an idle dim at the chosen level survives an update and a restart") { r in
+    r.dimToFloor()
+    guard r.session.canHandOff(lidClosed: false), let saved = BrightnessSession.pending(in: store) else { return false }
+    r.session = r.start()
+    r.session.inherit(saved, status: r.status)
+    r.tick(302, false, idle: 311)
+    guard r.panel.writes == [0.2], r.session.ownsPanel else { return false }
+    r.tick(303, false, idle: 0)
+    return r.panel.writes == [0.2, 0.64] && !r.session.ownsPanel
+}
+test("a panel that rounds the chosen level is not written again") { r in
+    r.panel.echo = 0.206
+    r.dimToFloor()
+    for t in 302...330 { r.tick(t, false, idle: Double(t)) }
+    return r.panel.writes == [0.2] && r.session.state == .dark
+}
+test("turning up a dimmed screen past its first level wins") { r in
+    r.dimToFloor()
+    r.panel.value = 0.8
+    r.tick(302, false, idle: 0)
+    return r.panel.writes == [0.2] && r.panel.value == 0.8 && !r.session.ownsPanel
 }
 test("duplicate notifications cannot turn a single missing report into a restore") { r in
     r.close()

@@ -38,19 +38,20 @@ final class UpdateController {
     var buttonTitle: String {
         guard let pending else { return tr("업데이트 확인", "Check for Updates") }
         if retryAfterRollback { return tr("\(pending.version) 다시 설치", "Reinstall \(pending.version)") }
-        return automatic ? tr("다시 확인", "Check Again") : tr("\(pending.version) 업데이트", "Update to \(pending.version)")
+        return automatic ? tr("다시 확인", "Check Again") : tr("\(pending.version) 설치", "Install \(pending.version)")
     }
-    private static var current: String { tr("앱은 최신 버전입니다.", "Lidward is up to date.") }
+    private static var current: String { tr("최신 버전입니다", "Up to date") }
     private static func updated(to version: String) -> String {
-        tr("\(version) 버전으로 업데이트했습니다.", "Updated to \(version).")
+        tr("\(version) 버전으로 업데이트했습니다", "Updated to \(version)")
     }
 
-    var appExplanation: String? {
+    /// Shown under the version.
+    var note: String? {
         if !message.isEmpty { return message }
         guard !ready else { return nil }
         return key == nil
-            ? tr("이 버전은 자동 업데이트를 지원하지 않습니다.", "This build doesn’t support automatic updates.")
-            : tr("응용 프로그램 폴더에 설치하면 사용할 수 있습니다.", "Move Lidward to the Applications folder to use this.")
+            ? tr("업데이트를 지원하지 않는 빌드입니다", "This build doesn’t update itself")
+            : tr("응용 프로그램 폴더로 옮기세요", "Move Lidward to Applications")
     }
 
     func start(waitReason: @escaping (_ recheck: Bool) -> String?) {
@@ -97,26 +98,16 @@ final class UpdateController {
 
     private func showAvailable(_ release: AppUpdate.Release, reason: String? = nil) {
         if retryAfterRollback {
-            let note =
-                reason
-                ?? tr(
-                    "‘\(buttonTitle)…’를 선택하면 파일을 다시 검증하고 설치합니다.",
-                    "Choose “\(buttonTitle)…” to verify and install it again.")
-            message = tr("이전 앱으로 복구했습니다. \(note)", "The previous version was restored. \(note)")
+            message = reason ?? AppUpdate.Failure.launch.message
             return
         }
-        let note =
-            reason
-            ?? (automatic
-                ? tr("설치 준비 중입니다.", "Preparing to install.")
-                : tr("설치 후 앱을 다시 엽니다.", "Lidward reopens after installing."))
-        let state = automatic && reason != nil ? tr("설치 대기", "Waiting to install") : tr("새 버전", "New version")
-        message = "\(state) \(release.version) · \(note)"
+        let found = tr("새 버전 \(release.version)", "New version \(release.version)")
+        message = reason.map { "\(found) · \($0)" } ?? found
     }
 
     private func check(manual: Bool) {
         busy = true
-        message = tr("새 버전을 확인하고 있습니다.", "Checking for a new version.")
+        message = tr("확인 중", "Checking")
         Task { @MainActor [self] in
             defer { busy = false }
             do {
@@ -131,19 +122,16 @@ final class UpdateController {
         pending = nil
         retryAfterRollback = false
         guard let release, try release.available(after: appVersion) else {
-            message = release == nil ? tr("아직 배포된 버전이 없습니다.", "Nothing has been released yet.") : Self.current
+            message = release == nil ? tr("아직 공개된 버전이 없습니다", "Nothing released yet") : Self.current
             return
         }
         if defaults.string(forKey: "blockedUpdate") == release.version {
             guard defaults.string(forKey: "rolledBackUpdate") == release.version else {
-                message = tr(
-                    "설치에 실패한 \(release.version) 버전은 건너뜁니다.", "Skipping \(release.version), which failed to install.")
+                message = tr("설치에 실패한 \(release.version)은 건너뜀", "Skipping \(release.version), which failed to install")
                 return
             }
             guard manual else {
-                message = tr(
-                    "\(release.version) 자동 설치를 중단했습니다. ‘업데이트 확인…’에서 다시 설치할 수 있습니다.",
-                    "Stopped installing \(release.version) by itself. Choose “Check for Updates…” to try again.")
+                message = AppUpdate.Failure.launch.message
                 return
             }
             retryAfterRollback = true
@@ -161,16 +149,12 @@ final class UpdateController {
         defaults.set(pending == nil ? version : nil, forKey: "updateCheckedVersion")
     }
 
-    private var retryMessage: String {
-        automatic
-            ? tr("Mac 상태가 바뀌어 잠시 후 다시 확인합니다.", "Your Mac’s state changed. Trying again shortly.")
-            : tr("Mac 상태를 확인한 뒤 다시 시도하세요.", "Check your Mac and try again.")
-    }
+    private var retryMessage: String { tr("잠시 후 다시 시도", "Trying again shortly") }
 
     private func install(_ release: AppUpdate.Release) {
         guard let key else { return }
         busy = true
-        message = tr("\(release.version) 설치 파일이 안전한지 확인하고 있습니다.", "Verifying \(release.version).")
+        message = tr("\(release.version) 설치 중", "Installing \(release.version)")
         Task { @MainActor [self] in
             do {
                 let candidate = try await Task.detached(priority: .utility) { [installed, github] in
@@ -188,7 +172,6 @@ final class UpdateController {
                     return
                 }
                 replacing = true
-                message = tr("새 앱을 열고 있습니다.", "Opening the new version.")
                 do {
                     try await AppUpdate.replace(installed: installed, candidate: candidate, version: release.version) {
                         try await AppHandoff.launch(installed, version: release.version)

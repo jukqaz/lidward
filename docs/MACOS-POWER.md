@@ -4,7 +4,7 @@ MacBook은 보통 [덮개를 닫으면 잠든다](https://support.apple.com/ko-k
 
 | 목적 | 동작과 한계 |
 |---|---|
-| Mac을 깨어 있게 유지 | [유휴 잠자기 방지](https://developer.apple.com/documentation/iokit/kiopmassertiontypepreventuseridlesystemsleep)만으로는 덮개 잠자기를 막을 수 없다. 서비스가 외부 전원에서 `pmset -a disablesleep 1`을 적용한다. [전역 값](https://github.com/apple-oss-distributions/PowerManagement/blob/main/pmset/pmset.m)이라 여러 앱이 동시에 쓰면 마지막 변경자를 알 수 없다. 직접 설정한 값만 해제한다. |
+| Mac을 깨어 있게 유지 | [유휴 잠자기 방지](https://developer.apple.com/documentation/iokit/kiopmassertiontypepreventuseridlesystemsleep)만으로는 덮개 잠자기를 막을 수 없다. 서비스가 켜져 있는 동안 `pmset -a disablesleep 1`을 적용한다. [전역 값](https://github.com/apple-oss-distributions/PowerManagement/blob/main/pmset/pmset.m)이라 여러 앱이 동시에 쓰면 마지막 변경자를 알 수 없다. 직접 설정한 값만 해제한다. |
 | 화면 자동 꺼짐 방지 | [IOKit 화면 유지 요청](https://developer.apple.com/documentation/iokit/kiopmassertiontypepreventuseridledisplaysleep)을 사용한다. 이미 꺼진 화면을 켜지는 않는다. 서비스 교체 중에는 설치기가 같은 요청을 유지한다. |
 | 내장 화면 어둡게 유지 | [메뉴 앱](../app/Lidward/Services/Brightness.swift)이 밝기를 저장하고 0%로 낮춘다. 디스플레이 끄기와 [잠금 설정](https://support.apple.com/ko-kr/guide/mac-help/mchlp2270/mac)은 건드리지 않는다. 화면이 어두워도 잠기지 않을 수 있다. |
 

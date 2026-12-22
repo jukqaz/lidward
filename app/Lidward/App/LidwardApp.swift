@@ -2,10 +2,10 @@ import AppKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let model = AppModel()
+    private let content = AppState()
     private var item: NSStatusItem?
-    private let content = PanelModel()
     private lazy var panel = PanelWindow(model: content)
-    private lazy var menus = PanelMenus { [weak self] in self?.choose($0) }
+    private lazy var settings = SettingsWindow(model: content)
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         model.busy ? .terminateCancel : .terminateNow
@@ -22,32 +22,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Opening the app again is the way in when the icon is hidden.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        settings.present()
+        return false
+    }
+
     private func start(_ pending: BrightnessSession.Saved? = nil) {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         self.item = item
-        content.perform = { [weak self] in self?.choose($0) }
-        content.open = { [weak self] list, anchor in
-            guard let menu = self?.menus.menu(list) else { return }
-            // A row shows its value on the right, so its menu opens there.
-            let x = max(0, anchor.bounds.width - menu.size.width)
-            menu.popUp(positioning: nil, at: NSPoint(x: x, y: -4), in: anchor)
-        }
-        panel.onVisibilityChange = { [weak self] visible in
-            if visible { self?.model.refresh(force: true) }
-            self?.model.menuVisibilityChanged(visible)
-        }
-        menus.onHistoryOpen = { [weak self] in self?.model.loadActivity() }
+        content.perform = { [weak self] in self?.perform($0) }
+        panel.onVisibilityChange = { [weak self] in self?.model.panelVisible = $0 }
+        settings.onPaneChange = { [weak self] in self?.model.settingsPane = $0 }
         item.button?.target = self
         item.button?.action = #selector(toggle(_:))
+        // Both clicks open the panel; there is no second menu to discover.
         item.button?.sendAction(on: [.leftMouseDown, .rightMouseDown])
         model.changed = { [weak self] in self?.render($0) }
         model.start(inheriting: pending)
+        // A first launch would otherwise look like nothing happened.
+        if !content.state.status.installed {
+            DispatchQueue.main.async { item.button.map(self.panel.present) }
+        }
     }
 
     private func render(_ state: MenuSnapshot) {
         guard content.state != state || item?.button?.image == nil else { return }
         content.state = state
-        menus.render(state)
         item?.button?.image = MenuBarIcon.image(state.glyph)
         item?.button?.toolTip = "\(state.status.title) · \(state.status.summary)"
         item?.button?.setAccessibilityLabel("Lidward, \(state.status.title)")
@@ -56,13 +57,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func toggle(_ button: NSStatusBarButton) { panel.toggle(from: button) }
 
-    private func choose(_ command: MenuCommand) {
+    private func perform(_ command: MenuCommand) {
         switch command {
-        // These stay in the panel. The rest open a window of their own.
-        case .power, .battery, .floor, .idle, .login, .automatic: break
+        case .mode, .timer: break
+        // The rest open a window of their own.
         default: panel.dismiss()
         }
-        model.perform(command)
+        if command == .settings { settings.present() } else { model.perform(command) }
     }
 }
 

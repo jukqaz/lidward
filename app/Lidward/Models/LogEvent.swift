@@ -1,84 +1,84 @@
 import Foundation
 
-/// Only known descriptions go into the menu. Keep raw diagnostics in the local log.
+/// The few changes a person cares about. Raw diagnostics stay in the log.
 struct LogEvent: Equatable {
+    enum Kind { case on, off, paused, resumed, slept, woke, updated, trouble }
+
     let date: Date
+    let kind: Kind
     let title: String
 
     struct ReadResult: Equatable {
         let events: [LogEvent]
         let complete: Bool
-        var refreshFailed = false
     }
+
+    static let limit = 8
 
     static func read(_ output: String, commandOK: Bool = true) -> ReadResult {
         var complete = commandOK
         let seconds = ISO8601DateFormatter()
         let iso = ISO8601DateFormatter()
         iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        var events: [LogEvent] = []
+        var entries: [(date: Date, name: String, fields: [String: Any])] = []
         for line in output.split(separator: "\n") {
             guard let o = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
                 let ts = o["timestamp"] as? String, let date = iso.date(from: ts) ?? seconds.date(from: ts),
-                let event = o["event"] as? String, !event.isEmpty
+                let name = o["event"] as? String, !name.isEmpty
             else {
                 complete = false
                 continue
             }
-            guard let title = describe(event, o) else { continue }
-            events.append(LogEvent(date: date, title: title))
+            entries.append((date, name, o))
         }
-        var latest: [LogEvent] = []
-        for item in events.reversed().sorted(by: { $0.date > $1.date }) {
-            if let last = latest.last, last.title == item.title, last.date.timeIntervalSince(item.date) < 600 {
+        var events: [LogEvent] = []
+        var awake: Bool?
+        var version: String?
+        for entry in entries.enumerated().sorted(by: { ($0.element.date, $0.offset) < ($1.element.date, $1.offset) }) {
+            let (date, name, fields) = entry.element
+            if name == "start" {
+                // A restart alone changes nothing the user can see.
+                let next = fields["version"] as? String
+                if let next, let version, next != version, LidwardVersion.isOlder(version, than: next) != nil {
+                    events.append(
+                        LogEvent(date: date, kind: .updated, title: tr("\(next) 버전으로 업데이트", "Updated to \(next)")))
+                }
+                version = next ?? version
                 continue
             }
-            latest.append(item)
-            if latest.count == 5 { break }
+            guard let (kind, title) = describe(name, fields) else { continue }
+            // Each service start announces its hold again.
+            if kind == .on || kind == .off {
+                guard awake != (kind == .on) else { continue }
+                awake = kind == .on
+            }
+            if let last = events.last, last.title == title, date.timeIntervalSince(last.date) < 600 { continue }
+            events.append(LogEvent(date: date, kind: kind, title: title))
         }
-        return ReadResult(events: latest, complete: complete)
+        return ReadResult(events: events.suffix(limit).reversed(), complete: complete)
     }
 
-    private static func describe(_ event: String, _ o: [String: Any]) -> String? {
+    private static func describe(_ event: String, _ o: [String: Any]) -> (Kind, String)? {
         let message = o["message"] as? String ?? ""
         switch event {
-        case "power":
-            if message.hasSuffix("AC") { return tr("전원 연결됨", "Power connected") }
-            return message.hasSuffix("battery")
-                ? tr("배터리로 전환", "Switched to battery") : tr("전원 확인 불가", "Power state unknown")
-        case "holding": return tr("잠자기 방지 요청", "Asked to stay awake")
-        case "released": return tr("잠자기 방지 해제", "Sleep allowed")
-        case "sleep": return tr("Mac 잠자기 요청", "Asked Mac to sleep")
-        case "system_sleep": return tr("Mac이 잠자기에서 깨어남", "Mac woke from sleep")
-        case "end_cancelled": return tr("잠자기 요청 취소", "Sleep request cancelled")
+        case "holding": return (.on, tr("켜짐", "Turned on"))
+        case "released": return (.off, tr("꺼짐", "Turned off"))
+        case "sleep": return (.slept, tr("절전", "Went to sleep"))
+        case "system_sleep": return (.woke, tr("깨어남", "Woke up"))
         case "thermal":
             return message.hasPrefix("thermal stop cleared")
-                ? tr("발열 보호 해제", "Cooled down") : tr("발열 보호 시작", "Paused by heat")
+                ? (.resumed, tr("식음", "Cooled down")) : (.paused, tr("과열로 중지", "Paused: too hot"))
         case "battery_low":
             return message.hasPrefix("battery is safe")
-                ? tr("배터리 보호 해제", "Battery recovered") : tr("배터리 보호 시작", "Paused by low battery")
-        case "closed_limit": return tr("덮개 닫힘 4시간 제한", "4-hour closed limit reached")
-        case "conditions": return tr("설정 변경", "Settings changed")
-        case "task":
-            guard let name = o["name"] as? String, !name.isEmpty else { return tr("작업 끝남", "Task ended") }
-            return tr("작업 시작 · \(name.prefix(24))", "Task started · \(name.prefix(24))")
-        case "display_lost": return tr("화면 유지 중단", "Screen hold lost")
-        case "conflict": return tr("잠자기 설정 충돌", "Sleep setting conflict")
-        case "flag_retry": return tr("잠자기 설정 재시도", "Retried sleep setting")
-        case "settings_invalid": return tr("설정 파일 오류", "Settings unreadable")
-        case "action_failed":
-            switch o["action"] as? String {
-            case "display_assertion": return tr("화면 유지 설정 실패", "Screen hold failed")
-            case "pmset_sleepnow": return tr("잠자기 요청 실패", "Sleep request failed")
-            case "pmset_disablesleep": return tr("잠자기 설정 실패", "Sleep setting failed")
-            default: return tr("전원 관리 요청 실패", "Power request failed")
-            }
-        case "start": return tr("서비스 시작", "Service started")
-        case "stop": return tr("서비스 종료", "Service stopped")
-        case "panic", "watchdog", "unclean_exit": return tr("서비스 비정상 종료 감지", "Service stopped unexpectedly")
-        case "io": return tr("기록 저장 실패", "Couldn’t save a record")
-        case "recovered": return tr("서비스 오류 복구", "Service recovered")
-        default: return (o["level"] as? String) == "ERROR" ? tr("서비스 오류", "Service error") : nil
+                ? (.resumed, tr("배터리 회복", "Battery recovered")) : (.paused, tr("배터리 부족으로 중지", "Paused: low battery"))
+        case "closed_limit": return (.paused, tr("4시간이 지나 중지", "Paused after 4 hours"))
+        case "conflict": return (.trouble, tr("다른 앱이 꺼서 다시 켬", "Turned on again after another app"))
+        case "display_lost": return (.trouble, tr("화면 절전 방지 끊김", "Screen hold lost"))
+        case "settings_invalid": return (.trouble, tr("설정 읽기 실패", "Couldn’t read settings"))
+        case "action_failed": return (.trouble, tr("설정 실패", "Couldn’t apply a setting"))
+        case "panic", "watchdog", "unclean_exit": return (.trouble, tr("갑자기 종료됨", "Stopped unexpectedly"))
+        case "io": return (.trouble, tr("기록 저장 실패", "Couldn’t save a record"))
+        default: return (o["level"] as? String) == "ERROR" ? (.trouble, tr("오류", "Error")) : nil
         }
     }
 }

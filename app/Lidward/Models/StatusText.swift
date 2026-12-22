@@ -1,0 +1,126 @@
+import Foundation
+
+/// What the state is called. Short words only; docs/STYLE.md has the rules.
+extension DaemonStatus {
+    /// Why the service can't be replaced now. Closed Macs need extra care,
+    /// because a failed handoff puts them to sleep.
+    var serviceWaitReason: String? {
+        var report = self
+        // The new service ignores settings left by releases before 0.5.4.
+        if lidClosed == false, let version, LidwardVersion.isOlder(version, than: "0.5.4") == true {
+            report.settingsError = nil
+        }
+        if let reason = report.updateWaitReason { return reason }
+        if lidClosed == true {
+            guard let thermalPressure, let battery else { return Self.checking }
+            if !(0...2).contains(thermalPressure) { return tr("식은 뒤 진행됩니다", "Waiting to cool down") }
+            if battery < 20 { return tr("배터리 20% 이상 필요", "Needs 20% battery") }
+        }
+        return nil
+    }
+
+    var updateWaitReason: String? {
+        guard installed else { return tr("먼저 설치하세요", "Finish setup first") }
+        guard running, !serviceVersionUnknown, power == "AC" || power == "battery", let lidClosed else {
+            return Self.checking
+        }
+        if power == "battery" { return tr("전원을 연결하세요", "Connect power") }
+        if discharging { return Self.weakPower }
+        if settingsError != nil { return tr("설정을 다시 고르세요", "Choose a setting again") }
+        if externalHold && (lidClosed || !wantsHold) {
+            return tr("다른 앱의 절전 방지를 끄세요", "Turn off the other app")
+        }
+        guard pendingSleepDisabled == nil, issue == nil,
+            lidClosed ? (phase == "holding" && displayHeld) : ["holding", "released", "off"].contains(phase)
+        else { return Self.checking }
+        return nil
+    }
+
+    // MARK: Words
+
+    private static var checking: String { tr("상태 확인 중", "Checking status") }
+    private static var unknown: String { tr("상태 확인 안 됨", "Status Unknown") }
+    private static var turningOn: String { tr("켜는 중", "Turning On") }
+    private static var turningOff: String { tr("끄는 중", "Turning Off") }
+    private static var weakPower: String { tr("전력이 부족해 배터리가 줄어듦", "Weak power, battery draining") }
+
+    /// Something other than plain on, off or a safety pause.
+    var issue: String? {
+        guard running else { return nil }
+        if phase == "unknown-power" || (power != "AC" && power != "battery" && !protecting) { return Self.unknown }
+        guard let sleepDisabled, !serviceVersionUnknown else { return Self.unknown }
+        if wantsHold && !sleepDisabled { return Self.turningOn }
+        if sleepDisabled && pendingSleepDisabled == nil && owned == nil { return Self.unknown }
+        if !wantsHold && sleepDisabled && !externalHold { return Self.turningOff }
+        if !displayHeld && (holding || displayRequested == true) {
+            return tr("화면이 잠길 수 있음", "Screen May Lock")
+        }
+        if displayHeld && displayRequested == false { return Self.turningOff }
+        if settingsError != nil { return tr("설정을 읽지 못함", "Settings Unreadable") }
+        return nil
+    }
+
+    var title: String {
+        if !installed { return tr("설치 필요", "Setup Needed") }
+        if !fresh { return tr("다시 설치 필요", "Reinstall Needed") }
+        if needsServiceUpdate { return tr("업데이트 필요", "Update Needed") }
+        if let issue { return issue }
+        switch phase {
+        case "holding", "grace": return tr("절전 방지 켜짐", "Keep Awake On")
+        case "released", "off": return tr("절전 방지 꺼짐", "Keep Awake Off")
+        case "battery-low": return tr("배터리 부족", "Low Battery")
+        case "thermal": return tr("과열로 중지됨", "Paused: Too Hot")
+        case "closed-limit": return tr("4시간이 지나 중지됨", "Paused After 4 Hours")
+        default: return tr("확인 중", "Checking")
+        }
+    }
+
+    /// One line on what changes the state in the title, or what to do.
+    var summary: String {
+        guard running, !needsServiceUpdate else { return tr("관리자 암호 한 번 입력", "Needs your password once") }
+        if settingsError != nil { return tr("아래에서 다시 고르세요", "Choose again below") }
+        if issue != nil { return tr("잠시 기다려 주세요", "Just a moment") }
+        switch phase {
+        case "thermal": return tr("식으면 다시 켜짐", "Resumes when cool")
+        case "battery-low": return tr("전원을 연결하면 다시 켜짐", "Resumes when plugged in")
+        case "closed-limit": return tr("열거나 전원을 연결하면 다시 켜짐", "Open or plug in to resume")
+        default: break
+        }
+        guard holding else {
+            if externalHold { return tr("다른 앱이 절전 막는 중", "Another app blocks sleep") }
+            if clamshellSleeps == false { return tr("외장 화면 · 덮어도 켜짐", "External display: stays on") }
+            return mode == .auto && power == "battery"
+                ? tr("전원을 연결하면 켜짐", "Turns on when plugged in") : tr("덮으면 절전", "Sleeps when closed")
+        }
+        if let clock { return tr("\(clock)까지 · 끝나면 \(mode.next)", "Until \(clock) · then \(mode.next)") }
+        if power == "AC" && discharging { return Self.weakPower }
+        guard mode == .on else { return tr("전원 연결 중", "While plugged in") }
+        return power == "AC"
+            ? tr("전원을 빼도 켜짐", "Stays on when unplugged")
+            : tr("배터리 \(floor)%에서 중지", "Pauses at \(floor)% battery")
+    }
+
+    /// When the timer ends, like “오후 3:20”. It never runs longer than a day.
+    var clock: String? {
+        guard let until else { return nil }
+        var parts = Locale.Components(locale: .current)
+        parts.languageComponents = .init(languageCode: Language.korean ? .korean : .english)
+        parts.hourCycle = Locale.current.hourCycle
+        return until.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: Locale(components: parts)))
+    }
+
+    /// “3시간 20분”.
+    static func duration(_ minutes: Int) -> String {
+        let (hours, rest) = (minutes / 60, minutes % 60)
+        let parts = [
+            hours > 0 ? tr("\(hours)시간", "\(hours) hr") : nil, rest > 0 ? tr("\(rest)분", "\(rest) min") : nil,
+        ]
+        return parts.compactMap { $0 }.joined(separator: " ")
+    }
+
+    var serviceAction: String? {
+        if !installed { return tr("설치", "Install") }
+        if !fresh { return tr("다시 설치", "Reinstall") }
+        return needsServiceUpdate ? tr("업데이트", "Update") : nil
+    }
+}
