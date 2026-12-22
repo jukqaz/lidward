@@ -36,7 +36,9 @@ python3 -B scripts/field-sim.py app/build/Lidward.app/Contents/MacOS/lidward-cli
 
 ## 검사와 배포
 
-짧은 `fix/…`, `feat/…`, `ci/…` 브랜치에서 작업하고 PR은 `main`에 스쿼시 병합한다. PR마다 [Linux ARM 검사](.github/workflows/audit.yml)가 서식·서비스 호환성·의존성을 확인한다. `main`에 반영되면 이 검사 통과 후 macOS 빌드와 시험을 한 번 실행한다. 문서·라이선스·게시 워크플로만 변경하면 자동 빌드를 생략한다. 병합 전 전체 검사가 필요하거나 자동 빌드를 생략한 커밋을 배포하려면 해당 브랜치에서 `ci.yml`을 수동 실행한다.
+짧은 `fix/…`, `feat/…`, `ci/…` 브랜치에서 작업하고 PR은 `main`에 스쿼시 병합한다. PR과 `main`에서 [전체 CI](.github/workflows/ci.yml)가 같은 검사를 실행한다. [Linux 검사](.github/workflows/audit.yml)가 먼저 서식·서비스 호환성·의존성을 확인하고, 통과하면 macOS에서 서비스와 앱을 나눠 시험한다. 의존성은 매주 다시 확인한다. 문서·라이선스·게시 워크플로만 변경하면 전체 CI를 생략하므로, 이런 커밋을 배포하려면 `main`에서 `ci.yml`을 수동 실행한다.
+
+커밋에는 GitHub의 비공개 이메일(`…@users.noreply.github.com`)을 쓴다. 웹이나 `gh`로 병합하면 계정의 기본 이메일이 커밋에 남을 수 있으니 병합 전에 작성자 이메일을 확인한다.
 
 1. 서명용 Mac에서만 첫 빌드 전에 `sh app/tools/update-sign.sh init`으로 키를 준비한다. 개인 키는 옮기지 않는다. 서비스 코드·의존성이 바뀌면 `minimumServiceVersion`과 앱 테스트를 검토하고 `python3 -B app/tools/check-service.py`로 기준 태그와 비교한다.
 2. `Cargo.toml`과 `Cargo.lock`의 버전을 `X.Y.Z`로 함께 올린다. [전체 CI](.github/workflows/ci.yml)가 통과한 깨끗한 `main`에서 `sh app/build.sh`, `sh app/tools/update-sign.sh package`, `sh app/tools/release.sh verify`로 ZIP과 `.sig`를 만들고 검증한다.

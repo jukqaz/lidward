@@ -209,7 +209,7 @@ final class UpdateController {
             recoveryRequired = true
             return
         }
-        // Missing local tools and rejected releases won't improve with hourly polling.
+        // A rejected release won't improve with hourly polling.
         schedule(after: failure == .network || failure == .file ? 3600 : 86_400)
     }
 }

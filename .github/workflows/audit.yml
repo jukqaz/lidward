@@ -1,8 +1,10 @@
 name: audit
 
-# The same inexpensive checks run on every PR, before macOS and on demand.
+# ci.yml calls these inexpensive checks first. The weekly run catches new
+# advisories against dependencies that have not changed.
 on:
-  pull_request:
+  schedule:
+    - cron: '17 3 * * 1'
   workflow_call:
   workflow_dispatch:
 
