@@ -250,8 +250,9 @@ check("power alone does not keep a battery Mac awake", !status { $0.power = "bat
 var timed = choice
 timed.toggle("timer", true)
 timed.until = Date()
-check("a timer keeps it awake on any supply", timed.keepsAwake)
+check("a battery timer does not count while plugged in", !timed.keepsAwake)
 timed.power = "battery"
+check("a timer keeps it awake on battery", timed.keepsAwake)
 timed.discharging = true
 timed.battery = 35
 timed.floor = 35
@@ -266,21 +267,18 @@ let working = status {
     $0.conditions = ["ac", "task"]
     $0.task = "Codex"
 }
-func after(_ change: (inout DaemonStatus) -> Void = { _ in }) -> Bool {
-    var now = working
-    now.task = nil
-    change(&now)
-    return now.taskEnded(since: working)
-}
-check("the battery choice ends with its task", after() && !working.taskEnded(since: working))
+check("a task on battery uses the one-time choice", working.waitsForTask && working.spendsTask)
 for change in [
-    { $0.power = "AC" }, { $0.conditions = ["ac"] }, { $0.pid = 7 }, { $0.fresh = false }, { $0.task = "make" },
+    { $0.power = "AC" }, { $0.conditions = ["ac"] }, { $0.fresh = false }, { $0.task = nil },
+    {
+        $0.phase = "thermal"
+        $0.sleepDisabled = false
+    },
 ] as [(inout DaemonStatus) -> Void] {
-    check("other changes keep the battery choice", !after(change))
+    var other = working
+    change(&other)
+    check("the choice is not used yet", !other.spendsTask)
 }
-var (paused, resumed) = (working, working)
-(paused.phase, paused.sleepDisabled, resumed.task) = ("thermal", false, nil)
-check("a safety stop keeps the battery choice", !resumed.taskEnded(since: paused))
 
 // Agents at work, in a home folder of our own.
 let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -312,19 +310,21 @@ try touch(log, 400)
 try touch(rollout, 400)
 
 func tools(_ text: String) -> [Agents.Tool] { text.split(separator: "\n").compactMap { Agents.Tool(line: $0) } }
-let parsed = tools("  12     1 03-02:01:09 /opt/My Tools/claude \n 40 12 01:05 -zsh\nbroken line\n 41 12 x:05 zsh")
+let parsed = tools(
+    "  12     1 03-02:01:09 /opt/tools/claude --resume a b\n 40 12 01:05 -zsh\nbroken line\n 41 12 x:05 zsh")
 check(
-    "read process ages and paths with spaces",
+    "read process ages and commands",
     parsed == [
-        Agents.Tool(pid: 12, parent: 1, age: 266_469, path: "/opt/My Tools/claude"),
-        Agents.Tool(pid: 40, parent: 12, age: 65, path: "-zsh"),
+        Agents.Tool(pid: 12, parent: 1, age: 266_469, command: "/opt/tools/claude --resume a b"),
+        Agents.Tool(pid: 40, parent: 12, age: 65, command: "-zsh"),
     ] && parsed[0].agent == "Claude Code" && parsed[1].name == "zsh")
-let agent = "10 1 02:00:00 /Users/me/.local/share/claude/versions/2.1.0\n20 1 02:00:00 /opt/codex-aarch64\n"
+let agent = "10 1 02:00:00 /Users/me/.local/share/claude/versions/2.1.0 -p hi\n20 1 02:00:00 /opt/codex-aarch64\n"
+let snapshot = "/bin/zsh -c source /Users/me/.claude/shell-snapshots/snapshot-zsh-a.sh && make"
 for (line, name) in [
-    ("30 10 10:00 /bin/zsh", "Claude Code"), ("30 20 10:00 /bin/bash", "Codex"),
-    // A helper from the start, a day-long server, another tool and a shell of its own.
-    ("30 10 01:59:50 /bin/sh", nil), ("30 10 01:10:00 /bin/zsh", nil), ("30 10 10:00 /usr/bin/node", nil),
-    ("30 1 10:00 /bin/zsh", nil),
+    ("30 10 10:00 \(snapshot)", "Claude Code"), ("30 20 10:00 /bin/bash -lc make", "Codex"),
+    // Claude Code's own helper, a server left running, another tool and a shell in a terminal.
+    ("30 10 10:00 /bin/sh -c watch git", nil), ("30 10 01:10:00 \(snapshot)", nil),
+    ("30 10 10:00 /usr/bin/node /shell-snapshots/", nil), ("30 1 10:00 \(snapshot)", nil),
 ] as [(String, String?)] {
     let list = tools(agent + line)
     check("a running command: \(line)", list.count == 3 && Agents.working(home: home) { list } == name)

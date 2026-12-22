@@ -44,6 +44,14 @@ final class AppModel {
     private var agentCheck: ContinuousClock.Instant? = .now
     /// Keeps the checks on time while no window is open.
     private var watching: NSObjectProtocol?
+    /// Counts battery choices, so a slow look for agents can't undo a later one.
+    private var turn = 0
+    /// A task already used the battery choice. Remembered, because the task
+    /// may end while the app is closed or the Mac sleeps.
+    private var taskSeen: Bool {
+        get { defaults.bool(forKey: "batteryTaskSeen") }
+        set { if newValue != taskSeen { defaults.set(newValue, forKey: "batteryTaskSeen") } }
+    }
 
     private struct Choice {
         var conditions: [String]
@@ -144,11 +152,13 @@ final class AppModel {
 
     /// Only while the service waits for a task.
     private func watchAgents() {
-        guard status.running, status.conditions.contains("task") else {
+        guard status.waitsForTask else {
+            if status.running { taskSeen = false }
             watching.map(ProcessInfo.processInfo.endActivity)
             watching = nil
             return
         }
+        if status.spendsTask { taskSeen = true }
         if watching == nil {
             watching = ProcessInfo.processInfo.beginActivity(
                 options: .userInitiatedAllowingIdleSystemSleep, reason: "Watching for a working agent")
@@ -156,20 +166,27 @@ final class AppModel {
         guard let due = agentCheck, .now >= due else { return }
         agentCheck = nil
         agents.async {
-            if let name = Agents.working() { Agents.tell(name) }
-            DispatchQueue.main.async { self.agentCheck = .now + Agents.interval }
+            let name = Agents.working()
+            if let name { Agents.tell(name) }
+            DispatchQueue.main.async {
+                self.agentCheck = .now + Agents.interval
+                if name == nil { self.endTask() }
+            }
         }
+    }
+
+    /// The battery choice is for one task. A forgotten one could keep the Mac
+    /// awake in a bag weeks later. Tried again until the service agrees.
+    private func endTask() {
+        guard status.waitsForTask, status.task == nil, taskSeen, requested == nil, !busy else { return }
+        cli.async { _ = LidwardCLI.set(["--task", "off"]) }
     }
 
     private func reloadStatus() -> Bool {
         lastLoad = .now
         let current = DaemonStatus.load()
         guard current != status else { return false }
-        let ended = current.taskEnded(since: status)
         status = current
-        // The battery choice is for this task only. A forgotten one could
-        // keep the Mac awake in a bag weeks later.
-        if ended { cli.async { _ = LidwardCLI.set(["--task", "off"]) } }
         return true
     }
 
@@ -265,31 +282,7 @@ final class AppModel {
             Self.alert(
                 tr("전원 서비스 버전", "Power Service Version"), [versions, note].compactMap { $0 }.joined(separator: "\n\n"))
         case .power(let on): choose(["--power", on ? "on" : "off"]) { $0.toggle("ac", on) }
-        case .battery(.sleep):
-            choose(["--task", "off", "--timer", "off"]) {
-                $0.toggle("task", false)
-                $0.toggle("timer", false)
-            }
-        case .battery(.task):
-            // Look first, so the service sees the agent together with the choice.
-            agents.async {
-                let name = Agents.working()
-                if let name { Agents.tell(name) }
-                DispatchQueue.main.async {
-                    self.choose(["--task", "on", "--timer", "off"]) {
-                        $0.toggle("timer", false)
-                        $0.toggle("task", true)
-                        $0.task = name ?? $0.task
-                    }
-                    self.publish()
-                }
-            }
-        case .battery(.minutes(let minutes)):
-            choose(["--task", "off", "--timer", "\(minutes)m"]) {
-                $0.toggle("task", false)
-                $0.toggle("timer", true)
-                $0.until = Date().addingTimeInterval(Double(minutes) * 60)
-            }
+        case .battery(let choice): chooseBattery(choice)
         case .floor(let percent): choose(["--floor", "\(percent)"]) { $0.floor = percent }
         case .idle(let minutes):
             guard status.canSetIdleDimming, MenuSnapshot.delays.contains(minutes) || minutes == idleMinutes else {
@@ -379,6 +372,39 @@ final class AppModel {
         Self.alert(
             tr("Lidward 업데이트", "Lidward Update"), "\(updates.message)\n\n\(status.versionLabel(appVersion: appVersion))"
         )
+    }
+
+    private func chooseBattery(_ choice: BatteryChoice) {
+        turn += 1
+        switch choice {
+        case .sleep:
+            choose(["--task", "off", "--timer", "off"]) {
+                $0.toggle("task", false)
+                $0.toggle("timer", false)
+            }
+        case .minutes(let minutes):
+            choose(["--task", "off", "--timer", "\(minutes)m"]) {
+                $0.toggle("task", false)
+                $0.toggle("timer", true)
+                $0.until = Date().addingTimeInterval(Double(minutes) * 60)
+            }
+        case .task:
+            // Look first, so the service sees the agent together with the choice.
+            agents.async { [turn] in
+                let name = Agents.working()
+                if let name { Agents.tell(name) }
+                DispatchQueue.main.async {
+                    guard turn == self.turn, !self.busy else { return }
+                    self.taskSeen = false
+                    self.choose(["--task", "on", "--timer", "off"]) {
+                        $0.toggle("timer", false)
+                        $0.toggle("task", true)
+                        $0.task = name ?? $0.task
+                    }
+                    self.publish()
+                }
+            }
+        }
     }
 
     /// Save a condition through the CLI, off the main thread.

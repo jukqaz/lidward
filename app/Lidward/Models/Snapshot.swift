@@ -89,8 +89,7 @@ struct MenuSnapshot: Equatable {
     }
 
     var supplies: [Supply] {
-        // Without the charger rule, the battery choice also counts while plugged in.
-        let plugged = status.conditions.contains("ac") ? tr("켜 두기", "Stay on") : status.batteryChoice
+        let plugged = status.conditions.contains("ac") ? tr("켜 두기", "Stay on") : tr("잠자기", "Sleep")
         return [
             Supply(kind: .power, now: status.running && status.power == "AC", value: plugged),
             Supply(kind: .battery, now: status.running && status.power == "battery", value: status.batteryChoice),

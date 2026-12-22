@@ -51,13 +51,13 @@ enum Cmd {
     /// Choose when to stay awake (administrators, without sudo)
     #[command(arg_required_else_help = true)]
     Set {
-        /// While external power is connected
+        /// With external power: stay awake or sleep
         #[arg(long)]
         power: Option<Switch>,
-        /// While Claude Code or Codex works (the app must run), or a tool such as caffeinate asks to stay awake
+        /// On battery: while Claude Code or Codex works (the app must run) or a tool such as caffeinate asks for it
         #[arg(long)]
         task: Option<Switch>,
-        /// For this long, 1 minute to 24 hours, e.g. 90m or 3h. "off" ends it
+        /// On battery: for this long, 1 minute to 24 hours, e.g. 90m or 3h. "off" ends it
         #[arg(long, value_name = "DURATION")]
         timer: Option<String>,
         /// Let the Mac sleep below this battery level, 10 to 50
@@ -256,8 +256,8 @@ fn conditions_text(enabled: &[String], until: Option<i64>) -> String {
         .iter()
         .map(|name| match (name.as_str(), until) {
             ("ac", _) => "external power".into(),
-            ("task", _) => "running task".into(),
-            ("timer", Some(t)) => format!("until {}", files::local_time(t)),
+            ("task", _) => "running task on battery".into(),
+            ("timer", Some(t)) => format!("until {} on battery", files::local_time(t)),
             (other, _) => other.into(),
         })
         .collect();

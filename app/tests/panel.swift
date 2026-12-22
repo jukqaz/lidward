@@ -87,8 +87,9 @@ enum PanelTests {
         ),
         ("ahead-idle", .on, .on, snapshot { $0.status.conditions = ["ac", "task"] }),
         (
-            "both", .on, .on,
+            "tool", .on, .on,
             snapshot {
+                onBattery(&$0)
                 $0.status.conditions = ["task"]
                 $0.status.task = "a-tool-with-a-really-long-name"
             }
@@ -356,8 +357,8 @@ enum PanelTests {
                     let stays = on.contains("timer") || (on.contains("task") && task != nil)
                     rows =
                         rows && s.supplies.map(\.now) == [power == "AC", power == "battery"]
-                        && s.supplies.map(\.value) == [on.contains("ac") ? "켜 두기" : battery, battery]
-                        && s.status.keepsAwake == (stays || (on.contains("ac") && power == "AC"))
+                        && s.supplies.map(\.value) == [on.contains("ac") ? "켜 두기" : "잠자기", battery]
+                        && s.status.keepsAwake == (power == "AC" ? on.contains("ac") : stays)
                 }
             }
         }

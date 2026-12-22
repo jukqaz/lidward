@@ -1,4 +1,5 @@
-//! When to stay awake. The app and `lidward set` write one small file; the
+//! When to stay awake: one switch for external power, and a task or a timer
+//! for battery. The app and `lidward set` write one small file; the
 //! daemon only reads it. A missing file means external power only, and no
 //! value can turn off the battery, heat or closed-lid limits.
 //!
@@ -20,9 +21,10 @@ pub const TIMER_MAX_S: i64 = 24 * 3600;
 pub struct Conditions {
     /// While external power is connected.
     pub power: bool,
-    /// While a coding agent works or a command-line tool asks macOS to stay awake.
+    /// On battery, while a coding agent works or a command-line tool asks
+    /// macOS to stay awake.
     pub task: bool,
-    /// Until this wall-clock second.
+    /// On battery, until this wall-clock second.
     pub until: Option<i64>,
     pub battery_floor: u8,
 }
@@ -121,10 +123,9 @@ impl Reasons {
     /// Why to hold on this supply. Unknown power never starts or ends a hold.
     pub fn on(self, power: Power) -> Option<&'static str> {
         match power {
-            Power::Unknown => None,
             Power::Ac if self.power => Some("ac"),
-            _ if self.task => Some("task"),
-            _ if self.timer => Some("timer"),
+            Power::Battery if self.task => Some("task"),
+            Power::Battery if self.timer => Some("timer"),
             _ => None,
         }
     }
@@ -200,7 +201,7 @@ mod tests {
     }
 
     #[test]
-    fn power_alone_never_holds_on_battery() {
+    fn each_supply_follows_its_own_choice() {
         let all = Reasons {
             power: true,
             task: true,
@@ -214,6 +215,12 @@ mod tests {
         assert_eq!(all.on(Power::Battery), Some("task"));
         assert_eq!(all.on(Power::Unknown), None);
         assert_eq!(power.on(Power::Battery), None);
+        let battery = Reasons {
+            power: false,
+            ..all
+        };
+        assert_eq!(battery.on(Power::Battery), Some("task"));
+        assert_eq!(battery.on(Power::Ac), None);
         assert_eq!(Reasons::default().on(Power::Ac), None);
     }
 

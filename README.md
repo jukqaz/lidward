@@ -21,10 +21,10 @@ A battery choice counts once. When the time is up, or the task ends on battery, 
 
 **Until the task ends** waits for:
 
-- Claude Code or Codex at work. Lidward looks at when their session logs last changed and whether they are running a command. It never reads the logs, and it notices the end about 6 minutes after the last activity. The app has to be running for this.
+- Claude Code or Codex at work. Lidward looks at when their session logs last changed and whether they are running a command. It never reads the logs, and it notices the end about 6 minutes after the last activity. A single command counts for up to an hour. This needs the app to be open and the agent to use its usual folder in your home folder.
 - any command-line tool that asks macOS to stay awake, such as `caffeinate -i make`. It ends a minute after the tool stops asking.
 
-Apps such as music players, video calls and remote desktops ask macOS to stay awake all the time, so they don't count. For other agents and tools, choose a time.
+Apps such as music players, video calls and remote desktops ask macOS to stay awake all the time, so they don't count. For other agents and longer commands, choose a time.
 
 Lidward lets the Mac sleep anyway when:
 

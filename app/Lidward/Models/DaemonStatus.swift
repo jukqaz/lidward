@@ -103,8 +103,8 @@ struct DaemonStatus: Equatable {
     /// Whether the service would still hold with these choices.
     var keepsAwake: Bool {
         if discharging, let battery, battery < floor { return false }
-        return (conditions.contains("ac") && power == "AC") || (conditions.contains("task") && task != nil)
-            || conditions.contains("timer")
+        if power == "AC" { return conditions.contains("ac") }
+        return conditions.contains("timer") || (conditions.contains("task") && task != nil)
     }
     mutating func toggle(_ condition: String, _ on: Bool) {
         conditions.removeAll { $0 == condition }
@@ -123,12 +123,9 @@ struct DaemonStatus: Equatable {
         if let clock { return tr("\(clock)까지", "Until \(clock)") }
         return conditions.contains("task") ? tr("작업이 끝날 때까지", "Until task ends") : tr("잠자기", "Sleep")
     }
-    /// The task that kept the Mac awake on battery is over. A restarted
-    /// service or a safety stop also shows no task for a while.
-    func taskEnded(since old: DaemonStatus) -> Bool {
-        running && old.holding && old.pid == pid && old.task != nil && task == nil && power == "battery"
-            && conditions.contains("task")
-    }
+    var waitsForTask: Bool { running && conditions.contains("task") }
+    /// A task is using up the one-time battery choice.
+    var spendsTask: Bool { waitsForTask && holding && power == "battery" && task != nil }
     var externalHold: Bool { running && sleepDisabled == true && pendingSleepDisabled == nil && owned == false }
 
     func versionLabel(appVersion: String) -> String {
@@ -274,11 +271,11 @@ struct DaemonStatus: Equatable {
                 ? tr("진행 중인 작업이 없어 충전기를 빼면 잠듭니다", "No task running: sleeps when unplugged")
                 : tr("충전기를 빼도 작업이 끝날 때까지 켜 둡니다", "Until the task ends even when unplugged")
         }
-        if holding, let clock { return tr("\(clock)까지 켜 둔 뒤 잠듭니다", "Sleeps after \(clock)") }
-        if holding, let name = task?.prefix(20) {
+        if holding, !plugged, let clock { return tr("\(clock)까지 켜 둔 뒤 잠듭니다", "Sleeps after \(clock)") }
+        if holding, !plugged, let name = task?.prefix(20) {
             return tr("\(name) 작업이 끝나면 잠듭니다", "Sleeps when \(name) is done")
         }
-        if waits && task == nil { return tr("진행 중인 작업이 없습니다", "No task is running") }
+        if !plugged && waits && task == nil { return tr("진행 중인 작업이 없습니다", "No task is running") }
         return plugged
             ? tr("켜 두려면 ‘충전 중’에서 고르세요", "Choose under “Charger” to stay on")
             : tr("켜 두려면 ‘배터리’에서 고르세요", "Choose under “Battery” to stay on")
