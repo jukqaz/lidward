@@ -30,9 +30,6 @@ starting, SleepDisabled Some(false): starting
 starting, SleepDisabled Some(true): starting
 starting, SleepDisabled None: starting: SleepDisabled is unreadable
 battery-low, no reading: battery unreadable while discharging: sleep allowed
-holding for a task: holding (task: Claude Code): the Mac stays awake, even with the lid closed
-mode auto: automatic (external power)
-mode auto: automatic (external power, running task on battery)
-mode auto: automatic (no condition is on)
-mode on: on until changed
-mode off: off until changed
+mode auto: automatic, while plugged in
+mode on: always
+mode off: off

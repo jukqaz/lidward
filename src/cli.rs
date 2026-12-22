@@ -1,12 +1,12 @@
 //! Command-line interface.
 
-use crate::conditions::{Conditions, TIMER_MAX_S};
+use crate::conditions::{Conditions, Mode, TIMER_MAX_S};
 use crate::daemon;
 use crate::files::{self, Status};
 use crate::logging::{self, Filter, Level};
 use crate::macos;
 use crate::state::Power;
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{Parser, Subcommand};
 use std::fmt::Write as _;
 use std::fs;
 use std::io::{self, Read, Seek, SeekFrom};
@@ -26,18 +26,12 @@ const ADMIN_GID: u32 = 80;
 #[command(
     name = "lidward",
     version,
-    about = "Keep a closed MacBook awake on power, for a task or for a set time.",
+    about = "Keep a MacBook awake, even with the lid closed.",
     long_about = None
 )]
 struct Cli {
     #[command(subcommand)]
     command: Cmd,
-}
-
-#[derive(Clone, Copy, ValueEnum)]
-enum Switch {
-    On,
-    Off,
 }
 
 #[derive(Subcommand)]
@@ -51,13 +45,10 @@ enum Cmd {
     /// Choose when to stay awake (administrators, without sudo)
     #[command(arg_required_else_help = true)]
     Set {
-        /// With external power: stay awake or sleep
+        /// The lasting choice. Also ends a running timer
         #[arg(long)]
-        power: Option<Switch>,
-        /// On battery: while Claude Code or Codex works (the app must run) or a tool such as caffeinate asks for it
-        #[arg(long)]
-        task: Option<Switch>,
-        /// On battery: for this long, 1 minute to 24 hours, e.g. 90m or 3h. "off" ends it
+        mode: Option<Mode>,
+        /// Stay awake for this long, 1 minute to 24 hours, e.g. 90m or 3h, then go back to the mode. "off" ends it
         #[arg(long, value_name = "DURATION")]
         timer: Option<String>,
         /// Let the Mac sleep below this battery level, 10 to 50
@@ -82,6 +73,12 @@ enum Cmd {
         #[arg(long)]
         grep: Option<String>,
         /// Print raw JSON lines
+        #[arg(long)]
+        json: bool,
+    },
+    /// List other apps that keep the Mac awake while the lid is open
+    Others {
+        /// Print machine-readable JSON
         #[arg(long)]
         json: bool,
     },
@@ -114,12 +111,7 @@ pub fn run() -> i32 {
     }
     match cli.command {
         Cmd::Status { json } => status(json),
-        Cmd::Set {
-            power,
-            task,
-            timer,
-            floor,
-        } => set(power, task, timer.as_deref(), floor),
+        Cmd::Set { mode, timer, floor } => set(mode, timer.as_deref(), floor),
         Cmd::Logs {
             lines,
             follow,
@@ -128,6 +120,7 @@ pub fn run() -> i32 {
             grep,
             json,
         } => logs(lines, follow, since, level, grep, json),
+        Cmd::Others { json } => others(json),
         Cmd::Doctor => doctor(),
         Cmd::Install => install(),
         Cmd::Uninstall { release } => uninstall(release),
@@ -214,10 +207,7 @@ fn phase_text(s: &Status) -> String {
     if let Some(issue) = flag_issue(s, s.sleep_disabled) {
         return format!("{}: {issue}", s.phase);
     }
-    let reason = match (s.reason.as_deref(), s.task.as_deref()) {
-        (Some("task"), Some(name)) => format!("task: {name}"),
-        (reason, _) => reason.unwrap_or("-").to_string(),
-    };
+    let reason = s.reason.as_deref().unwrap_or("-");
     match s.phase.as_str() {
         "holding" => format!("holding ({reason}): the Mac stays awake, even with the lid closed"),
         "grace" => format!(
@@ -243,34 +233,22 @@ fn phase_text(s: &Status) -> String {
     }
 }
 
-fn mode_text(s: &Status) -> String {
-    match (s.mode.as_str(), s.mode_until) {
-        ("auto", until) => format!("automatic ({})", conditions_text(&s.triggers, until)),
-        (m, Some(t)) => format!("{m} until {}", files::local_time(t)),
-        (m, None) => format!("{m} until changed"),
-    }
-}
-
-fn conditions_text(enabled: &[String], until: Option<i64>) -> String {
-    let names: Vec<String> = enabled
-        .iter()
-        .map(|name| match (name.as_str(), until) {
-            ("ac", _) => "external power".into(),
-            ("task", _) => "running task on battery".into(),
-            ("timer", Some(t)) => format!("until {} on battery", files::local_time(t)),
-            (other, _) => other.into(),
-        })
-        .collect();
-    if names.is_empty() {
-        "no condition is on".into()
-    } else {
-        names.join(", ")
-    }
+fn mode_text(mode: &str, until: Option<i64>) -> String {
+    let lasting = match mode {
+        "auto" => "automatic, while plugged in",
+        "on" => "always",
+        "off" => "off",
+        other => other,
+    };
+    until.map_or_else(
+        || lasting.to_string(),
+        |t| format!("until {}, then {lasting}", files::local_time(t)),
+    )
 }
 
 // ---------- set ----------
 
-fn set(power: Option<Switch>, task: Option<Switch>, timer: Option<&str>, floor: Option<u8>) -> i32 {
+fn set(mode: Option<Mode>, timer: Option<&str>, floor: Option<u8>) -> i32 {
     let now = files::now_s();
     let until = match timer {
         None => None,
@@ -288,13 +266,9 @@ fn set(power: Option<Switch>, task: Option<Switch>, timer: Option<&str>, floor: 
         let _lock = files::control_lock()?;
         // Start over from the defaults if the previous file is unreadable.
         let mut c = Conditions::load().unwrap_or_default();
-        if let Some(v) = power {
-            c.power = matches!(v, Switch::On);
-        }
-        if let Some(v) = task {
-            c.task = matches!(v, Switch::On);
-        }
-        c.until = until.unwrap_or(c.timer(now));
+        // The latest choice wins, so a new mode also ends a running timer.
+        c.until = until.unwrap_or(if mode.is_some() { None } else { c.timer(now) });
+        c.mode = mode.unwrap_or(c.mode);
         c.battery_floor = floor.unwrap_or(c.battery_floor);
         c.save()?;
         Ok(c)
@@ -302,8 +276,8 @@ fn set(power: Option<Switch>, task: Option<Switch>, timer: Option<&str>, floor: 
     match change() {
         Ok(c) => {
             println!(
-                "Stay awake: {}. Sleep below {}% battery.",
-                conditions_text(&c.enabled(now), c.timer(now)),
+                "Stay awake: {}. Pause below {}% battery.",
+                mode_text(c.mode.label(), c.timer(now)),
                 c.battery_floor
             );
             0
@@ -317,7 +291,7 @@ fn set(power: Option<Switch>, task: Option<Switch>, timer: Option<&str>, floor: 
             EXIT_ERROR
         }
         Err(e) => {
-            eprintln!("lidward: couldn't save the conditions: {e}");
+            eprintln!("lidward: couldn't save the choice: {e}");
             EXIT_ERROR
         }
     }
@@ -359,7 +333,7 @@ fn status(json: bool) -> i32 {
             if s.dry_run { " [dry-run]" } else { "" }
         );
         println!("  state          {}", phase_text(s));
-        println!("  mode           {}", mode_text(s));
+        println!("  mode           {}", mode_text(&s.mode, s.mode_until));
         let battery = s.battery_percent.map_or_default(|b| {
             format!(
                 " (battery {b}%{})",
@@ -907,7 +881,7 @@ fn remove_installation() -> io::Result<()> {
         files::remove_if_present(&legacy.join("mode"))?;
         files::remove_if_present(&legacy.join("settings"))?;
         files::remove_if_present(&files::conditions_path())?;
-        files::remove_if_present(&files::working_path())?;
+        files::remove_if_present(&legacy.join("working.json"))?;
     }
     for path in [
         files::owner_path(),
@@ -1027,10 +1001,10 @@ fn parse_assertions(out: &str) -> Vec<Assertion> {
 }
 
 /// Other apps keeping the Mac or the display awake, one entry per app and
-/// kind with the oldest age. `label` names a pid the way people know it.
+/// kind with the oldest age. `path` finds the app or tool behind a pid.
 fn other_holds(
     list: &[Assertion],
-    label: impl Fn(u32) -> Option<String>,
+    path: impl Fn(u32) -> Option<String>,
 ) -> Vec<(String, Hold, u64)> {
     let mut out: Vec<(String, Hold, u64)> = Vec::new();
     for a in list {
@@ -1041,8 +1015,8 @@ fn other_holds(
             continue;
         }
         let pid = a.for_pid.unwrap_or(a.pid);
-        let app = label(pid).unwrap_or_else(|| a.owner.clone());
-        if app.to_lowercase().contains("lidward") {
+        let app = path(pid).unwrap_or_else(|| a.owner.clone());
+        if macos::app_label(&app).to_lowercase().contains("lidward") {
             continue;
         }
         match out.iter_mut().find(|(n, h, _)| *n == app && *h == hold) {
@@ -1052,6 +1026,37 @@ fn other_holds(
     }
     out.sort_by(|a, b| a.1.cmp(&b.1).then(b.2.cmp(&a.2)));
     out
+}
+
+fn assertions() -> Result<Vec<Assertion>, macos::CmdError> {
+    macos::run("/usr/bin/pmset", &["-g", "assertions"], macos::CMD_TIMEOUT)
+        .map(|text| parse_assertions(&text))
+}
+
+/// The app shows these, so macOS's own services stay out.
+fn others(json: bool) -> i32 {
+    let list = match assertions() {
+        Ok(list) => list,
+        Err(e) => {
+            eprintln!("lidward: couldn't check power assertions: {e}");
+            return EXIT_ERROR;
+        }
+    };
+    let mut paths: Vec<String> = other_holds(&list, macos::process_app)
+        .into_iter()
+        .map(|(path, ..)| path)
+        .filter(|path| path.starts_with('/') && !macos::system_service(path))
+        .collect();
+    paths.sort_by_key(|path| macos::app_label(path).to_lowercase());
+    paths.dedup();
+    if json {
+        println!("{}", serde_json::json!(paths));
+    } else {
+        for path in &paths {
+            println!("{}", macos::app_label(path));
+        }
+    }
+    0
 }
 
 fn age_label(s: u64) -> String {
@@ -1174,15 +1179,16 @@ fn doctor_report() -> Report {
     }
     // Read current assertions on demand. A running or installed app by itself
     // says nothing about which process holds a power assertion.
-    match macos::run("/usr/bin/pmset", &["-g", "assertions"], macos::CMD_TIMEOUT) {
-        Ok(text) => {
-            for (app, hold, age) in other_holds(&parse_assertions(&text), macos::process_label) {
+    match assertions() {
+        Ok(list) => {
+            for (app, hold, age) in other_holds(&list, macos::process_app) {
                 let target = match hold {
                     Hold::Display => "display",
                     Hold::System => "system",
                 };
                 r.info(&format!(
-                    "{app} prevents idle {target} sleep ({})",
+                    "{} prevents idle {target} sleep ({})",
+                    macos::app_label(&app),
                     age_label(age)
                 ));
             }
@@ -1239,8 +1245,8 @@ mod tests {
     fn set_accepts_only_known_conditions_within_limits() {
         let parse = |args: &[&str]| Cli::try_parse_from([&["lidward", "set"], args].concat());
         for ok in [
-            &["--power", "off"][..],
-            &["--task", "on", "--timer", "90m", "--floor", "10"],
+            &["--mode", "off"][..],
+            &["--mode", "on", "--timer", "90m", "--floor", "10"],
             &["--timer", "off", "--floor", "50"],
         ] {
             assert!(parse(ok).is_ok(), "{ok:?}");
@@ -1248,14 +1254,16 @@ mod tests {
         for bad in [
             &[][..],
             &["power=on"],
-            &["--power", "maybe"],
+            &["--mode", "maybe"],
+            &["--power", "on"],
+            &["--task", "on"],
             &["--floor", "9"],
             &["--floor", "51"],
         ] {
             assert!(parse(bad).is_err(), "{bad:?}");
         }
         for bad in ["10s", "25h", "0", "-5m", "soon"] {
-            assert_eq!(set(None, None, Some(bad), None), EXIT_USAGE, "{bad}");
+            assert_eq!(set(None, Some(bad), None), EXIT_USAGE, "{bad}");
         }
     }
 
@@ -1538,34 +1546,65 @@ mod tests {
     #[test]
     fn other_holds_skip_lidward_powerd_and_brief_tasks() {
         let list = parse_assertions(ASSERTIONS);
-        let label = |pid: u32| match pid {
-            37859 => Some("oMLX".to_string()),
-            24135 => Some("lidward".to_string()),
+        let path = |pid: u32| match pid {
+            37859 => Some("/Applications/oMLX.app".to_string()),
+            24135 => Some("/usr/local/libexec/lidward".to_string()),
             _ => None,
         };
-        let holds = other_holds(&list, label);
+        let holds = other_holds(&list, path);
         assert_eq!(
             holds,
             vec![
                 ("zoom.us".to_string(), Hold::Display, 120 * 3600 + 5),
-                ("oMLX".to_string(), Hold::System, 12 * 60),
+                ("/Applications/oMLX.app".to_string(), Hold::System, 12 * 60),
             ]
         );
     }
 
     #[test]
-    fn app_label_names_the_outer_bundle() {
-        assert_eq!(
-            macos::app_label("/Applications/oMLX.app/Contents/MacOS/omlx-app"),
-            "oMLX"
-        );
-        assert_eq!(
-            macos::app_label(
-                "/Applications/A.app/Contents/Library/LoginItems/H.app/Contents/MacOS/h"
+    fn an_app_is_named_by_its_outer_bundle_and_macos_services_are_not_apps() {
+        for (path, app, name, system) in [
+            (
+                "/Applications/oMLX.app/Contents/MacOS/omlx-app",
+                "/Applications/oMLX.app",
+                "oMLX",
+                false,
             ),
-            "A"
-        );
-        assert_eq!(macos::app_label("/usr/libexec/caffeinate"), "caffeinate");
+            (
+                "/Applications/A.app/Contents/Library/LoginItems/H.app/Contents/MacOS/h",
+                "/Applications/A.app",
+                "A",
+                false,
+            ),
+            (
+                "/usr/bin/caffeinate",
+                "/usr/bin/caffeinate",
+                "caffeinate",
+                false,
+            ),
+            (
+                "/System/Applications/Music.app/Contents/MacOS/Music",
+                "/System/Applications/Music.app",
+                "Music",
+                false,
+            ),
+            (
+                "/usr/sbin/coreaudiod",
+                "/usr/sbin/coreaudiod",
+                "coreaudiod",
+                true,
+            ),
+            (
+                "/System/Library/CoreServices/powerd.bundle/powerd",
+                "/System/Library/CoreServices/powerd.bundle/powerd",
+                "powerd",
+                true,
+            ),
+        ] {
+            assert_eq!(macos::app_path(path), app);
+            assert_eq!(macos::app_label(app), name);
+            assert_eq!(macos::system_service(app), system, "{path}");
+        }
     }
 
     #[test]
@@ -1626,27 +1665,8 @@ mod tests {
             ..Status::default()
         };
         let _ = writeln!(out, "battery-low, no reading: {}", phase_text(&unreadable));
-        let task = Status {
-            phase: "holding".into(),
-            reason: Some("task".into()),
-            task: Some("Claude Code".into()),
-            sleep_disabled: Some(true),
-            ..Status::default()
-        };
-        let _ = writeln!(out, "holding for a task: {}", phase_text(&task));
-        for (mode, triggers) in [
-            ("auto", vec!["ac".into()]),
-            ("auto", vec!["ac".into(), "task".into()]),
-            ("auto", vec![]),
-            ("on", vec![]),
-            ("off", vec![]),
-        ] {
-            let s = Status {
-                mode: mode.into(),
-                triggers,
-                ..Status::default()
-            };
-            let _ = writeln!(out, "mode {mode}: {}", mode_text(&s));
+        for mode in ["auto", "on", "off"] {
+            let _ = writeln!(out, "mode {mode}: {}", mode_text(mode, None));
         }
         insta::assert_snapshot!(out);
     }

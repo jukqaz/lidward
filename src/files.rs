@@ -48,9 +48,6 @@ pub fn control_dir() -> PathBuf {
 pub fn conditions_path() -> PathBuf {
     control_dir().join("conditions.json")
 }
-pub fn working_path() -> PathBuf {
-    control_dir().join("working.json")
-}
 pub fn owner_path() -> PathBuf {
     support_dir().join("owner.json")
 }
@@ -361,8 +358,6 @@ pub struct Status {
     pub owned: bool,
     pub phase: String,
     pub reason: Option<String>,
-    /// The command-line tool the task condition is waiting for.
-    pub task: Option<String>,
     pub grace_remaining_s: Option<u64>,
     pub grace_seconds: Option<u64>,
     pub mode: String,
@@ -370,7 +365,6 @@ pub struct Status {
     pub display_held: bool,
     pub display_requested: Option<bool>,
     pub thermal_pressure: Option<u64>,
-    pub triggers: Vec<String>,
     pub battery_floor: u8,
     pub display_hold: String,
     pub end_action: String,
@@ -588,7 +582,6 @@ mod tests {
             owned: true,
             phase: "holding".into(),
             reason: Some("ac".into()),
-            task: None,
             grace_remaining_s: None,
             grace_seconds: Some(0),
             mode: "auto".into(),
@@ -596,7 +589,6 @@ mod tests {
             display_held: true,
             display_requested: Some(true),
             thermal_pressure: Some(0),
-            triggers: vec!["ac".into()],
             battery_floor: 20,
             display_hold: "always".into(),
             end_action: "none".into(),

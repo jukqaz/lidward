@@ -1,10 +1,7 @@
-//! When to stay awake: one switch for external power, and a task or a timer
-//! for battery. The app and `lidward set` write one small file; the
-//! daemon only reads it. A missing file means external power only, and no
-//! value can turn off the battery, heat or closed-lid limits.
-//!
-//! The app also reports a coding agent at work in a second file, because
-//! agents rarely ask macOS to stay awake. Only a recent report counts.
+//! When to stay awake: one lasting choice, and a timer that outranks it for a
+//! while. The app and `lidward set` write one small file; the daemon only
+//! reads it and never changes the choice. A missing file means automatic, and
+//! no value can turn off the battery, heat or closed-lid limits.
 
 use crate::files;
 use crate::state::{Power, BATTERY_FLOOR};
@@ -16,27 +13,77 @@ pub const FLOORS: RangeInclusive<u8> = 10..=50;
 /// Also bounds a timer after the wall clock is set back.
 pub const TIMER_MAX_S: i64 = 24 * 3600;
 
+/// The lasting choice. Only the user changes it.
+#[derive(Serialize, Deserialize, clap::ValueEnum, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    /// Sleep as usual
+    Off,
+    /// Stay awake while external power is connected
+    #[default]
+    Auto,
+    /// Stay awake on battery too
+    On,
+}
+
+impl Mode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Mode::Off => "off",
+            Mode::Auto => "auto",
+            Mode::On => "on",
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(default, deny_unknown_fields)]
+#[serde(from = "Saved")]
 pub struct Conditions {
-    /// While external power is connected.
-    pub power: bool,
-    /// On battery, while a coding agent works or a command-line tool asks
-    /// macOS to stay awake.
-    pub task: bool,
-    /// On battery, until this wall-clock second.
+    pub mode: Mode,
+    /// Stay awake until this wall-clock second, whatever the mode.
     pub until: Option<i64>,
     pub battery_floor: u8,
 }
 
-impl Default for Conditions {
+/// The file as written by this version or by 0.6, which had one switch for
+/// external power instead of a mode, and one for running tasks.
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Saved {
+    mode: Option<Mode>,
+    power: bool,
+    /// Accepted from 0.6 and ignored.
+    task: bool,
+    until: Option<i64>,
+    battery_floor: u8,
+}
+
+impl Default for Saved {
     fn default() -> Self {
-        Conditions {
+        Saved {
+            mode: None,
             power: true,
             task: false,
             until: None,
             battery_floor: BATTERY_FLOOR,
         }
+    }
+}
+
+impl From<Saved> for Conditions {
+    fn from(s: Saved) -> Self {
+        let previous = if s.power { Mode::Auto } else { Mode::Off };
+        Conditions {
+            mode: s.mode.unwrap_or(previous),
+            until: s.until,
+            battery_floor: s.battery_floor,
+        }
+    }
+}
+
+impl Default for Conditions {
+    fn default() -> Self {
+        Saved::default().into()
     }
 }
 
@@ -73,59 +120,29 @@ impl Conditions {
             .filter(|t| (1..=TIMER_MAX_S).contains(&t.saturating_sub(now_s)))
     }
 
-    /// Names of the conditions that are switched on, for the status file.
-    pub fn enabled(&self, now_s: i64) -> Vec<String> {
-        [
-            ("ac", self.power),
-            ("task", self.task),
-            ("timer", self.timer(now_s).is_some()),
-        ]
-        .into_iter()
-        .filter(|(_, on)| *on)
-        .map(|(name, _)| name.to_string())
-        .collect()
+    pub fn reasons(&self, now_s: i64) -> Reasons {
+        Reasons {
+            mode: self.mode,
+            timer: self.timer(now_s).is_some(),
+        }
     }
 }
 
-/// A coding agent at work, as the app last saw it.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Working {
-    name: String,
-    at: i64,
-}
-
-/// The app looks every 10 s. A report from the future or from an app that
-/// stopped must not keep the Mac awake.
-const REPORT_MAX_AGE_S: i64 = 30;
-
-fn parse_working(text: &str, now_s: i64) -> Option<String> {
-    let w: Working = serde_json::from_str(text).ok()?;
-    let recent = (0..=REPORT_MAX_AGE_S).contains(&now_s.saturating_sub(w.at));
-    let shown = (1..=32).contains(&w.name.chars().count()) && !w.name.contains(char::is_control);
-    (recent && shown).then_some(w.name)
-}
-
-pub fn working_agent(now_s: i64) -> Option<String> {
-    let text = files::read_small(&files::working_path()).ok()??;
-    parse_working(&text, now_s)
-}
-
-/// Conditions that are true right now.
+/// What the user asked for, as of now.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Reasons {
-    pub power: bool,
-    pub task: bool,
+    pub mode: Mode,
     pub timer: bool,
 }
 
 impl Reasons {
     /// Why to hold on this supply. Unknown power never starts or ends a hold.
     pub fn on(self, power: Power) -> Option<&'static str> {
-        match power {
-            Power::Ac if self.power => Some("ac"),
-            Power::Battery if self.task => Some("task"),
-            Power::Battery if self.timer => Some("timer"),
+        match (power, self.mode) {
+            (Power::Unknown, _) => None,
+            _ if self.timer => Some("timer"),
+            (_, Mode::On) => Some("on"),
+            (Power::Ac, Mode::Auto) => Some("ac"),
             _ => None,
         }
     }
@@ -140,8 +157,32 @@ mod tests {
     fn defaults_match_the_service_without_a_file() {
         let c = Conditions::parse("{}").unwrap();
         assert_eq!(c, Conditions::default());
-        assert_eq!(c.enabled(0), ["ac"]);
-        assert_eq!(c.battery_floor, 20);
+        assert_eq!((c.mode, c.until, c.battery_floor), (Mode::Auto, None, 20));
+    }
+
+    #[test]
+    fn a_file_from_the_previous_version_keeps_the_choice() {
+        for (old, mode) in [
+            (
+                r#"{"power":true,"task":false,"until":null,"battery_floor":30}"#,
+                Mode::Auto,
+            ),
+            (
+                r#"{"power":false,"task":true,"until":null,"battery_floor":30}"#,
+                Mode::Off,
+            ),
+            (r#"{"power":false,"battery_floor":30}"#, Mode::Off),
+            (
+                r#"{"mode":"on","power":false,"battery_floor":30}"#,
+                Mode::On,
+            ),
+        ] {
+            let c = Conditions::parse(old).unwrap();
+            assert_eq!((c.mode, c.battery_floor), (mode, 30), "{old}");
+            let saved = serde_json::to_string(&c).unwrap();
+            assert!(!saved.contains("power") && !saved.contains("task"));
+            assert_eq!(Conditions::parse(&saved).unwrap(), c);
+        }
     }
 
     #[test]
@@ -154,6 +195,8 @@ mod tests {
             r#"{"battery_floor":null}"#,
             r#"{"until":"tomorrow"}"#,
             r#"{"power":1}"#,
+            r#"{"mode":"always"}"#,
+            r#"{"mode":"On"}"#,
             r#"{"always":true}"#,
         ] {
             assert!(Conditions::parse(bad).is_err(), "{bad}");
@@ -179,56 +222,33 @@ mod tests {
     }
 
     #[test]
-    fn only_a_recent_plain_report_names_an_agent() {
-        let at = |name: &str, at: i64| format!(r#"{{"name":"{name}","at":{at}}}"#);
-        for age in [0, 30] {
-            let found = parse_working(&at("Claude Code", 1_000 - age), 1_000);
-            assert_eq!(found.as_deref(), Some("Claude Code"), "{age}");
-        }
-        for bad in [
-            at("Codex", 969),
-            at("Codex", 1_001),
-            at("Codex", i64::MIN),
-            at("", 1_000),
-            at(&"x".repeat(33), 1_000),
-            at("a\\nb", 1_000),
-            r#"{"name":null,"at":1000}"#.into(),
-            r#"{"name":"Codex","at":1000,"until":1}"#.into(),
-            String::new(),
+    fn a_timer_outranks_the_mode_and_then_gives_way_to_it() {
+        for (mode, ac, battery) in [
+            (Mode::Off, None, None),
+            (Mode::Auto, Some("ac"), None),
+            (Mode::On, Some("on"), Some("on")),
         ] {
-            assert_eq!(parse_working(&bad, 1_000), None, "{bad}");
+            let c = Conditions {
+                mode,
+                until: Some(1_000),
+                ..Conditions::default()
+            };
+            let on = |now, power| c.reasons(now).on(power);
+            for power in [Power::Ac, Power::Battery] {
+                assert_eq!(on(999, power), Some("timer"));
+            }
+            assert_eq!(on(1_000, Power::Ac), ac);
+            assert_eq!(on(1_000, Power::Battery), battery);
+            assert_eq!(on(999, Power::Unknown), None);
+            assert_eq!(on(1_000, Power::Unknown), None);
         }
-    }
-
-    #[test]
-    fn each_supply_follows_its_own_choice() {
-        let all = Reasons {
-            power: true,
-            task: true,
-            timer: true,
-        };
-        let power = Reasons {
-            power: true,
-            ..Reasons::default()
-        };
-        assert_eq!(all.on(Power::Ac), Some("ac"));
-        assert_eq!(all.on(Power::Battery), Some("task"));
-        assert_eq!(all.on(Power::Unknown), None);
-        assert_eq!(power.on(Power::Battery), None);
-        let battery = Reasons {
-            power: false,
-            ..all
-        };
-        assert_eq!(battery.on(Power::Battery), Some("task"));
-        assert_eq!(battery.on(Power::Ac), None);
-        assert_eq!(Reasons::default().on(Power::Ac), None);
     }
 
     proptest! {
         #[test]
-        fn accepted_files_round_trip(power in any::<bool>(), task in any::<bool>(),
+        fn accepted_files_round_trip(mode in prop::sample::select(vec![Mode::Off, Mode::Auto, Mode::On]),
             until in any::<Option<i64>>(), battery_floor in FLOORS, noise in "\\PC{0,80}") {
-            let c = Conditions { power, task, until, battery_floor };
+            let c = Conditions { mode, until, battery_floor };
             let text = serde_json::to_string(&c).unwrap();
             prop_assert_eq!(Conditions::parse(&text).unwrap(), c);
             if let Ok(parsed) = Conditions::parse(&noise) {
