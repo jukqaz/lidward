@@ -4,21 +4,27 @@
 
 A free, open-source menu bar app that keeps a closed MacBook awake, so you can reach it remotely or let a job finish. For Apple Silicon and macOS 26 or later. You bring your own remote access app.
 
-![Lidward on external power, and finishing a task on battery](docs/images/panel-en.png)
+![Lidward with a charger connected, and finishing a task on battery](docs/images/panel-en.png)
 
 > **A new version is on its way.** There is no public release yet. You can [build it yourself](CONTRIBUTING.md).
 
 ## When it stays on
 
-Turn on any of the three conditions. The Mac stays on while at least one is true, and its screen doesn't lock.
+The panel shows what a closed Mac does on each supply. Click a row to change it. While Lidward keeps the Mac on, the screen doesn't lock.
 
-| Condition | Keeps your Mac on | On battery |
+| When the lid closes | You can choose | At first |
 |---|---|---|
-| **Power** | while a charger is connected. On by default. | Sleeps as soon as you unplug it. |
-| **Task** | while a command-line tool asks macOS to stay awake, such as Claude Code, Codex or anything started with `caffeinate -i`. Ends a minute after it stops asking. | Keeps going |
-| **Timer** | for 30 minutes to 8 hours | Keeps going |
+| **Charger** | Stay on, or sleep | Stay on |
+| **Battery** | Sleep, stay on until the task ends, or stay on for 30 minutes to 4 hours | Sleep |
 
-Apps such as music players, video calls and remote desktops ask macOS to stay awake all the time, so they don't count as tasks. Coding agents count only while they make that request. Some keep asking until you close the session, even when idle. Others never ask, for example when they run inside another app. For those, use the timer.
+A battery choice counts once. When the time is up, or the task ends on battery, the row goes back to **Sleep**, so you don't have to remember to turn it off before the Mac goes in a bag. You can choose it before you unplug.
+
+**Until the task ends** waits for:
+
+- Claude Code or Codex at work. Lidward looks at when their session logs last changed and whether they are running a command. It never reads the logs, and it notices the end about 6 minutes after the last activity. The app has to be running for this.
+- any command-line tool that asks macOS to stay awake, such as `caffeinate -i make`. It ends a minute after the tool stops asking.
+
+Apps such as music players, video calls and remote desktops ask macOS to stay awake all the time, so they don't count. For other agents and tools, choose a time.
 
 Lidward lets the Mac sleep anyway when:
 
@@ -47,7 +53,7 @@ The clock icon shows recent activity. The gear has the rest:
 | Battery Cutoff | The battery level at which the Mac may sleep. |
 | Restart with FileVault… | Restarts now and unlocks the disk by itself, just this once. |
 | Open at Login, Automatic Updates | Turn each on or off. |
-| Quit Lidward | Stops dimming the screen. The power service keeps running. |
+| Quit Lidward | Asks whether to keep the Mac on or allow sleep. The power service runs without the app. |
 
 The app follows your Mac's language: Korean, or English for everything else. To choose one just for Lidward, use System Settings › General › Language & Region › Applications.
 

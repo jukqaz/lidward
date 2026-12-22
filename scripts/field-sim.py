@@ -529,6 +529,25 @@ def task_on_battery(s):
     s.wait("ended: release and sleep", lambda: released(s) and s.has("action", since=m, **WOULD_SLEEP), 25)
 
 
+def agent_on_battery(s):
+    """The app's report of a working agent holds like a task. A report that stops coming ends it."""
+    def report(age=0, name="Claude Code"):
+        path = s.root / "Library/Application Support/lidward/control/working.json"
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"name": name, "at": int(time.time()) - age}))
+        tmp.replace(path)
+
+    s.conditions(task=True)
+    report(age=40)
+    s.start("power=battery lid=closed")
+    s.never("an old report does not hold", lambda: holding(s, "task"), 7)
+    report()
+    s.wait("a new report holds", lambda: holding(s, "task") and s.status()["task"] == "Claude Code", 8)
+    m = s.mark()
+    s.never("the last report still counts", lambda: not holding(s, "task"), 60)
+    s.wait("reports stopped: release and sleep", lambda: released(s) and s.has("action", since=m, **WOULD_SLEEP), 45)
+
+
 def timer_on_battery(s):
     """A timer holds on battery until its time, then the Mac sleeps."""
     s.conditions(until=int(time.time()) + 15)
@@ -602,7 +621,7 @@ def heat_in_a_bag(s):
     s.wait("stop and sleep", lambda: s.phase() == "thermal" and released(s) and s.has("action", **WOULD_SLEEP), 17)
 
 
-SCENARIOS = [task_on_battery, timer_on_battery, change_conditions, closed_limit, heat_in_a_bag,
+SCENARIOS = [task_on_battery, agent_on_battery, timer_on_battery, change_conditions, closed_limit, heat_in_a_bag,
              lid_close_unplug, unplug_then_close, legacy_settings, battery_floor, thermal_ac, thermal_battery,
              weak_reconnect, thermal_unknown_power, restart_thermal, restart_drain,
              bag_check, bag_after_sleep, conflict, release_retry, foreign_flag, close_during_release,

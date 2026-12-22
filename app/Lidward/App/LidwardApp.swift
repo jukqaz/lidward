@@ -28,7 +28,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         content.perform = { [weak self] in self?.choose($0) }
         content.open = { [weak self] list, anchor in
             guard let menu = self?.menus.menu(list) else { return }
-            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: anchor)
+            // A row shows its value on the right, so its menu opens there.
+            let x = max(0, anchor.bounds.width - menu.size.width)
+            menu.popUp(positioning: nil, at: NSPoint(x: x, y: -4), in: anchor)
         }
         panel.onVisibilityChange = { [weak self] visible in
             if visible { self?.model.refresh(force: true) }
@@ -57,7 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func choose(_ command: MenuCommand) {
         switch command {
         // These stay in the panel. The rest open a window of their own.
-        case .power, .task, .timer, .floor, .idle, .login, .automatic: break
+        case .power, .battery, .floor, .idle, .login, .automatic: break
         default: panel.dismiss()
         }
         model.perform(command)

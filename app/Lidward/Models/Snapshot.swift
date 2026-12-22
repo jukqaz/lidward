@@ -2,59 +2,37 @@ import Foundation
 
 enum MenuCommand: Equatable {
     case service, checkServiceVersion
+    /// While plugged in: stay on, or sleep.
     case power(Bool)
-    case task(Bool)
-    /// Minutes from now, or `nil` to end the timer.
-    case timer(Int?)
+    case battery(BatteryChoice)
     case floor(Int)
     case idle(Int)
     case login, automatic, update, logs, restart, quit
 }
 
-/// One of the three conditions in the panel.
-struct Tile: Equatable {
-    enum Kind { case power, task, timer }
-    /// `live` keeps the Mac awake now, `waiting` is on but not true yet.
-    enum Mode { case live, waiting, off }
+/// What a closed Mac does on battery.
+enum BatteryChoice: Equatable {
+    case sleep, task
+    case minutes(Int)
+}
+
+/// What a closed Mac does on one supply: a row in the panel.
+struct Supply: Equatable {
+    enum Kind { case power, battery }
 
     let kind: Kind
-    let mode: Mode
-    let note: String
+    /// The Mac runs on this supply now.
+    let now: Bool
+    let value: String
 
-    var title: String {
-        switch kind {
-        case .power: tr("전원", "Power")
-        case .task: tr("작업", "Task")
-        case .timer: tr("시간", "Timer")
-        }
-    }
-
-    var symbol: String {
-        switch kind {
-        case .power: "powerplug.fill"
-        case .task: "terminal.fill"
-        case .timer: "timer"
-        }
-    }
-
+    var title: String { kind == .power ? tr("충전 중", "Charger") : tr("배터리", "Battery") }
+    var symbol: String { kind == .power ? "powerplug.fill" : "battery.75percent" }
     var help: String {
-        switch kind {
-        case .power: tr("전원이 연결된 동안 켜 둡니다.", "Stays on while power is connected.")
-        case .task:
-            tr(
-                "Codex나 caffeinate처럼 터미널 도구가 잠자기를 막는 동안 켜 둡니다. 배터리에서도 유지합니다.",
-                "Stays on while a command-line tool such as Codex or caffeinate blocks sleep, even on battery.")
-        case .timer: tr("정한 시간 동안 켜 둡니다. 배터리에서도 유지합니다.", "Stays on for a set time, even on battery.")
-        }
-    }
-
-    /// The timer opens a list instead.
-    var command: MenuCommand? {
-        switch kind {
-        case .power: .power(mode == .off)
-        case .task: .task(mode == .off)
-        case .timer: nil
-        }
+        kind == .power
+            ? tr("충전기를 연결한 동안 덮개를 닫으면 어떻게 할지 고릅니다.", "What a closed Mac does while plugged in.")
+            : tr(
+                "배터리로 쓰는 동안 덮개를 닫으면 어떻게 할지 고릅니다. 끝나면 다시 잠자기로 돌아갑니다.",
+                "What a closed Mac does on battery. It goes back to sleeping afterwards.")
     }
 }
 
@@ -64,8 +42,6 @@ struct MenuSnapshot: Equatable {
     var brightnessAvailable = true
     var measuredBrightness: Float?
     var idleMinutes = 5
-    /// Whole minutes left on the timer, rounded up.
-    var timerMinutes: Int?
     var login = false
     var automatic = true
     var updateReady = true
@@ -79,16 +55,15 @@ struct MenuSnapshot: Equatable {
 
     static let delays = [0, 1, 5, 10, 15]
     static let floors = [10, 20, 30, 40, 50]
-    static let timers = [30, 60, 120, 240, 480]
+    /// A closed Mac on battery stops after 4 hours anyway.
+    static let timers = [30, 60, 120, 240]
 
     static func delayTitle(_ minutes: Int) -> String {
         minutes == 0 ? tr("사용 안 함", "Off") : duration(minutes)
     }
 
     static func duration(_ minutes: Int) -> String {
-        let (h, m) = (minutes / 60, minutes % 60)
-        if h == 0 { return tr("\(m)분", "\(m) min") }
-        return m == 0 ? tr("\(h)시간", "\(h) hr") : tr("\(h)시간 \(m)분", "\(h) hr \(m) min")
+        minutes < 60 ? tr("\(minutes)분", "\(minutes) min") : tr("\(minutes / 60)시간", "\(minutes / 60) hr")
     }
 
     enum Light: CaseIterable { case on, off, stopped }
@@ -113,45 +88,13 @@ struct MenuSnapshot: Equatable {
         notice ?? tr("배터리 \(status.floor)%에서 멈춤", "Stops at \(status.floor)% battery")
     }
 
-    var tiles: [Tile] {
-        let holding = status.holding
-        func tile(_ kind: Tile.Kind, _ key: String, _ now: Bool, _ live: String) -> Tile {
-            guard status.conditions.contains(key) else { return Tile(kind: kind, mode: .off, note: tr("꺼짐", "Off")) }
-            let mode: Tile.Mode = holding && now ? .live : .waiting
-            return Tile(kind: kind, mode: mode, note: mode == .live ? live : tr("기다리는 중", "Waiting"))
-        }
-        let left = timerMinutes.map(Self.duration) ?? tr("곧 끝남", "Ending")
-        var timer = tile(.timer, "timer", true, left)
-        // Protection pauses the hold, not the clock.
-        if timer.mode == .waiting { timer = Tile(kind: .timer, mode: .waiting, note: left) }
+    var supplies: [Supply] {
+        // Without the charger rule, the battery choice also counts while plugged in.
+        let plugged = status.conditions.contains("ac") ? tr("켜 두기", "Stay on") : status.batteryChoice
         return [
-            tile(.power, "ac", status.power == "AC", tr("적용 중", "Active")),
-            tile(.task, "task", status.task != nil, status.task ?? ""),
-            timer,
+            Supply(kind: .power, now: status.running && status.power == "AC", value: plugged),
+            Supply(kind: .battery, now: status.running && status.power == "battery", value: status.batteryChoice),
         ]
-    }
-
-    struct Remote: Equatable {
-        let ready: Bool
-        let title: String
-        let note: String
-    }
-
-    /// Whether a closed Mac stays reachable. The remote app itself is not checked.
-    var remote: Remote {
-        let sleeps = tr("잠들 수 있음", "Can sleep")
-        let risk = tr("원격이 끊길 수 있음", "Remote may disconnect")
-        if status.holding {
-            return status.displayHeld
-                ? Remote(
-                    ready: true, title: tr("원격 접속 준비됨", "Remote access ready"), note: tr("화면 잠기지 않음", "Won’t lock"))
-                : Remote(ready: false, title: risk, note: tr("화면 잠길 수 있음", "May lock"))
-        }
-        guard status.running, status.issue == nil else {
-            return Remote(ready: false, title: tr("원격 상태 확인 불가", "Remote status unknown"), note: "")
-        }
-        if status.protecting { return Remote(ready: false, title: risk, note: sleeps) }
-        return Remote(ready: false, title: tr("덮으면 원격이 끊김", "Disconnects if closed"), note: sleeps)
     }
 
     var screenSummary: String {

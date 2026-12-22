@@ -48,6 +48,9 @@ pub fn control_dir() -> PathBuf {
 pub fn conditions_path() -> PathBuf {
     control_dir().join("conditions.json")
 }
+pub fn working_path() -> PathBuf {
+    control_dir().join("working.json")
+}
 pub fn owner_path() -> PathBuf {
     support_dir().join("owner.json")
 }

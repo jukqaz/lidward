@@ -54,7 +54,7 @@ enum Cmd {
         /// While external power is connected
         #[arg(long)]
         power: Option<Switch>,
-        /// While a command-line tool such as caffeinate asks macOS to stay awake
+        /// While Claude Code or Codex works (the app must run), or a tool such as caffeinate asks to stay awake
         #[arg(long)]
         task: Option<Switch>,
         /// For this long, 1 minute to 24 hours, e.g. 90m or 3h. "off" ends it
@@ -907,6 +907,7 @@ fn remove_installation() -> io::Result<()> {
         files::remove_if_present(&legacy.join("mode"))?;
         files::remove_if_present(&legacy.join("settings"))?;
         files::remove_if_present(&files::conditions_path())?;
+        files::remove_if_present(&files::working_path())?;
     }
     for path in [
         files::owner_path(),

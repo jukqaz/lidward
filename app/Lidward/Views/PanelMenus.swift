@@ -4,7 +4,8 @@ import AppKit
 final class PanelMenus: NSObject, NSMenuDelegate {
     let gear = NSMenu(title: "Lidward")
     let history = NSMenu()
-    let timer = NSMenu()
+    let power = NSMenu()
+    let battery = NSMenu()
     private let idle = NSMenuItem()
     private let floor = NSMenuItem()
     private let login = NSMenuItem()
@@ -19,7 +20,7 @@ final class PanelMenus: NSObject, NSMenuDelegate {
     init(perform: @escaping (MenuCommand) -> Void) {
         self.perform = perform
         super.init()
-        for menu in [gear, history, timer] { menu.autoenablesItems = false }
+        for menu in [gear, history, power, battery] { menu.autoenablesItems = false }
         history.delegate = self
         submenu(idle, tr("미사용 시 밝기 낮추기", "Dim When Idle"))
         submenu(floor, tr("배터리 멈춤 기준", "Battery Cutoff"))
@@ -66,7 +67,8 @@ final class PanelMenus: NSObject, NSMenuDelegate {
 
     func menu(_ list: PanelList) -> NSMenu {
         switch list {
-        case .timer: timer
+        case .power: power
+        case .battery: battery
         case .history: history
         case .gear: gear
         }
@@ -110,7 +112,11 @@ final class PanelMenus: NSObject, NSMenuDelegate {
             .joined(separator: "\n")
         restart.isEnabled = available && state.adminReady && !state.updateBusy
         quit.isEnabled = available
-        if previous?.status.conditions != state.status.conditions || previous == nil { showTimer(state) }
+        if previous?.status.conditions != state.status.conditions || previous?.status.until != state.status.until
+            || previous == nil
+        {
+            showSupplies(state.status)
+        }
         if previous == nil || previous?.recent != state.recent { showRecent(state.recent) }
     }
 
@@ -129,14 +135,36 @@ final class PanelMenus: NSObject, NSMenuDelegate {
         if item.badge?.stringValue != title(chosen) { item.badge = NSMenuItemBadge(string: title(chosen)) }
     }
 
-    private func showTimer(_ state: MenuSnapshot) {
-        timer.removeAllItems()
-        for minutes in MenuSnapshot.timers {
-            add(NSMenuItem(), MenuSnapshot.duration(minutes), .timer(minutes), to: timer)
+    private func showSupplies(_ status: DaemonStatus) {
+        power.removeAllItems()
+        battery.removeAllItems()
+        func row(_ menu: NSMenu, _ title: String, _ on: Bool, _ command: MenuCommand) {
+            let item = NSMenuItem()
+            add(item, title, command, to: menu)
+            item.state = on ? .on : .off
         }
-        guard state.status.conditions.contains("timer") else { return }
-        timer.addItem(.separator())
-        add(NSMenuItem(), tr("끄기", "Turn Off"), .timer(nil), to: timer)
+        let (plugged, waits) = (status.conditions.contains("ac"), status.conditions.contains("task"))
+        let sleep = tr("잠자기", "Sleep")
+        row(power, tr("켜 두기", "Stay On"), plugged, .power(true))
+        row(power, sleep, !plugged, .power(false))
+
+        row(battery, sleep, !waits && status.clock == nil, .battery(.sleep))
+        row(battery, tr("작업이 끝날 때까지 켜 두기", "Stay On Until the Task Ends"), waits, .battery(.task))
+        battery.items.last?.toolTip = tr(
+            "Claude Code와 Codex가 일하는 동안, 또는 caffeinate 같은 터미널 도구가 잠자기를 막는 동안 켜 둡니다.",
+            "While Claude Code or Codex works, or a command-line tool such as caffeinate blocks sleep.")
+        battery.addItem(.separator())
+        if let clock = status.clock {
+            // The running timer. Choosing it again keeps it.
+            let item = NSMenuItem(
+                title: tr("\(clock)까지 켜 두기", "Stay On Until \(clock)"), action: nil, keyEquivalent: "")
+            item.state = .on
+            battery.addItem(item)
+        }
+        for minutes in MenuSnapshot.timers {
+            let time = MenuSnapshot.duration(minutes)
+            row(battery, tr("\(time) 동안 켜 두기", "Stay On for \(time)"), false, .battery(.minutes(minutes)))
+        }
     }
 
     private func showRecent(_ result: LogEvent.ReadResult?) {

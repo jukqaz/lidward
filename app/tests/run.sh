@@ -37,8 +37,8 @@ swiftc Lidward/Services/BrightnessPolicy.swift Lidward/Services/BrightnessSessio
   Lidward/Models/DaemonStatus.swift Lidward/Services/LidwardCLI.swift Lidward/Support/Language.swift \
   tests/brightness-session/main.swift -o "$out/brightness-session"
 "$out/brightness-session"
-swiftc Lidward/Models/DaemonStatus.swift Lidward/Models/LogEvent.swift Lidward/Services/LidwardCLI.swift Lidward/Support/Language.swift \
-  Lidward/Support/MenuBarIcon.swift tests/status/main.swift -o "$out/status"
+swiftc Lidward/Models/DaemonStatus.swift Lidward/Models/LogEvent.swift Lidward/Services/Agents.swift \
+  Lidward/Services/LidwardCLI.swift Lidward/Support/Language.swift Lidward/Support/MenuBarIcon.swift tests/status/main.swift -o "$out/status"
 "$out/status"
 swiftc Lidward/Services/LidwardCLI.swift Lidward/Services/AppUpdate.swift Lidward/Services/FileSwap.swift \
   Lidward/Support/Language.swift tests/updates/main.swift -o "$out/updates"

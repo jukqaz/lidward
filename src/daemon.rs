@@ -1,7 +1,7 @@
 //! The `LaunchDaemon` loop: read the machine, decide (state.rs), act, report,
 //! and log enough context to reconstruct any incident later.
 
-use crate::conditions::{Conditions, Reasons};
+use crate::conditions::{self, Conditions, Reasons};
 use crate::files::{self, Owner, Protection, RunState, Status};
 use crate::logging::{self, Limits, Throttle};
 use crate::macos::{self, DisplayAssertion};
@@ -731,7 +731,10 @@ pub fn run(dry_run: bool) -> i32 {
         let thermal = sim.thermal.or_else(macos::thermal_pressure);
         let hot = heat.update(power, lid, thermal, up, slept);
         let task = tasks.update(wanted.task, now, || {
-            if sim.power.is_some() {
+            let agent = conditions::working_agent(wall);
+            if agent.is_some() {
+                Some(agent)
+            } else if sim.power.is_some() {
                 Some(sim.task.clone())
             } else {
                 macos::running_task()

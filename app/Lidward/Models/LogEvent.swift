@@ -58,14 +58,14 @@ struct LogEvent: Equatable {
             return message.hasPrefix("battery is safe")
                 ? tr("배터리 보호 해제", "Battery recovered") : tr("배터리 보호 시작", "Paused by low battery")
         case "closed_limit": return tr("덮개 닫힘 4시간 제한", "4-hour closed limit reached")
-        case "conditions": return tr("조건 변경", "Conditions changed")
+        case "conditions": return tr("설정 변경", "Settings changed")
         case "task":
             guard let name = o["name"] as? String, !name.isEmpty else { return tr("작업 끝남", "Task ended") }
             return tr("작업 시작 · \(name.prefix(24))", "Task started · \(name.prefix(24))")
         case "display_lost": return tr("화면 유지 중단", "Screen hold lost")
         case "conflict": return tr("잠자기 설정 충돌", "Sleep setting conflict")
         case "flag_retry": return tr("잠자기 설정 재시도", "Retried sleep setting")
-        case "settings_invalid": return tr("조건 설정 오류", "Conditions unreadable")
+        case "settings_invalid": return tr("설정 파일 오류", "Settings unreadable")
         case "action_failed":
             switch o["action"] as? String {
             case "display_assertion": return tr("화면 유지 설정 실패", "Screen hold failed")

@@ -261,6 +261,84 @@ check("raising the cutoff above the battery level ends the hold", !timed.keepsAw
 timed.toggle("timer", false)
 check("ending the timer drops its time", timed.conditions.isEmpty && timed.until == nil)
 
+let working = status {
+    $0.power = "battery"
+    $0.conditions = ["ac", "task"]
+    $0.task = "Codex"
+}
+func after(_ change: (inout DaemonStatus) -> Void = { _ in }) -> Bool {
+    var now = working
+    now.task = nil
+    change(&now)
+    return now.taskEnded(since: working)
+}
+check("the battery choice ends with its task", after() && !working.taskEnded(since: working))
+for change in [
+    { $0.power = "AC" }, { $0.conditions = ["ac"] }, { $0.pid = 7 }, { $0.fresh = false }, { $0.task = "make" },
+] as [(inout DaemonStatus) -> Void] {
+    check("other changes keep the battery choice", !after(change))
+}
+var (paused, resumed) = (working, working)
+(paused.phase, paused.sleepDisabled, resumed.task) = ("thermal", false, nil)
+check("a safety stop keeps the battery choice", !resumed.taskEnded(since: paused))
+
+// Agents at work, in a home folder of our own.
+let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+let claude = home.appendingPathComponent(".claude/projects/-tmp-app/one/subagents")
+let codex = home.appendingPathComponent(".codex/sessions/2026/12/22")
+for folder in [claude, codex] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+func touch(_ file: URL, _ age: TimeInterval) throws {
+    try Data("{}".utf8).write(to: file)
+    try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-age)], ofItemAtPath: file.path)
+}
+func found() -> String? { Agents.working(home: home) { [] } }
+let (log, rollout) = (claude.appendingPathComponent("a.jsonl"), codex.appendingPathComponent("rollout.jsonl"))
+check(
+    "no agent without logs", found() == nil && Agents.working(home: home.appendingPathComponent("none")) { [] } == nil)
+try touch(log, 400)
+try touch(rollout, 400)
+try touch(claude.appendingPathComponent("notes.txt"), 0)
+check("a silent log is not a working agent", found() == nil)
+try touch(rollout, 200)
+check("a recent log is a working agent", found() == "Codex")
+try touch(log, 5)
+check("nested logs count", found() == "Claude Code")
+let linked = home.appendingPathComponent("linked")
+try FileManager.default.createDirectory(at: linked, withIntermediateDirectories: true)
+try FileManager.default.createSymbolicLink(
+    at: linked.appendingPathComponent(".claude"), withDestinationURL: home.appendingPathComponent(".claude"))
+check("linked folders count", Agents.working(home: linked) { [] } == "Claude Code")
+try touch(log, 400)
+try touch(rollout, 400)
+
+func tools(_ text: String) -> [Agents.Tool] { text.split(separator: "\n").compactMap { Agents.Tool(line: $0) } }
+let parsed = tools("  12     1 03-02:01:09 /opt/My Tools/claude \n 40 12 01:05 -zsh\nbroken line\n 41 12 x:05 zsh")
+check(
+    "read process ages and paths with spaces",
+    parsed == [
+        Agents.Tool(pid: 12, parent: 1, age: 266_469, path: "/opt/My Tools/claude"),
+        Agents.Tool(pid: 40, parent: 12, age: 65, path: "-zsh"),
+    ] && parsed[0].agent == "Claude Code" && parsed[1].name == "zsh")
+let agent = "10 1 02:00:00 /Users/me/.local/share/claude/versions/2.1.0\n20 1 02:00:00 /opt/codex-aarch64\n"
+for (line, name) in [
+    ("30 10 10:00 /bin/zsh", "Claude Code"), ("30 20 10:00 /bin/bash", "Codex"),
+    // A helper from the start, a day-long server, another tool and a shell of its own.
+    ("30 10 01:59:50 /bin/sh", nil), ("30 10 01:10:00 /bin/zsh", nil), ("30 10 10:00 /usr/bin/node", nil),
+    ("30 1 10:00 /bin/zsh", nil),
+] as [(String, String?)] {
+    let list = tools(agent + line)
+    check("a running command: \(line)", list.count == 3 && Agents.working(home: home) { list } == name)
+}
+let told = home.appendingPathComponent("working.json")
+Agents.tell("Claude Code", at: told.path)
+let sent = try JSONSerialization.jsonObject(with: Data(contentsOf: told)) as? [String: Any]
+check(
+    "the report has a name and a time",
+    sent?.count == 2 && sent?["name"] as? String == "Claude Code"
+        && abs((sent?["at"] as? Double ?? 0) - Date().timeIntervalSince1970) < 5)
+Agents.tell("Codex", at: home.appendingPathComponent("missing/working.json").path)
+try FileManager.default.removeItem(at: home)
+
 let invalid = LidwardCLI.exec("/usr/bin/printf", ["\\377"])
 check("malformed command output is not an empty success", !invalid.ok)
 let output = LidwardCLI.exec("/usr/bin/printf", ["%090000d", "1"], timeout: 5)

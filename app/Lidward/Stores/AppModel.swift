@@ -38,6 +38,12 @@ final class AppModel {
     private var watcher: DispatchSourceFileSystemObject?
     /// CLI calls run one at a time, in the order they were made.
     private let cli = DispatchQueue(label: "io.github.jukqaz.lidward.cli")
+    /// Looking for agents reads many files, so it never delays a choice.
+    private let agents = DispatchQueue(label: "io.github.jukqaz.lidward.agents", qos: .utility)
+    /// When to look for agents again, or `nil` while looking.
+    private var agentCheck: ContinuousClock.Instant? = .now
+    /// Keeps the checks on time while no window is open.
+    private var watching: NSObjectProtocol?
 
     private struct Choice {
         var conditions: [String]
@@ -73,9 +79,7 @@ final class AppModel {
         changed(
             MenuSnapshot(
                 status: status, panel: dimmer.state, brightnessAvailable: available, measuredBrightness: level,
-                idleMinutes: idleMinutes,
-                timerMinutes: status.until.map { max(1, Int(($0.timeIntervalSinceNow / 60).rounded(.up))) },
-                login: loginEnabled, automatic: updates.automatic,
+                idleMinutes: idleMinutes, login: loginEnabled, automatic: updates.automatic,
                 updateReady: updates.ready, updateBusy: updates.busy, updateTitle: updates.buttonTitle,
                 updateNote: updates.appExplanation,
                 adminReady: updates.canRunAdminTools, serviceAvailable: LidwardCLI.bundled != nil, busy: busy,
@@ -135,13 +139,37 @@ final class AppModel {
         let statusChanged = due && reloadStatus()
         manageBrightness(publish: statusChanged || menuVisible)
         if onConsole { updates.tick() }
+        watchAgents()
+    }
+
+    /// Only while the service waits for a task.
+    private func watchAgents() {
+        guard status.running, status.conditions.contains("task") else {
+            watching.map(ProcessInfo.processInfo.endActivity)
+            watching = nil
+            return
+        }
+        if watching == nil {
+            watching = ProcessInfo.processInfo.beginActivity(
+                options: .userInitiatedAllowingIdleSystemSleep, reason: "Watching for a working agent")
+        }
+        guard let due = agentCheck, .now >= due else { return }
+        agentCheck = nil
+        agents.async {
+            if let name = Agents.working() { Agents.tell(name) }
+            DispatchQueue.main.async { self.agentCheck = .now + Agents.interval }
+        }
     }
 
     private func reloadStatus() -> Bool {
         lastLoad = .now
         let current = DaemonStatus.load()
         guard current != status else { return false }
+        let ended = current.taskEnded(since: status)
         status = current
+        // The battery choice is for this task only. A forgotten one could
+        // keep the Mac awake in a bag weeks later.
+        if ended { cli.async { _ = LidwardCLI.set(["--task", "off"]) } }
         return true
     }
 
@@ -237,11 +265,30 @@ final class AppModel {
             Self.alert(
                 tr("전원 서비스 버전", "Power Service Version"), [versions, note].compactMap { $0 }.joined(separator: "\n\n"))
         case .power(let on): choose(["--power", on ? "on" : "off"]) { $0.toggle("ac", on) }
-        case .task(let on): choose(["--task", on ? "on" : "off"]) { $0.toggle("task", on) }
-        case .timer(let minutes):
-            choose(["--timer", minutes.map { "\($0)m" } ?? "off"]) {
-                $0.toggle("timer", minutes != nil)
-                $0.until = minutes.map { Date().addingTimeInterval(Double($0) * 60) }
+        case .battery(.sleep):
+            choose(["--task", "off", "--timer", "off"]) {
+                $0.toggle("task", false)
+                $0.toggle("timer", false)
+            }
+        case .battery(.task):
+            // Look first, so the service sees the agent together with the choice.
+            agents.async {
+                let name = Agents.working()
+                if let name { Agents.tell(name) }
+                DispatchQueue.main.async {
+                    self.choose(["--task", "on", "--timer", "off"]) {
+                        $0.toggle("timer", false)
+                        $0.toggle("task", true)
+                        $0.task = name ?? $0.task
+                    }
+                    self.publish()
+                }
+            }
+        case .battery(.minutes(let minutes)):
+            choose(["--task", "off", "--timer", "\(minutes)m"]) {
+                $0.toggle("task", false)
+                $0.toggle("timer", true)
+                $0.until = Date().addingTimeInterval(Double(minutes) * 60)
             }
         case .floor(let percent): choose(["--floor", "\(percent)"]) { $0.floor = percent }
         case .idle(let minutes):
@@ -272,9 +319,60 @@ final class AppModel {
                     tr("서비스 설치와 폴더 접근 권한을 확인하세요.", "Check that the service is installed and the folder is readable."))
             }
         case .restart: restart()
-        case .quit: NSApp.terminate(nil)
+        case .quit: quit()
         }
         publish()
+    }
+
+    /// The service goes on without the app, which nobody would notice later.
+    private func quit() {
+        guard status.running, status.canChoose, status.holding || shown.keepsAwake else {
+            NSApp.terminate(nil)
+            return
+        }
+        switch Self.quitPrompt(status).runModal() {
+        case .alertFirstButtonReturn: NSApp.terminate(nil)
+        case .alertSecondButtonReturn:
+            working = .quit
+            cli.async {
+                let r = LidwardCLI.set(["--power", "off", "--task", "off", "--timer", "off"])
+                DispatchQueue.main.async {
+                    self.working = nil
+                    if r.ok { NSApp.terminate(nil) } else { self.failed(r) }
+                }
+            }
+        default: break
+        }
+    }
+
+    static func quitPrompt(_ status: DaemonStatus) -> NSAlert {
+        NSApp.activate(ignoringOtherApps: true)
+        let a = NSAlert()
+        a.messageText = tr("종료해도 Mac은 계속 켜져 있습니다", "Your Mac stays on after Lidward quits")
+        var text = [
+            tr(
+                "전원 서비스가 따로 동작합니다. 잠자기를 허용한 뒤 다시 켜 두려면 Lidward를 열어 ‘충전 중’에서 고르세요.",
+                "The power service keeps running. To stay on again after allowing sleep, open Lidward and choose under “Charger”."
+            )
+        ]
+        if status.conditions.contains("task") {
+            text.append(
+                tr(
+                    "종료하면 Claude Code와 Codex가 일하는지 알 수 없어 배터리에서는 도중에 잠들 수 있습니다.",
+                    "Only the open app can tell when Claude Code or Codex works, so on battery your Mac may sleep midway."
+                ))
+        }
+        if status.lidClosed == true {
+            text.append(
+                tr(
+                    "덮개가 닫혀 있어 잠자기를 허용하면 바로 잠들고 원격 연결이 끊깁니다.",
+                    "The lid is closed, so allowing sleep takes effect at once and disconnects a remote session."))
+        }
+        a.informativeText = text.joined(separator: "\n\n")
+        a.addButton(withTitle: tr("켜 둔 채 종료", "Quit and Stay On"))
+        a.addButton(withTitle: tr("잠자기 허용하고 종료", "Allow Sleep and Quit"))
+        a.addButton(withTitle: tr("취소", "Cancel")).keyEquivalent = "\u{1b}"
+        return a
     }
 
     private func showUpdateResult() {
@@ -295,14 +393,17 @@ final class AppModel {
             let r = LidwardCLI.set(arguments)
             DispatchQueue.main.async {
                 self.refresh(force: true)
-                guard !r.ok else { return }
-                self.requested = nil
-                self.publish()
-                Self.alert(
-                    tr("조건을 바꾸지 못했습니다", "Couldn’t change the condition"),
-                    tr("이 Mac의 관리자 계정에서만 바꿀 수 있습니다.", "Only administrators of this Mac can change it."), log: r.output)
+                if !r.ok { self.failed(r) }
             }
         }
+    }
+
+    private func failed(_ r: LidwardCLI.Result) {
+        requested = nil
+        publish()
+        Self.alert(
+            tr("설정을 바꾸지 못했습니다", "Couldn’t change the setting"),
+            tr("이 Mac의 관리자 계정에서만 바꿀 수 있습니다.", "Only administrators of this Mac can change it."), log: r.output)
     }
 
     private static func confirmSleep() -> Bool {
@@ -310,7 +411,7 @@ final class AppModel {
         let a = NSAlert()
         a.messageText = tr("이대로 바꾸면 Mac이 바로 잠듭니다", "Your Mac will sleep right away")
         a.informativeText = tr(
-            "덮개가 닫혀 있고 Mac을 켜 둘 조건이 남지 않습니다. 원격으로 접속 중이면 연결이 끊깁니다.",
+            "덮개가 닫혀 있고 켜 둘 이유가 남지 않습니다. 원격으로 접속 중이면 연결이 끊깁니다.",
             "The lid is closed and nothing else will keep it on. A remote session will disconnect.")
         a.addButton(withTitle: tr("계속 켜 두기", "Keep On"))
         a.addButton(withTitle: tr("바꾸고 잠자기", "Change and Sleep")).hasDestructiveAction = true

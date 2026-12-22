@@ -1,6 +1,9 @@
 //! When to stay awake. The app and `lidward set` write one small file; the
 //! daemon only reads it. A missing file means external power only, and no
 //! value can turn off the battery, heat or closed-lid limits.
+//!
+//! The app also reports a coding agent at work in a second file, because
+//! agents rarely ask macOS to stay awake. Only a recent report counts.
 
 use crate::files;
 use crate::state::{Power, BATTERY_FLOOR};
@@ -17,7 +20,7 @@ pub const TIMER_MAX_S: i64 = 24 * 3600;
 pub struct Conditions {
     /// While external power is connected.
     pub power: bool,
-    /// While a command-line tool asks macOS to stay awake.
+    /// While a coding agent works or a command-line tool asks macOS to stay awake.
     pub task: bool,
     /// Until this wall-clock second.
     pub until: Option<i64>,
@@ -80,6 +83,30 @@ impl Conditions {
         .map(|(name, _)| name.to_string())
         .collect()
     }
+}
+
+/// A coding agent at work, as the app last saw it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Working {
+    name: String,
+    at: i64,
+}
+
+/// The app looks every 10 s. A report from the future or from an app that
+/// stopped must not keep the Mac awake.
+const REPORT_MAX_AGE_S: i64 = 30;
+
+fn parse_working(text: &str, now_s: i64) -> Option<String> {
+    let w: Working = serde_json::from_str(text).ok()?;
+    let recent = (0..=REPORT_MAX_AGE_S).contains(&now_s.saturating_sub(w.at));
+    let shown = (1..=32).contains(&w.name.chars().count()) && !w.name.contains(char::is_control);
+    (recent && shown).then_some(w.name)
+}
+
+pub fn working_agent(now_s: i64) -> Option<String> {
+    let text = files::read_small(&files::working_path()).ok()??;
+    parse_working(&text, now_s)
 }
 
 /// Conditions that are true right now.
@@ -148,6 +175,28 @@ mod tests {
         };
         assert_eq!(forever.timer(i64::MIN), None);
         assert_eq!(forever.timer(0), None);
+    }
+
+    #[test]
+    fn only_a_recent_plain_report_names_an_agent() {
+        let at = |name: &str, at: i64| format!(r#"{{"name":"{name}","at":{at}}}"#);
+        for age in [0, 30] {
+            let found = parse_working(&at("Claude Code", 1_000 - age), 1_000);
+            assert_eq!(found.as_deref(), Some("Claude Code"), "{age}");
+        }
+        for bad in [
+            at("Codex", 969),
+            at("Codex", 1_001),
+            at("Codex", i64::MIN),
+            at("", 1_000),
+            at(&"x".repeat(33), 1_000),
+            at("a\\nb", 1_000),
+            r#"{"name":null,"at":1000}"#.into(),
+            r#"{"name":"Codex","at":1000,"until":1}"#.into(),
+            String::new(),
+        ] {
+            assert_eq!(parse_working(&bad, 1_000), None, "{bad}");
+        }
     }
 
     #[test]
