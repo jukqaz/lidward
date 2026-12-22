@@ -1,8 +1,8 @@
 import CryptoKit
 import Foundation
 
-// Temporary keys, a local fixture app, and a stub gh transport. Never reads
-// the user's GitHub login, the login keychain, or an installed Lidward.
+// Temporary keys, a local fixture app, and a stub transport. Never opens a
+// connection, the login keychain, or an installed Lidward.
 typealias Update = AppUpdate
 typealias Release = Update.Release
 let fm = FileManager.default
@@ -73,28 +73,30 @@ for r in [
 ] {
     rejects("ineligible release or invalid attachments") { _ = try r.available(after: "0.4.0") }
 }
-let missingTool = Update.GitHub { _ in throw Update.Failure.missingTool }
-do {
-    _ = try missingTool.latest()
-    fatalError("missing update tool")
-} catch Update.Failure.missingTool {
-    check(true, "a new Mac can distinguish a missing update tool from an account failure")
+func answer(_ status: Int, _ body: String = "") -> Update.GitHub {
+    .init { _, _ in .init(status: status, body: Data(body.utf8)) }
 }
-let wrongAccount = Update.GitHub { args in
-    check(args.first == "auth", "no repository request on another account")
-    return .init(ok: true, output: "another-user")
+func fails(_ expected: Update.Failure, _ name: String, _ block: () throws -> Void) {
+    do {
+        try block()
+        check(false, name)
+    } catch { check(error as? Update.Failure == expected, name) }
 }
-rejects("wrong GitHub account") { _ = try wrongAccount.latest() }
-let noRelease = Update.GitHub { args in
-    if args.first == "auth" { return .init(ok: true, output: "jukqaz") }
-    if args[1].hasSuffix("/latest") { return .init(ok: false, output: "HTTP 404") }
-    return .init(ok: true, output: "0")
+var asked: [URL] = []
+let published = Update.GitHub { url, _ in
+    asked.append(url)
+    let body = #"{"tag_name":"v0.5.0","draft":false,"prerelease":false,"assets":[]}"#
+    return .init(status: 200, body: Data(body.utf8))
 }
-check(try noRelease.latest() == nil, "authorized repository with no releases")
-let inaccessible = Update.GitHub { args in
-    args.first == "auth" ? .init(ok: true, output: "jukqaz") : .init(ok: false, output: "HTTP 404")
+check(try published.latest()?.version == "0.5.0", "read the latest public release")
+check(
+    asked.map(\.absoluteString) == ["https://api.github.com/repos/jukqaz/lidward/releases/latest"],
+    "one request to the public repository, with no account lookup")
+check(try answer(404).latest() == nil, "public repository with no releases")
+for code in [0, 301, 401, 403, 429, 500] {
+    fails(.network, "HTTP \(code) is retried later, not treated as up to date") { _ = try answer(code).latest() }
 }
-rejects("private repository is not an empty release list") { _ = try inaccessible.latest() }
+fails(.format, "a sign-in page or damaged reply") { _ = try answer(200, "<html>").latest() }
 
 let root = fm.temporaryDirectory.appendingPathComponent("lidward-update-test-" + UUID().uuidString)
 try fm.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
@@ -160,24 +162,26 @@ try altered.write(to: archive)
 rejects("tampered archive") { _ = try unpack() }
 check(!fm.fileExists(atPath: incoming.appendingPathComponent("Lidward.app").path), "reject before extraction")
 try zip.write(to: archive)
-var downloads: [URL] = []
-let source = Update.GitHub { args in
-    if args.first == "auth" { return .init(ok: true, output: "jukqaz") }
-    guard let directory = args.last,
-        args == [
-            "release", "download", "v0.5.0", "--repo", "github.com/jukqaz/lidward",
-            "--pattern", Update.archive, "--pattern", Update.signature, "--dir", directory,
-        ]
-    else { return .init(ok: false, output: "") }
-    let target = URL(fileURLWithPath: directory)
-    downloads.append(target)
-    do {
-        for file in [archive, signature] {
-            try fm.copyItem(at: file, to: target.appendingPathComponent(file.lastPathComponent))
-        }
-        return .init(ok: true, output: "")
-    } catch { return .init(ok: false, output: "") }
+var downloads = 0
+var served: [String: Data] = [:]
+for file in [archive, signature] { served[file.lastPathComponent] = try Data(contentsOf: file) }
+let source = Update.GitHub { url, limit in
+    let base = "https://github.com/jukqaz/lidward/releases/download/v0.5.0/"
+    guard url.absoluteString.hasPrefix(base), let body = served[url.lastPathComponent], body.count <= limit else {
+        return .init(status: 404)
+    }
+    if url.lastPathComponent == Update.archive { downloads += 1 }
+    return .init(status: 200, body: body)
 }
+/// Staging folders this process still has on disk.
+let probe = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: old, create: true)
+let stagingRoot = probe.deletingLastPathComponent()
+try fm.removeItem(at: probe)
+func staged() throws -> Set<String> {
+    let mine = "NSIRD_" + ProcessInfo.processInfo.processName
+    return Set(try fm.contentsOfDirectory(atPath: stagingRoot.path).filter { $0.hasPrefix(mine) })
+}
+let stagedBefore = try staged()
 func prepare(_ readings: String...) throws -> URL? {
     var queue = readings
     let app = try Update.prepare(release: r, installed: old, current: "0.4.0", key: publicKey, github: source) {
@@ -190,13 +194,14 @@ let closed = onAC.replacingOccurrences(of: "false", with: "true")
 check(swapAllowed(closed, daemon: closed), "matching closed lid and active hold on AC")
 let sleeping = #"{"power":"AC","lid_closed":true,"sleep_disabled":false}"#
 check(!swapAllowed(sleeping, daemon: sleeping), "closed without a confirmed hold")
-check(try prepare(closed) == nil && downloads.isEmpty, "skip download while live state disagrees")
-check(try prepare(onAC, closed) == nil && downloads.count == 1, "defer a verified update if the lid just closed")
-check(!fm.fileExists(atPath: downloads[0].path), "discard staged files after deferral")
+check(try prepare(closed) == nil && downloads == 0, "skip download while live state disagrees")
+check(try prepare(onAC, closed) == nil && downloads == 1, "defer a verified update if the lid just closed")
+check(try staged() == stagedBefore, "discard staged files after deferral")
 try Update.validate(old, version: "0.4.0", key: publicKey)
-check(try prepare(closed) == nil && downloads.count == 1, "no repeated download while deferred")
+check(try prepare(closed) == nil && downloads == 1, "no repeated download while deferred")
 guard let candidate = try prepare(onAC, onAC) else { fatalError("should resume when ready") }
-check(downloads.count == 2, "download resumes once after recovery")
+check(downloads == 2, "download resumes once after recovery")
+check(try staged().subtracting(stagedBefore).count == 1, "only the verified update stays staged")
 check(candidate.deletingLastPathComponent() != incoming, "download and verify in an isolated replacement directory")
 try Update.exchange(old, candidate)
 try Update.validate(old, version: "0.5.0", key: publicKey)
@@ -213,7 +218,8 @@ check(true, "atomic rollback")
 try Data("unexpected".utf8).write(to: candidate.appendingPathComponent("Contents/MacOS/Lidward"))
 rejects("tampered app seal") { try Update.validate(candidate, version: "0.5.0", key: publicKey) }
 // Only the directories created by this test and its stub download belong to the fixture.
-guard let staging = downloads.last, staging == candidate.deletingLastPathComponent() else {
+let staging = candidate.deletingLastPathComponent()
+guard try staged().subtracting(stagedBefore) == [staging.lastPathComponent] else {
     fatalError("unexpected staging directory")
 }
 try fm.removeItem(at: staging)

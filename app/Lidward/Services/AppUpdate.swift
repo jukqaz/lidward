@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 
-/// Only signed releases from the personal repository can enter the update path.
+/// Only signed releases from the public repository can enter the update path.
 enum AppUpdate {
     static let repository = "jukqaz/lidward"
     static let archive = "Lidward-macOS-arm64.zip"
@@ -11,11 +11,9 @@ enum AppUpdate {
     static let maxBytes = 16 * 1024 * 1024
 
     enum Failure: Error {
-        case missingTool, login, network, format, incompatible, untrusted, file, launch, restore
+        case network, format, incompatible, untrusted, file, launch, restore
         var message: String {
             switch self {
-            case .missingTool: "업데이트에 필요한 GitHub 도구가 없습니다. 앱은 계속 사용할 수 있습니다."
-            case .login: "개인 깃허브 계정의 로그인과 저장소 접근 권한을 확인하세요."
             case .network: "새 버전을 확인하지 못했습니다. 잠시 후 다시 시도하세요."
             case .format: "배포 파일이 없거나 버전 정보가 맞지 않습니다."
             case .incompatible: "이 Mac에서 실행할 수 없는 버전입니다."
@@ -56,53 +54,92 @@ enum AppUpdate {
         }
     }
 
-    /// Delegate private-repository authentication to gh. Never request or persist a token.
+    /// Reads public releases without an account, a token or any local tool.
+    /// The pinned signature, not the connection, decides what may be installed.
     struct GitHub {
-        var run: ([String]) throws -> LidwardCLI.Result = { args in
-            let tool = "/opt/homebrew/bin/gh"
-            guard FileManager.default.isExecutableFile(atPath: tool) else { throw Failure.missingTool }
-            let env = [
-                "HOME": NSHomeDirectory(), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
-                "GH_HOST": "github.com", "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1",
-                "GH_NO_EXTENSION_UPDATE_NOTIFIER": "1",
-            ]
-            return LidwardCLI.exec(tool, args, timeout: 60, environment: env)
+        struct Response {
+            var status: Int
+            var body = Data()
         }
-
-        private func checkAccount() throws {
-            let account = try run([
-                "auth", "status", "--hostname", "github.com", "--active", "--json", "hosts",
-                "--jq", #".hosts["github.com"][] | select(.active) | .login"#,
-            ])
-            guard !account.timedOut else { throw Failure.network }
-            guard account.ok, account.output == "jukqaz" else { throw Failure.login }
-        }
+        var get: (_ url: URL, _ limit: Int) throws -> Response = { try Download.run($0, limit: $1) }
 
         func latest() throws -> Release? {
-            try checkAccount()
-            let result = try run(["api", "repos/\(repository)/releases/latest"])
-            if result.ok {
-                guard let release = try? JSONDecoder().decode(Release.self, from: Data(result.output.utf8))
-                else { throw Failure.format }
-                return release
+            guard let url = URL(string: "https://api.github.com/repos/\(repository)/releases/latest") else {
+                throw Failure.format
             }
-            // GitHub uses 404 both for an empty release list and an inaccessible repository.
-            if result.output.contains("HTTP 404") {
-                let list = try run(["api", "repos/\(repository)/releases?per_page=1", "--jq", "length"])
-                if list.ok, Int(list.output) != nil { return nil }
-                if list.output.contains("HTTP 404") || list.output.contains("HTTP 401") { throw Failure.login }
+            let response = try get(url, 1024 * 1024)
+            // A public repository without a published release answers 404.
+            if response.status == 404 { return nil }
+            guard response.status == 200 else { throw Failure.network }
+            guard let release = try? JSONDecoder().decode(Release.self, from: response.body) else {
+                throw Failure.format
             }
-            if result.output.contains("HTTP 401") { throw Failure.login }
-            throw Failure.network
+            return release
         }
 
+        /// `available(after:)` has already limited the tag to a numeric version.
         func download(_ release: Release, into directory: URL) throws {
-            try checkAccount()
-            let result = try run([
-                "release", "download", release.tagName, "--repo", "github.com/\(repository)",
-                "--pattern", archive, "--pattern", signature, "--dir", directory.path,
-            ])
-            guard result.ok else { throw Failure.network }
+            for (name, limit) in [(signature, 128), (archive, maxBytes)] {
+                let path = "https://github.com/\(repository)/releases/download/\(release.tagName)/\(name)"
+                guard let url = URL(string: path) else { throw Failure.format }
+                let response = try get(url, limit)
+                guard response.status == 200 else { throw Failure.network }
+                do {
+                    try response.body.write(to: directory.appendingPathComponent(name), options: .withoutOverwriting)
+                } catch { throw Failure.file }
+            }
+        }
+    }
+
+    /// One blocking HTTPS request with no cookies, cache or saved credentials.
+    /// It stops as soon as the body exceeds the limit or leaves HTTPS.
+    private final class Download: NSObject, URLSessionDataDelegate {
+        private let limit: Int
+        private let done = DispatchSemaphore(value: 0)
+        private var response = GitHub.Response(status: 0)
+        private var failed = false
+
+        private init(limit: Int) { self.limit = limit }
+
+        static func run(_ url: URL, limit: Int) throws -> GitHub.Response {
+            guard url.scheme == "https" else { throw Failure.network }
+            let config = URLSessionConfiguration.ephemeral
+            config.timeoutIntervalForRequest = 20
+            config.timeoutIntervalForResource = 120
+            config.httpShouldSetCookies = false
+            config.urlCredentialStorage = nil
+            config.httpAdditionalHeaders = ["User-Agent": "Lidward"]
+            let transfer = Download(limit: limit)
+            let session = URLSession(configuration: config, delegate: transfer, delegateQueue: nil)
+            defer { session.invalidateAndCancel() }
+            session.dataTask(with: url).resume()
+            // The session delivers a result or its own timeout before this one.
+            guard transfer.done.wait(timeout: .now() + 130) == .success, !transfer.failed else {
+                throw Failure.network
+            }
+            return transfer.response
+        }
+
+        func urlSession(
+            _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            completionHandler(request.url?.scheme == "https" ? request : nil)
+        }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+            if response.body.count + data.count > limit {
+                failed = true
+                dataTask.cancel()
+            } else {
+                response.body.append(data)
+            }
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+            response.status = (task.response as? HTTPURLResponse)?.statusCode ?? 0
+            failed = failed || error != nil
+            done.signal()
         }
     }
 }
