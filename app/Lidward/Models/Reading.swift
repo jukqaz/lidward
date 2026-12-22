@@ -53,7 +53,7 @@ extension DaemonStatus {
     private var lid: Reading? {
         guard let lidClosed else { return nil }
         let word = lidClosed ? tr("닫힘", "Closed") : tr("열림", "Open")
-        return Reading(symbol: lidClosed ? "macbook.slash" : "macbook", title: tr("덮개", "Lid"), short: word, full: word)
+        return Reading(symbol: "macbook", title: tr("덮개", "Lid"), short: word, full: word)
     }
 
     /// How hard the Mac works.
