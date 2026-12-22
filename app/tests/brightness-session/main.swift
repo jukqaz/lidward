@@ -681,6 +681,30 @@ test("a panel that rounds the chosen level is not written again") { r in
     for t in 302...330 { r.tick(t, false, idle: Double(t)) }
     return r.panel.writes == [0.2] && r.session.state == .dark
 }
+test("an idle dim confirmed a moment later is still ours after closing and opening") { r in
+    r.panel.echo = 0.64
+    r.dimToFloor()
+    r.panel.echo = nil
+    r.panel.value = 0.2
+    r.tick(303, false, idle: 312)
+    r.tick(310)
+    r.panel.value = 0.2
+    r.tick(311, false, idle: 0)
+    return r.panel.value == 0.64 && !r.session.ownsPanel
+}
+test("a level chosen while the app was gone wins over an old idle dim") { r in
+    r.dimToFloor()
+    r.session = r.start()
+    r.panel.value = 0.4
+    r.session.restore(reason: "previous run")
+    return r.panel.writes == [0.2] && r.panel.value == 0.4 && !r.session.ownsPanel
+}
+test("an old idle dim that is still showing is undone") { r in
+    r.dimToFloor()
+    r.session = r.start()
+    r.session.restore(reason: "previous run")
+    return r.panel.writes == [0.2, 0.64] && !r.session.ownsPanel
+}
 test("turning up a dimmed screen past its first level wins") { r in
     r.dimToFloor()
     r.panel.value = 0.8

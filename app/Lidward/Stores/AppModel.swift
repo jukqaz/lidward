@@ -36,7 +36,7 @@ final class AppModel {
         monitor.changed = { [weak self] in self?.statusChanged() }
         monitor.watch()
         monitor.reload()
-        wasPaused = status.protecting
+        wasPaused = status.pause != nil
         screen.returned = { [weak self] in self?.refresh() }
         if let saved { screen.inherit(saved, status: status) }
         if !status.running || (status.lidClosed == false && saved == nil) {
@@ -74,9 +74,10 @@ final class AppModel {
 
     private func statusChanged() {
         _ = adjustScreen()
-        if status.protecting != wasPaused {
-            wasPaused = status.protecting
-            if !wasPaused { Notifier.clear() } else if preferences.notifies { Notifier.paused(status) }
+        // A silent service says nothing about the pause.
+        if status.running {
+            if let pause = status.pause, !wasPaused, !panelVisible, preferences.notifies { Notifier.paused(pause) }
+            wasPaused = status.pause != nil
         }
         publish()
     }
@@ -95,9 +96,14 @@ final class AppModel {
 
     // MARK: Windows
 
-    /// The countdown in the panel moves while it is open.
+    /// The countdown in the panel moves while it is open. Until then a notice
+    /// stays: opening the lid can end the pause before anyone reads it.
     var panelVisible = false {
-        didSet { if panelVisible { refresh() } }
+        didSet {
+            guard panelVisible else { return }
+            Notifier.clear()
+            refresh()
+        }
     }
 
     /// The list of apps and the activity are read only while they are visible.

@@ -62,6 +62,9 @@ final class BrightnessSession {
         }
     }
     var ownsPanel: Bool { saved != nil }
+    /// The record comes from a previous run. The user may have chosen another
+    /// level since.
+    private var leftover = false
     private(set) var state: State = .normal
     private var lastLid: Bool?
     /// A previously owned and still-dark panel has no new closing edge.
@@ -91,6 +94,7 @@ final class BrightnessSession {
         // An idle dim already passed its delay. The next tick checks for input.
         if saved == prior, !prior.forLid, prior.unconfirmed == nil, status.lidClosed == false {
             lastLid = false
+            leftover = false
             return
         }
         // Older apps restore on quit. Recover the source only if that same level is still lit.
@@ -121,6 +125,7 @@ final class BrightnessSession {
                     forLid: true, withInput: adjusted)
             }
         }
+        leftover = ownsPanel
         if ownsPanel { state = .checking }
     }
 
@@ -291,11 +296,13 @@ final class BrightnessSession {
     @discardableResult private func dim(_ now: Instant, from: Float, to level: Float, initial: Bool = false) -> Bool {
         openSample = nil
         recordWrite(from: from, restoring: false)
+        // Before the write: the panel may confirm it only later.
+        if level > Policy.lit { saved?.idleLevel = level }
+        leftover = false
         let accepted = panel.write(level)
         let actual = Policy.readBack(panel.read)
         // A closed panel must be fully dark. An idle one may round.
         if let actual, level > Policy.lit ? Policy.matches(actual, level) : actual == 0 {
-            if level > Policy.lit { saved?.idleLevel = level }
             recovered(.dark)
             return true
         }
@@ -319,7 +326,7 @@ final class BrightnessSession {
         if failure?.restoring == false { failure = nil }
         guard force || ready(now) else { return }
         switch Policy.finishRestore(
-            read: panel.read, saved: record.level, idle: !record.forLid, idleLevel: record.idleLevel,
+            read: panel.read, saved: record.level, idle: !record.forLid && !leftover, idleLevel: record.idleLevel,
             beforeAdjustment: record.original,
             retrying: record.unconfirmed?.observed,
             interrupted: record.unconfirmed?.interruptedRange(target: record.level, idle: sessionIdle),

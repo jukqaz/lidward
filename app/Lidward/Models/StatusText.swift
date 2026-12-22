@@ -6,10 +6,8 @@ extension DaemonStatus {
     /// because a failed handoff puts them to sleep.
     var serviceWaitReason: String? {
         var report = self
-        // The new service ignores settings left by releases before 0.5.4.
-        if lidClosed == false, let version, LidwardVersion.isOlder(version, than: "0.5.4") == true {
-            report.settingsError = nil
-        }
+        // Nothing can be chosen again before the update.
+        if lidClosed == false, needsServiceUpdate { report.settingsError = nil }
         if let reason = report.updateWaitReason { return reason }
         if lidClosed == true {
             guard let thermalPressure, let battery else { return Self.checking }
@@ -60,19 +58,35 @@ extension DaemonStatus {
         return nil
     }
 
+    /// Why a safety stop holds back the choice, and what ends it. The service
+    /// reports its stops in every mode; with nothing to hold back they change
+    /// nothing for the user.
+    var pause: (title: String, note: String)? {
+        guard running, protecting, wanted else { return nil }
+        switch phase {
+        case "thermal":
+            return (tr("과열로 중지됨", "Paused: Too Hot"), tr("식으면 다시 켜짐", "Resumes when cool"))
+        case "battery-low":
+            return (
+                tr("배터리 부족", "Low Battery"),
+                power == "AC"
+                    ? tr("충전되면 다시 켜짐", "Resumes when charged") : tr("전원을 연결하면 다시 켜짐", "Resumes when plugged in")
+            )
+        default:
+            return (
+                tr("4시간이 지나 중지됨", "Paused After 4 Hours"), tr("열거나 전원을 연결하면 다시 켜짐", "Open or plug in to resume")
+            )
+        }
+    }
+
     var title: String {
         if !installed { return tr("설치 필요", "Setup Needed") }
         if !fresh { return tr("다시 설치 필요", "Reinstall Needed") }
         if needsServiceUpdate { return tr("업데이트 필요", "Update Needed") }
-        if let issue { return issue }
-        switch phase {
-        case "holding", "grace": return tr("절전 방지 켜짐", "Keep Awake On")
-        case "released", "off": return tr("절전 방지 꺼짐", "Keep Awake Off")
-        case "battery-low": return tr("배터리 부족", "Low Battery")
-        case "thermal": return tr("과열로 중지됨", "Paused: Too Hot")
-        case "closed-limit": return tr("4시간이 지나 중지됨", "Paused After 4 Hours")
-        default: return tr("확인 중", "Checking")
-        }
+        if let title = issue ?? pause?.title { return title }
+        if wantsHold { return tr("절전 방지 켜짐", "Keep Awake On") }
+        return protecting || phase == "released" || phase == "off"
+            ? tr("절전 방지 꺼짐", "Keep Awake Off") : tr("확인 중", "Checking")
     }
 
     /// One line on what changes the state in the title, or what to do.
@@ -80,12 +94,7 @@ extension DaemonStatus {
         guard running, !needsServiceUpdate else { return tr("관리자 암호 한 번 입력", "Needs your password once") }
         if settingsError != nil { return tr("아래에서 다시 고르세요", "Choose again below") }
         if issue != nil { return tr("잠시 기다려 주세요", "Just a moment") }
-        switch phase {
-        case "thermal": return tr("식으면 다시 켜짐", "Resumes when cool")
-        case "battery-low": return tr("전원을 연결하면 다시 켜짐", "Resumes when plugged in")
-        case "closed-limit": return tr("열거나 전원을 연결하면 다시 켜짐", "Open or plug in to resume")
-        default: break
-        }
+        if let pause { return pause.note }
         guard holding else {
             if externalHold { return tr("다른 앱이 절전 막는 중", "Another app blocks sleep") }
             if clamshellSleeps == false { return tr("외장 화면 · 덮어도 켜짐", "External display: stays on") }

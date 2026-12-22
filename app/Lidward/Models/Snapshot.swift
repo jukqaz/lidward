@@ -58,11 +58,11 @@ struct MenuSnapshot: Equatable {
     /// app overrides the choice.
     var sky: Sky {
         if status.holding { return .day }
-        return status.running && (status.protecting || status.externalHold) ? .cloudy : .night
+        return status.pause != nil || status.externalHold ? .cloudy : .night
     }
 
     var glyph: MenuBarIcon.Glyph {
-        if serviceStep != nil || status.issue != nil || status.protecting { return .alert }
+        if serviceStep != nil || status.issue != nil || status.pause != nil { return .alert }
         if status.holding { return .on }
         return status.externalHold ? .alert : .off
     }

@@ -66,6 +66,24 @@ let overheated = status {
     $0.displayHeld = false
 }
 check("heat has priority even with missing power", overheated.title == "과열로 중지됨" && overheated.issue == nil)
+let pausing = status {
+    $0.phase = "battery-low"
+    $0.mode = .on
+    $0.power = "battery"
+    $0.pendingSleepDisabled = false
+}
+check(
+    "the reason for a pause is known before the release is confirmed",
+    pausing.title == "끄는 중" && pausing.pause?.title == "배터리 부족" && pausing.pause?.note == "전원을 연결하면 다시 켜짐")
+check(
+    "a safety stop pauses only what the user chose",
+    [(KeepMode.off, "AC"), (.auto, "battery")].allSatisfy { mode, power in
+        status {
+            ($0.phase, $0.mode, $0.power) = ("thermal", mode, power)
+            $0.sleepDisabled = false
+            ($0.displayHeld, $0.displayRequested) = (false, false)
+        }.pause == nil
+    })
 let releasing = status {
     $0.phase = "thermal"
     $0.pendingSleepDisabled = false
@@ -89,7 +107,7 @@ for (thermal, percent, ok) in [
         (s.serviceWaitReason == nil) == ok && s.updateWaitReason == nil)
 }
 var legacy = status {
-    $0.version = "0.5.3"
+    $0.version = "0.6.0"
     $0.settingsError = "bad settings"
     $0.phase = "released"
     $0.owned = false
@@ -103,7 +121,7 @@ check(
 for change in [
     { $0.lidClosed = true }, { $0.lidClosed = nil }, { $0.power = "battery" },
     { $0.discharging = true }, { $0.pendingSleepDisabled = false },
-    { $0.version = "0.5.4" }, { $0.version = nil }, { $0.displayRequested = true },
+    { $0.version = DaemonStatus.minimumServiceVersion }, { $0.version = nil }, { $0.displayRequested = true },
 ] as [(inout DaemonStatus) -> Void] {
     var s = legacy
     change(&s)
@@ -150,6 +168,15 @@ let repeated = ["holding", "start", "holding", "power", "holding"].enumerated().
 check(
     "a restarted service is not a new change",
     LogEvent.read(repeated.joined(separator: "\n")).events.map(\.title) == ["켜짐"])
+let pauses = LogEvent.read(
+    [
+        line("holding", 1), line("battery_low", 2), line("released", 3),
+        line("battery_low", 20, message: "battery is safe again"), line("holding", 21), line("released", 40),
+        line("battery_low", 50), line("battery_low", 55, message: "battery is safe again"),
+    ].joined(separator: "\n"))
+check(
+    "a pause explains why it turned off, and only then",
+    pauses.events.map(\.title) == ["꺼짐", "켜짐", "배터리 부족으로 중지", "켜짐"])
 let folded = LogEvent.read([line("sleep", 7), line("sleep", 6), line("system_sleep", 8)].joined(separator: "\n"))
 check("going to sleep differs from waking", folded.events.map(\.title) == ["깨어남", "절전"])
 let tie = LogEvent.read([line("released", 2), line("holding", 2)].joined(separator: "\n"))

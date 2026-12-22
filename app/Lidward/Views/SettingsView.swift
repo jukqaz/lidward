@@ -205,7 +205,6 @@ extension LogEvent.Kind {
         case .on: "play.circle"
         case .off: "stop.circle"
         case .paused: "pause.circle"
-        case .resumed: "checkmark.circle"
         case .slept: "moon.circle"
         case .woke: "sun.max.circle"
         case .updated: "arrow.down.circle"

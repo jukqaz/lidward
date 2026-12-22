@@ -28,10 +28,10 @@ enum Notifier {
         NSWorkspace.shared.open(url)
     }
 
-    static func paused(_ status: DaemonStatus) {
+    static func paused(_ pause: (title: String, note: String)) {
         let note = UNMutableNotificationContent()
-        note.title = status.title
-        note.body = status.summary
+        note.title = pause.title
+        note.body = pause.note
         // One notice at a time: a newer pause replaces the older one.
         center.add(UNNotificationRequest(identifier: id, content: note, trigger: nil))
     }

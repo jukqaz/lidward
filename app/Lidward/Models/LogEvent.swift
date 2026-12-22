@@ -2,7 +2,7 @@ import Foundation
 
 /// The few changes a person cares about. Raw diagnostics stay in the log.
 struct LogEvent: Equatable {
-    enum Kind { case on, off, paused, resumed, slept, woke, updated, trouble }
+    enum Kind { case on, off, paused, slept, woke, updated, trouble }
 
     let date: Date
     let kind: Kind
@@ -33,6 +33,7 @@ struct LogEvent: Equatable {
         }
         var events: [LogEvent] = []
         var awake: Bool?
+        var stop: LogEvent?
         var version: String?
         for entry in entries.enumerated().sorted(by: { ($0.element.date, $0.offset) < ($1.element.date, $1.offset) }) {
             let (date, name, fields) = entry.element
@@ -47,13 +48,23 @@ struct LogEvent: Equatable {
                 continue
             }
             guard let (kind, title) = describe(name, fields) else { continue }
-            // Each service start announces its hold again.
-            if kind == .on || kind == .off {
+            var event = LogEvent(date: date, kind: kind, title: title)
+            switch kind {
+            case .paused:
+                // The service notes a safety stop in every mode. It matters
+                // only if a hold ends with it.
+                stop = event
+                continue
+            case .on, .off:
+                // Each service start announces its hold again.
                 guard awake != (kind == .on) else { continue }
                 awake = kind == .on
+                if kind == .off, let stop, date.timeIntervalSince(stop.date) < 60 { event = stop }
+                stop = nil
+            default: break
             }
-            if let last = events.last, last.title == title, date.timeIntervalSince(last.date) < 600 { continue }
-            events.append(LogEvent(date: date, kind: kind, title: title))
+            if let last = events.last, last.title == event.title, date.timeIntervalSince(last.date) < 600 { continue }
+            events.append(event)
         }
         return ReadResult(events: events.suffix(limit).reversed(), complete: complete)
     }
@@ -66,11 +77,9 @@ struct LogEvent: Equatable {
         case "sleep": return (.slept, tr("절전", "Went to sleep"))
         case "system_sleep": return (.woke, tr("깨어남", "Woke up"))
         case "thermal":
-            return message.hasPrefix("thermal stop cleared")
-                ? (.resumed, tr("식음", "Cooled down")) : (.paused, tr("과열로 중지", "Paused: too hot"))
+            return message.hasPrefix("thermal stop cleared") ? nil : (.paused, tr("과열로 중지", "Paused: too hot"))
         case "battery_low":
-            return message.hasPrefix("battery is safe")
-                ? (.resumed, tr("배터리 회복", "Battery recovered")) : (.paused, tr("배터리 부족으로 중지", "Paused: low battery"))
+            return message.hasPrefix("battery is safe") ? nil : (.paused, tr("배터리 부족으로 중지", "Paused: low battery"))
         case "closed_limit": return (.paused, tr("4시간이 지나 중지", "Paused after 4 hours"))
         case "conflict": return (.trouble, tr("다른 앱이 꺼서 다시 켬", "Turned on again after another app"))
         case "display_lost": return (.trouble, tr("화면 절전 방지 끊김", "Screen hold lost"))

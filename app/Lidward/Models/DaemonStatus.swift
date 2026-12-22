@@ -100,10 +100,13 @@ struct DaemonStatus: Equatable {
     var protecting: Bool { ["thermal", "battery-low", "closed-limit"].contains(phase) }
     /// Older services ignore the conditions file.
     var canChoose: Bool { running && !needsServiceUpdate && !serviceVersionUnknown }
+    /// The user's choice asks for a hold on this supply. An unknown supply
+    /// doesn't end one.
+    var wanted: Bool { until != nil || mode == .on || (mode == .auto && power != "battery") }
     /// Whether the service would hold with these choices.
     var keepsAwake: Bool {
         if discharging, let battery, battery < floor { return false }
-        return until != nil || mode == .on || (mode == .auto && power == "AC")
+        return wanted
     }
     /// Letting go now puts the Mac to sleep before anyone opens the lid.
     var sleepsAtOnce: Bool { lidClosed == true && clamshellSleeps != false }

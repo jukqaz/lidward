@@ -92,6 +92,19 @@ enum Samples {
         },
         Item("heat", .cloudy, .alert, "과열로 중지됨", "식으면 다시 켜짐") { paused("thermal", &$0) },
         Item("low", .cloudy, .alert, "배터리 부족", "전원을 연결하면 다시 켜짐") { paused("battery-low", &$0) },
+        Item("low-weak", .cloudy, .alert, "배터리 부족", "충전되면 다시 켜짐") {
+            paused("battery-low", &$0)
+            $0.status.power = "AC"
+        },
+        // Nothing is held back, so there is nothing to report.
+        Item("low-off", .night, .off, off, "덮으면 절전") {
+            paused("battery-low", &$0)
+            $0.status.mode = .off
+        },
+        Item("low-auto", .night, .off, off, "전원을 연결하면 켜짐") {
+            paused("battery-low", &$0)
+            $0.status.mode = .auto
+        },
         Item("limit", .cloudy, .alert, "4시간이 지나 중지됨", "열거나 전원을 연결하면 다시 켜짐") {
             paused("closed-limit", &$0)
         },
