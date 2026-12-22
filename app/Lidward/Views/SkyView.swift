@@ -84,7 +84,7 @@ struct SkyView: View {
 
     private var reflection: some View {
         VStack(spacing: 7) {
-            ForEach(0..<9, id: \.self) { i in
+            ForEach(0..<3, id: \.self) { i in
                 Capsule().fill(Palette.Tone(0xFFF3D0).color(max(0, (sky == .day ? 0.55 : 0.25) - Double(i) * 0.045)))
                     .frame(width: 120 - CGFloat(i * 9) + (i % 2 == 0 ? 0 : 22), height: 3)
             }
