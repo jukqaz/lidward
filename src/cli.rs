@@ -54,6 +54,9 @@ enum Cmd {
         /// Let the Mac sleep below this battery level, 10 to 50
         #[arg(long, value_name = "PERCENT", value_parser = clap::value_parser!(u8).range(10..=50))]
         floor: Option<u8>,
+        /// Let the Mac sleep after this many hours awake on battery with the lid closed, 1 to 12
+        #[arg(long, value_name = "HOURS", value_parser = clap::value_parser!(u8).range(1..=12))]
+        closed_hours: Option<u8>,
     },
     /// Show the event log
     Logs {
@@ -111,7 +114,12 @@ pub fn run() -> i32 {
     }
     match cli.command {
         Cmd::Status { json } => status(json),
-        Cmd::Set { mode, timer, floor } => set(mode, timer.as_deref(), floor),
+        Cmd::Set {
+            mode,
+            timer,
+            floor,
+            closed_hours,
+        } => set(mode, timer.as_deref(), floor, closed_hours),
         Cmd::Logs {
             lines,
             follow,
@@ -224,8 +232,8 @@ fn phase_text(s: &Status) -> String {
         ),
         "thermal" => "severe thermal pressure with the lid closed: released".into(),
         "closed-limit" => format!(
-            "awake on battery with the lid closed for {}: released so the Mac can sleep",
-            files::human_secs(crate::state::CLOSED_BATTERY_MS / 1000)
+            "awake on battery with the lid closed for {} h: released so the Mac can sleep",
+            s.closed_hours
         ),
         "off" => "off: sleep allowed".into(),
         "unknown-power" => "power source unreadable: changing nothing".into(),
@@ -248,7 +256,12 @@ fn mode_text(mode: &str, until: Option<i64>) -> String {
 
 // ---------- set ----------
 
-fn set(mode: Option<Mode>, timer: Option<&str>, floor: Option<u8>) -> i32 {
+fn set(
+    mode: Option<Mode>,
+    timer: Option<&str>,
+    floor: Option<u8>,
+    closed_hours: Option<u8>,
+) -> i32 {
     let now = files::now_s();
     let until = match timer {
         None => None,
@@ -270,15 +283,17 @@ fn set(mode: Option<Mode>, timer: Option<&str>, floor: Option<u8>) -> i32 {
         c.until = until.unwrap_or(if mode.is_some() { None } else { c.timer(now) });
         c.mode = mode.unwrap_or(c.mode);
         c.battery_floor = floor.unwrap_or(c.battery_floor);
+        c.closed_hours = closed_hours.unwrap_or(c.closed_hours);
         c.save()?;
         Ok(c)
     };
     match change() {
         Ok(c) => {
             println!(
-                "Stay awake: {}. Pause below {}% battery.",
+                "Stay awake: {}. Pause below {}% battery, or after {} h closed on battery.",
                 mode_text(c.mode.label(), c.timer(now)),
-                c.battery_floor
+                c.battery_floor,
+                c.closed_hours
             );
             0
         }
@@ -370,8 +385,8 @@ fn status(json: bool) -> i32 {
             s.display_hold
         );
         println!(
-            "  safety         battery floor {}% while discharging",
-            s.battery_floor
+            "  safety         battery floor {}% while discharging, {} h closed on battery",
+            s.battery_floor, s.closed_hours
         );
         if let Some(t) = s.thermal_pressure {
             let name = ["nominal", "moderate", "heavy", "trapping", "sleeping"]
@@ -1247,7 +1262,7 @@ mod tests {
         for ok in [
             &["--mode", "off"][..],
             &["--mode", "on", "--timer", "90m", "--floor", "10"],
-            &["--timer", "off", "--floor", "50"],
+            &["--timer", "off", "--floor", "50", "--closed-hours", "12"],
         ] {
             assert!(parse(ok).is_ok(), "{ok:?}");
         }
@@ -1259,11 +1274,13 @@ mod tests {
             &["--task", "on"],
             &["--floor", "9"],
             &["--floor", "51"],
+            &["--closed-hours", "0"],
+            &["--closed-hours", "13"],
         ] {
             assert!(parse(bad).is_err(), "{bad:?}");
         }
         for bad in ["10s", "25h", "0", "-5m", "soon"] {
-            assert_eq!(set(None, Some(bad), None), EXIT_USAGE, "{bad}");
+            assert_eq!(set(None, Some(bad), None, None), EXIT_USAGE, "{bad}");
         }
     }
 
@@ -1652,6 +1669,7 @@ mod tests {
                     reason: Some("ac".into()),
                     grace_remaining_s: Some(95),
                     battery_floor: 20,
+                    closed_hours: 4,
                     battery_percent: Some(12),
                     sleep_disabled: actual,
                     ..Status::default()

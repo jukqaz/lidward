@@ -571,10 +571,10 @@ def change_conditions(s):
     s.start("power=ac lid=open")
     s.wait("the 0.6 file means automatic", lambda: holding(s, "ac") and s.status()["mode"] == "auto"
            and s.status()["battery_floor"] == 30 and not s.status().get("settings_error"), 5)
-    r = s.cli("set", "--mode", "off", "--floor", "50")
-    (s.ok if r.returncode == 0 else s.fail)("set --mode off --floor 50", r.stdout.strip() or r.stderr.strip())
+    r = s.cli("set", "--mode", "off", "--floor", "50", "--closed-hours", "8")
+    (s.ok if r.returncode == 0 else s.fail)("set --mode off --floor 50 --closed-hours 8", r.stdout.strip() or r.stderr.strip())
     s.wait("released on AC without sleep", lambda: released(s) and s.status()["mode"] == "off"
-           and s.status()["battery_floor"] == 50, 4)
+           and (s.status()["battery_floor"], s.status()["closed_hours"]) == (50, 8), 4)
     s.cli("set", "--timer", "1h")
     s.wait("the timer keeps the choice", lambda: holding(s, "timer") and s.status()["mode"] == "off"
            and s.status()["battery_floor"] == 50, 4)
@@ -587,7 +587,7 @@ def change_conditions(s):
            and s.status()["mode_until"] is None, 14)
     path.write_text('{"mode": "on", "battery_floor": 1}')
     s.wait("broken file: no hold on battery", lambda: released(s) and s.status().get("settings_error")
-           and s.status()["battery_floor"] == 20, 4)
+           and (s.status()["battery_floor"], s.status()["closed_hours"]) == (20, 4), 4)
     path.unlink()
     s.set("power=ac lid=open")
     # Seven changes in a row also meet the write limit of five per 10 s.
@@ -601,9 +601,9 @@ def change_conditions(s):
 
 
 def closed_limit(s):
-    """After four hours awake in a bag the Mac may sleep, even across a service restart."""
+    """After the chosen hours awake in a bag the Mac may sleep, even across a service restart."""
     state = s.root / "Library/Application Support/lidward/runstate.json"
-    s.conditions(mode="on")
+    s.conditions(mode="on", closed_hours=2)
     s.start("power=battery lid=closed")
     s.wait("holds on battery", lambda: holding(s, "on"), 5)
     time.sleep(3)
@@ -611,7 +611,7 @@ def closed_limit(s):
     saved = json.loads(state.read_text())
     if not saved["protection"]["closed_ms"]:
         s.fail("closed time not recorded", str(saved["protection"]))
-    saved["protection"]["closed_ms"] = 4 * 3600_000 - 6000
+    saved["protection"]["closed_ms"] = 2 * 3600_000 - 6000
     state.write_text(json.dumps(saved))
     m = s.mark()
     s.start("power=battery lid=closed")

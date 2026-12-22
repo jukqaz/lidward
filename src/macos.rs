@@ -13,6 +13,7 @@ use nix::fcntl::{fcntl, FcntlArg, FdFlag};
 use nix::poll::{poll, PollFd, PollFlags, PollTimeout};
 use nix::sys::event::{EvFlags, EventFilter, FilterFlag, KEvent, Kqueue};
 use nix::time::{clock_gettime, ClockId};
+use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::os::fd::AsFd;
 use std::os::raw::c_int;
@@ -278,6 +279,44 @@ pub fn battery() -> BatteryInfo {
         amperage_ma: get("InstantAmperage").and_then(|v| as_i64(&v)),
         external: get("ExternalConnected").and_then(|v| as_bool(&v)),
         charging: get("IsCharging").and_then(|v| as_bool(&v)),
+    }
+}
+
+/// What the app shows about the Mac. No decision depends on these.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct Readings {
+    pub charging: Option<bool>,
+    /// Until the battery is empty, or full while charging.
+    pub minutes: Option<i64>,
+    /// Of the battery.
+    pub celsius: Option<i64>,
+    /// What the whole Mac uses.
+    pub watts: Option<i64>,
+    pub charger_watts: Option<i64>,
+}
+
+pub fn readings() -> Readings {
+    let get = |key: &str| registry_property("AppleSmartBattery", key);
+    let number =
+        |value: Option<CFType>, limit: i64| as_i64(&value?).filter(|n| (1..limit).contains(n));
+    let inside =
+        |holder: Option<CFType>, key: &str| ffi::dictionary_value(&holder?, &CFString::new(key));
+    // macOS 27 keeps the temperature in the pack.
+    let celsius = get("Temperature").or_else(|| {
+        inside(
+            registry_property("AppleSmartBatteryPack", "BatteryData"),
+            "Temperature",
+        )
+    });
+    Readings {
+        charging: get("IsCharging").and_then(|v| as_bool(&v)),
+        // 65535 is unknown.
+        minutes: number(get("TimeRemaining"), 65_535),
+        celsius: number(celsius, 10_000).map(|n| (n + 50) / 100),
+        watts: number(inside(get("PowerTelemetryData"), "SystemLoad"), 1_000_000)
+            .map(|n| (n + 500) / 1_000),
+        charger_watts: number(inside(get("AdapterDetails"), "Watts"), 1_000),
     }
 }
 

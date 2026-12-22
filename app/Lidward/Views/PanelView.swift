@@ -6,13 +6,15 @@ final class AppState: ObservableObject {
     var perform: (MenuCommand) -> Void = { _ in }
 }
 
-/// Only what people need every day: the state, the lasting choice and the
-/// timer. Everything else is in the settings window.
+/// Only what people need every day: the state, the lasting choice, the timer
+/// and what limits them. Everything else is in the settings window.
 struct PanelView: View {
     static let width: CGFloat = 344
     static let margin: CGFloat = 10
     static let padding: CGFloat = 13
     static let radius: CGFloat = 26
+    /// The height of the last row.
+    static let line: CGFloat = 16
 
     @ObservedObject var model: AppState
     @Environment(\.accessibilityReduceMotion) private var still
@@ -56,6 +58,8 @@ struct PanelView: View {
             if state.serviceStep == nil {
                 modes
                 timers
+                Divider()
+                vitals
             }
         }
         .padding(Self.padding)
@@ -130,6 +134,33 @@ struct PanelView: View {
             }
         }
         .disabled(!state.canChoose)
+    }
+
+    /// One line about the Mac itself. The settings window says more.
+    private var vitals: some View {
+        Button {
+            model.perform(.status)
+        } label: {
+            HStack(spacing: 0) {
+                ForEach(state.status.vitals, id: \.title) { reading in
+                    HStack(spacing: 5) {
+                        Image(systemName: reading.symbol).font(.system(size: 12))
+                        Text(reading.short).font(Font(Self.note)).monospacedDigit().fixedSize()
+                    }
+                    .foregroundStyle(reading.alert ? Palette.alert : .primary.opacity(0.75))
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("\(reading.title), \(reading.full)")
+                    Spacer(minLength: 0)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.primary.opacity(0.5)).accessibilityHidden(true)
+            }
+            .frame(height: Self.line)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(Press())
+        .help(state.status.vitals.map { "\($0.title) \($0.full)" }.joined(separator: "\n"))
     }
 
     static func timerHelp(_ minutes: Int, picked: Bool, then mode: KeepMode) -> String {

@@ -36,7 +36,8 @@ final class SettingsWindow: NSWindow, NSWindowDelegate {
         center()
     }
 
-    func present() {
+    func present(_ pane: SettingsPane? = nil) {
+        pane.flatMap(SettingsPane.allCases.firstIndex).map { tabs.selectedTabViewItemIndex = $0 }
         NSApp.activate(ignoringOtherApps: true)
         makeKeyAndOrderFront(nil)
         onPaneChange?(tabs.pane)

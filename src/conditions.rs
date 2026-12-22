@@ -4,12 +4,13 @@
 //! no value can turn off the battery, heat or closed-lid limits.
 
 use crate::files;
-use crate::state::{Power, BATTERY_FLOOR};
+use crate::state::{Power, BATTERY_FLOOR, CLOSED_HOURS};
 use serde::{Deserialize, Serialize};
 use std::io;
 use std::ops::RangeInclusive;
 
 pub const FLOORS: RangeInclusive<u8> = 10..=50;
+pub const CLOSED_LIMITS: RangeInclusive<u8> = 1..=12;
 /// Also bounds a timer after the wall clock is set back.
 pub const TIMER_MAX_S: i64 = 24 * 3600;
 
@@ -43,6 +44,8 @@ pub struct Conditions {
     /// Stay awake until this wall-clock second, whatever the mode.
     pub until: Option<i64>,
     pub battery_floor: u8,
+    /// How long a closed Mac may stay awake on battery.
+    pub closed_hours: u8,
 }
 
 /// The file as written by this version or by 0.6, which had one switch for
@@ -56,6 +59,7 @@ struct Saved {
     task: bool,
     until: Option<i64>,
     battery_floor: u8,
+    closed_hours: u8,
 }
 
 impl Default for Saved {
@@ -66,6 +70,7 @@ impl Default for Saved {
             task: false,
             until: None,
             battery_floor: BATTERY_FLOOR,
+            closed_hours: CLOSED_HOURS,
         }
     }
 }
@@ -77,6 +82,7 @@ impl From<Saved> for Conditions {
             mode: s.mode.unwrap_or(previous),
             until: s.until,
             battery_floor: s.battery_floor,
+            closed_hours: s.closed_hours,
         }
     }
 }
@@ -90,15 +96,15 @@ impl Default for Conditions {
 impl Conditions {
     pub fn parse(text: &str) -> Result<Self, String> {
         let c: Conditions = serde_json::from_str(text).map_err(|e| e.to_string())?;
-        if FLOORS.contains(&c.battery_floor) {
-            Ok(c)
-        } else {
-            Err(format!(
-                "battery_floor must be {} to {}",
-                FLOORS.start(),
-                FLOORS.end()
-            ))
+        for (name, value, range) in [
+            ("battery_floor", c.battery_floor, FLOORS),
+            ("closed_hours", c.closed_hours, CLOSED_LIMITS),
+        ] {
+            if !range.contains(&value) {
+                return Err(format!("{name} must be {range:?}"));
+            }
         }
+        Ok(c)
     }
 
     pub fn load() -> Result<Self, String> {
@@ -157,7 +163,8 @@ mod tests {
     fn defaults_match_the_service_without_a_file() {
         let c = Conditions::parse("{}").unwrap();
         assert_eq!(c, Conditions::default());
-        assert_eq!((c.mode, c.until, c.battery_floor), (Mode::Auto, None, 20));
+        assert_eq!((c.mode, c.until), (Mode::Auto, None));
+        assert_eq!((c.battery_floor, c.closed_hours), (20, 4));
     }
 
     #[test]
@@ -179,6 +186,7 @@ mod tests {
         ] {
             let c = Conditions::parse(old).unwrap();
             assert_eq!((c.mode, c.battery_floor), (mode, 30), "{old}");
+            assert_eq!(c.closed_hours, CLOSED_HOURS);
             let saved = serde_json::to_string(&c).unwrap();
             assert!(!saved.contains("power") && !saved.contains("task"));
             assert_eq!(Conditions::parse(&saved).unwrap(), c);
@@ -193,6 +201,8 @@ mod tests {
             r#"{"battery_floor":9}"#,
             r#"{"battery_floor":51}"#,
             r#"{"battery_floor":null}"#,
+            r#"{"closed_hours":0}"#,
+            r#"{"closed_hours":13}"#,
             r#"{"until":"tomorrow"}"#,
             r#"{"power":1}"#,
             r#"{"mode":"always"}"#,
@@ -247,12 +257,14 @@ mod tests {
     proptest! {
         #[test]
         fn accepted_files_round_trip(mode in prop::sample::select(vec![Mode::Off, Mode::Auto, Mode::On]),
-            until in any::<Option<i64>>(), battery_floor in FLOORS, noise in "\\PC{0,80}") {
-            let c = Conditions { mode, until, battery_floor };
+            until in any::<Option<i64>>(), battery_floor in FLOORS,
+            closed_hours in CLOSED_LIMITS, noise in "\\PC{0,80}") {
+            let c = Conditions { mode, until, battery_floor, closed_hours };
             let text = serde_json::to_string(&c).unwrap();
             prop_assert_eq!(Conditions::parse(&text).unwrap(), c);
             if let Ok(parsed) = Conditions::parse(&noise) {
                 prop_assert!(FLOORS.contains(&parsed.battery_floor));
+                prop_assert!(CLOSED_LIMITS.contains(&parsed.closed_hours));
             }
         }
     }

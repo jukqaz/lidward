@@ -1,5 +1,6 @@
 //! Paths and the small files lidward keeps on disk.
 
+use crate::macos::Readings;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -366,6 +367,8 @@ pub struct Status {
     pub display_requested: Option<bool>,
     pub thermal_pressure: Option<u64>,
     pub battery_floor: u8,
+    pub closed_hours: u8,
+    pub readings: Readings,
     pub display_hold: String,
     pub end_action: String,
     // The installer still checks an older daemon's settings error before a handoff.
@@ -590,6 +593,14 @@ mod tests {
             display_requested: Some(true),
             thermal_pressure: Some(0),
             battery_floor: 20,
+            closed_hours: 4,
+            readings: Readings {
+                charging: Some(false),
+                minutes: None,
+                celsius: Some(31),
+                watts: Some(19),
+                charger_watts: Some(94),
+            },
             display_hold: "always".into(),
             end_action: "none".into(),
             settings_error: None,

@@ -24,7 +24,7 @@ Lidward pauses, whatever you chose, when:
 
 - the battery drops below 20% while draining. You can choose 10% to 50%, but not turn it off.
 - it stays hot for a minute with the lid closed. On battery the limit is one level lower, because a closed Mac may be in a bag.
-- it has been awake on battery with the lid closed for 4 hours. Open the lid or connect power to start over.
+- it has been awake on battery with the lid closed for 4 hours. You can choose 1 to 12. Open the lid or connect power to start over.
 
 A pause never changes your choice: Lidward resumes when the cause is gone.
 
@@ -41,13 +41,13 @@ An external display or another app can also keep a Mac awake. If you chose **Alw
 
 Closing the lid dims the built-in screen to 0%, and opening it brings your brightness back. **A dark screen is not a locked screen.**
 
-The gear in the panel opens the settings:
+The last line of the panel shows the battery, temperature and lid. Click it for more, including power use. The gear opens the settings:
 
 | Tab | What's there |
 |---|---|
-| General | Updates, open at login, notify when paused, quit. **Restart with FileVault** asks for an administrator password, restarts now and skips the disk password, just once. |
-| Keep Awake | **Dim when idle** lowers the screen to the **minimum brightness** while the lid is open and nobody uses the Mac, and brings it back when you do. Off at first. Also the battery level at which Lidward pauses, and other apps that keep the Mac awake. |
-| Activity | When it turned on, off or paused, latest eight. |
+| General | Updates, open at login, notify when paused, time left in the menu bar, quit. **Restart with FileVault** asks for an administrator password, restarts now and skips the disk password, just once. |
+| Keep Awake | **Dim when idle** lowers the screen to the **minimum brightness** while the lid is open and nobody uses the Mac, and brings it back when you do. Off at first. Also the battery level at which Lidward pauses, and how long it stays on when closed on battery. |
+| Status | Battery and time left, temperature, lid, power use, other apps that keep the Mac awake, and recent activity. |
 
 The power service runs without the app. If you quit while Lidward is on, it asks whether to leave it on.
 

@@ -8,7 +8,7 @@ enum SafetyStop {
         switch self {
         case .heat: tr("과열로 중지됨", "Paused: Too Hot")
         case .battery: tr("배터리 부족으로 중지됨", "Paused: Low Battery")
-        case .time: tr("4시간이 지나 중지됨", "Paused After 4 Hours")
+        case .time: tr("제한 시간이 지나 중지됨", "Paused: Time Limit")
         }
     }
 }

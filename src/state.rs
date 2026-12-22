@@ -23,9 +23,9 @@ pub const BATTERY_FLOOR: u8 = 20;
 /// A low battery clears once the Mac charges again or reads this many points
 /// above the floor, so a reading hovering at the floor can't flap.
 pub const FLOOR_HYSTERESIS: u8 = 5;
-/// A chosen hold may keep a closed Mac awake on battery for this long in
-/// total. Opening the lid or connecting power starts over.
-pub const CLOSED_BATTERY_MS: u64 = 4 * 3_600_000;
+/// Unless chosen otherwise, a hold may keep a closed Mac awake on battery for
+/// this long in total. Opening the lid or connecting power starts over.
+pub const CLOSED_HOURS: u8 = 4;
 /// One stray reading in a bag must not start that count over.
 pub const CLOSED_RESET_MS: u64 = 5_000;
 /// Longer steps between samples are a stall or a sleep, not time spent awake.
@@ -69,6 +69,8 @@ pub struct Inputs {
     pub battery: Battery,
     /// Protect below this charge while discharging.
     pub battery_floor: u8,
+    /// Let go after this long awake on battery with the lid closed.
+    pub closed_hours: u8,
     /// What the user asked for, as of now.
     pub reasons: Reasons,
     /// Thermal pressure has stayed high long enough to count (caller debounces).
@@ -282,7 +284,8 @@ impl Memory {
             let spent = i.now_ms.saturating_sub(last).min(SAMPLE_MAX_MS);
             self.closed_ms = self.closed_ms.saturating_add(spent);
         }
-        !std::mem::replace(&mut self.limit, self.closed_ms >= CLOSED_BATTERY_MS) && self.limit
+        let limit = u64::from(i.closed_hours) * 3_600_000;
+        !std::mem::replace(&mut self.limit, self.closed_ms >= limit) && self.limit
     }
 
     fn missing_reading(&mut self) {
@@ -569,6 +572,7 @@ mod tests {
                 discharging: power == Power::Battery,
             },
             battery_floor: BATTERY_FLOOR,
+            closed_hours: CLOSED_HOURS,
             reasons: Reasons::default(),
             hot: false,
             slept: false,
@@ -1562,6 +1566,8 @@ mod tests {
         }
     }
 
+    const FOUR_HOURS_MS: u64 = 4 * 3_600_000;
+
     /// Samples a hold on battery with the lid closed every five seconds.
     fn closed_for(m: &mut Memory, from_s: u64, seconds: u64) -> Vec<Event> {
         let mut events = Vec::new();
@@ -1575,7 +1581,7 @@ mod tests {
 
     #[test]
     fn a_closed_mac_on_battery_stops_after_four_hours_until_opened_or_plugged_in() {
-        let limit = CLOSED_BATTERY_MS / 1_000;
+        let limit = 4 * 3_600;
         for reopen in [true, false] {
             let mut m = owned();
             let early = closed_for(&mut m, 0, limit - 60);
@@ -1604,15 +1610,31 @@ mod tests {
     }
 
     #[test]
+    fn the_chosen_limit_applies_at_once() {
+        let mut m = owned();
+        m.closed_ms = FOUR_HOURS_MS - 1_000;
+        for (hours, phase) in [
+            (8, Phase::Holding),
+            (1, Phase::ClosedLimit),
+            (8, Phase::Holding),
+        ] {
+            let mut i = inp(10, Power::Battery, true, m.owned);
+            i.reasons = ALWAYS;
+            i.closed_hours = hours;
+            assert_eq!(step(&mut m, &i).phase, phase, "{hours}");
+        }
+    }
+
+    #[test]
     fn a_stray_reading_does_not_restart_the_closed_count() {
         for (power, closed) in [(Power::Battery, false), (Power::Ac, true)] {
-            for spent in [CLOSED_BATTERY_MS / 2, CLOSED_BATTERY_MS] {
+            for (spent, over) in [(FOUR_HOURS_MS / 2, false), (FOUR_HOURS_MS, true)] {
                 let mut m = owned();
                 closed_for(&mut m, 0, 10);
                 m.closed_ms = spent;
                 closed_for(&mut m, 10, 10);
                 let limit = m.limit;
-                assert_eq!(limit, spent == CLOSED_BATTERY_MS);
+                assert_eq!(limit, over);
                 let mut i = inp(20, power, closed, m.owned);
                 i.reasons = ALWAYS;
                 step(&mut m, &i);

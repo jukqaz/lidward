@@ -7,9 +7,10 @@ enum MenuCommand: Equatable {
     /// Stay on for this many minutes; `nil` ends the timer early.
     case timer(Int?)
     case floor(Int)
+    case closedHours(Int)
     case idle(Int)
     case idleFloor(Int)
-    case login, notify, automatic, update, restart, settings, quit
+    case login, notify, countdown, automatic, update, restart, settings, status, quit
 }
 
 /// Everything the panel and the settings window show.
@@ -25,6 +26,8 @@ struct MenuSnapshot: Equatable {
     var idleFloor = 20
     var login = false
     var notify = true
+    /// Show the time left next to the icon.
+    var countdown = true
     var automatic = true
     var updateReady = true
     var updateBusy = false
@@ -41,7 +44,7 @@ struct MenuSnapshot: Equatable {
     static let delays = [0, 1, 5, 10, 15]
     static let floors = 10...50
     static let idleFloors = 0...50
-    /// A closed Mac on battery stops after 4 hours anyway.
+    static let closedHours = [1, 2, 4, 8, 12]
     static let timers = [30, 60, 120, 240]
 
     static func delayTitle(_ minutes: Int) -> String {
@@ -51,6 +54,8 @@ struct MenuSnapshot: Equatable {
     static func timerTitle(_ minutes: Int) -> String {
         minutes < 60 ? tr("\(minutes)분", "\(minutes)m") : tr("\(minutes / 60)시간", "\(minutes / 60)h")
     }
+
+    static func hoursTitle(_ hours: Int) -> String { tr("\(hours)시간 후", "After \(hours) hr") }
 
     enum Sky: CaseIterable { case day, night, cloudy }
 
@@ -73,6 +78,12 @@ struct MenuSnapshot: Equatable {
         guard status.holding, status.issue == nil, let minutesLeft else { return status.summary }
         let (left, next) = (DaemonStatus.duration(minutesLeft), status.mode.next)
         return tr("\(left) 남음 · 끝나면 \(next)", "\(left) left · then \(next)")
+    }
+
+    /// “0:42” next to the menu bar icon.
+    var timeLeft: String? {
+        guard countdown, status.holding, let minutesLeft else { return nil }
+        return "\(minutesLeft / 60):" + (minutesLeft % 60 < 10 ? "0" : "") + "\(minutesLeft % 60)"
     }
 
     /// The timer button to highlight. One set elsewhere gets the closest.

@@ -5,7 +5,8 @@ enum Samples {
     static let holding = DaemonStatus(
         fresh: true, installed: true, phase: "holding", sleepDisabled: true, owned: true, power: "AC", battery: 80,
         lidClosed: false, clamshellSleeps: true, displayHeld: true, displayRequested: true,
-        version: DaemonStatus.minimumServiceVersion, thermalPressure: 0)
+        version: DaemonStatus.minimumServiceVersion, thermalPressure: 0, charging: false, celsius: 31, watts: 19,
+        chargerWatts: 94)
 
     static func snapshot(_ edit: (inout MenuSnapshot) -> Void = { _ in }) -> MenuSnapshot {
         var s = MenuSnapshot(status: holding, idleMinutes: 5, login: true)
@@ -17,6 +18,8 @@ enum Samples {
         s.status.power = "battery"
         s.status.discharging = true
         s.status.battery = 64
+        s.status.minutes = 372
+        s.status.watts = 8
     }
 
     static func released(_ s: inout MenuSnapshot) {
@@ -32,7 +35,8 @@ enum Samples {
         released(&s)
         s.status.phase = phase
         s.status.mode = .on
-        if phase == "battery-low" { s.status.battery = 19 }
+        // Heat and the time limit stop only a closed Mac.
+        if phase == "battery-low" { s.status.battery = 19 } else { s.status.lidClosed = true }
     }
 
     static func timer(_ minutes: Int, picked: Int, _ s: inout MenuSnapshot) {
@@ -90,7 +94,10 @@ enum Samples {
             timer(120, picked: 120, &$0)
             $0.status.mode = .off
         },
-        Item("heat", .cloudy, .alert, "과열로 중지됨", "식으면 다시 켜짐") { paused("thermal", &$0) },
+        Item("heat", .cloudy, .alert, "과열로 중지됨", "식으면 다시 켜짐") {
+            paused("thermal", &$0)
+            ($0.status.thermalPressure, $0.status.celsius) = (3, 44)
+        },
         Item("low", .cloudy, .alert, "배터리 부족으로 중지됨", "전원을 연결하면 다시 켜짐") { paused("battery-low", &$0) },
         Item("low-weak", .cloudy, .alert, "배터리 부족으로 중지됨", "충전되면 다시 켜짐") {
             paused("battery-low", &$0)
@@ -105,7 +112,7 @@ enum Samples {
             paused("battery-low", &$0)
             $0.status.mode = .auto
         },
-        Item("limit", .cloudy, .alert, "4시간이 지나 중지됨", "열거나 전원을 연결하면 다시 켜짐") {
+        Item("limit", .cloudy, .alert, "제한 시간이 지나 중지됨", "열거나 전원을 연결하면 다시 켜짐") {
             paused("closed-limit", &$0)
         },
         Item("other", .cloudy, .alert, off, "다른 앱이 절전 방지 중") {
@@ -171,7 +178,7 @@ enum Samples {
             $0.others = ["/System/Applications/Music.app", "/usr/bin/caffeinate"]
             $0.updateNote = tr("최신 버전", "Up to date")
             let events: [(LogEvent.Kind, String, String, Double)] = [
-                (.updated, "0.7.0 버전으로 업데이트", "Updated to 0.7.0", 40), (.on, "켜짐", "Turned on", 95),
+                (.updated, "0.8.0 버전으로 업데이트", "Updated to 0.8.0", 40), (.on, "켜짐", "Turned on", 95),
                 (.off, "꺼짐", "Turned off", 300), (.paused, "과열로 중지됨", "Paused: Too Hot", 1500),
             ]
             $0.recent = .init(

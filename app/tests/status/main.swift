@@ -240,7 +240,16 @@ report["mode"] = "on"
 report["mode_until"] = 1_800_000_000
 report["battery_floor"] = 35
 report["clamshell_sleeps"] = false
+report["closed_hours"] = 8
+report["readings"] = ["charging": true, "minutes": NSNull(), "celsius": 31, "watts": 19, "charger_watts": 94]
 let chosen = try loadReport()
+check(
+    "read the measurements",
+    chosen.closedHours == 8 && chosen.charging == true && chosen.minutes == nil && chosen.celsius == 31
+        && chosen.watts == 19 && chosen.chargerWatts == 94)
+report["readings"] = "?"
+report["closed_hours"] = 13
+check("measurements may be missing", try loadReport().closedHours == 4 && loadReport().celsius == nil)
 check(
     "read the choice",
     chosen.mode == .on && chosen.floor == 35 && chosen.until == Date(timeIntervalSince1970: 1_800_000_000)
@@ -315,6 +324,26 @@ check(
             $0.lidClosed = true
             $0.clamshellSleeps = false
         }.sleepsAtOnce)
+
+let measured = status {
+    ($0.battery, $0.thermalPressure, $0.lidClosed) = (80, 0, true)
+    ($0.charging, $0.celsius, $0.watts, $0.chargerWatts) = (false, 31, 19, 94)
+}
+var unplugged = measured
+(unplugged.power, unplugged.discharging, unplugged.minutes) = ("battery", true, 200)
+(unplugged.battery, unplugged.thermalPressure, unplugged.celsius) = (19, 3, nil)
+check(
+    "measurements read naturally",
+    measured.vitals.map(\.short) == ["80%", "31° 정상", "닫힘"]
+        && measured.vitals.map(\.full) == ["80% · 전원 연결됨", "정상 · 배터리 31°C", "닫힘"]
+        && measured.usage?.full == "19W · 충전기 94W" && !measured.vitals.contains(where: \.alert))
+check(
+    "a limit that is reached stands out",
+    unplugged.vitals.map(\.full) == ["19% · 3시간 20분 남음", "과열", "닫힘"] && unplugged.usage?.full == "19W"
+        && unplugged.vitals.map(\.alert) == [true, true, false])
+unplugged.power = "unknown"
+check("an unknown supply is not called plugged in", unplugged.vitals.first?.full == "19%")
+check("a silent service has no measurements", status { $0.fresh = false }.vitals.isEmpty)
 
 // A choice shows at once and gives way to the service's report.
 let start = ContinuousClock.now

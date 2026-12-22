@@ -13,7 +13,7 @@ struct LogEvent: Equatable {
         let complete: Bool
     }
 
-    static let limit = 8
+    static let limit = 5
 
     static func read(_ output: String, commandOK: Bool = true) -> ReadResult {
         var complete = commandOK

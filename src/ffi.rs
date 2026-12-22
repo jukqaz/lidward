@@ -122,6 +122,14 @@ impl IoService {
     }
 }
 
+/// The value of `key`, if `holder` is a dictionary.
+pub fn dictionary_value(holder: &CFType, key: &CFString) -> Option<CFType> {
+    let holder = holder.downcast::<CFDictionary>()?;
+    let value = *holder.find(key.as_CFTypeRef())?;
+    // SAFETY: the registry stores only CF objects, and `holder` keeps this one alive. Wrapping retains it.
+    Some(unsafe { CFType::wrap_under_get_rule(value) })
+}
+
 impl Drop for IoService {
     fn drop(&mut self) {
         // SAFETY: this value owns one reference to the service, and drop runs once.

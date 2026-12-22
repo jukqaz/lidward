@@ -34,6 +34,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         content.perform = { [weak self] in self?.perform($0) }
         panel.onVisibilityChange = { [weak self] in self?.model.panelVisible = $0 }
         settings.onPaneChange = { [weak self] in self?.model.settingsPane = $0 }
+        item.button?.imagePosition = .imageLeading
+        item.button?.font = .monospacedDigitSystemFont(ofSize: 0, weight: .regular)
         item.button?.target = self
         item.button?.action = #selector(toggle(_:))
         // Both clicks open the panel; there is no second menu to discover.
@@ -60,6 +62,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard content.state != state || item?.button?.image == nil else { return }
         content.state = state
         item?.button?.image = MenuBarIcon.image(state.glyph)
+        item?.length = state.timeLeft == nil ? NSStatusItem.squareLength : NSStatusItem.variableLength
+        item?.button?.title = state.timeLeft ?? ""
         item?.button?.toolTip = "\(state.status.title) · \(state.status.summary)"
         item?.button?.setAccessibilityLabel("Lidward, \(state.status.title)")
         if panel.isVisible { panel.place() }
@@ -73,7 +77,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // The rest open a window of their own.
         default: panel.dismiss()
         }
-        if command == .settings { settings.present() } else { model.perform(command) }
+        switch command {
+        case .settings: settings.present()
+        case .status: settings.present(.status)
+        default: model.perform(command)
+        }
     }
 }
 

@@ -65,7 +65,7 @@ final class AppModel {
         // A service that went silent may have left the screen dark.
         if monitor.tick(urgent: !status.running && screen.ownsPanel) {
             statusChanged()
-        } else if adjustScreen() || panelVisible {
+        } else if adjustScreen() || panelVisible || status.until != nil {
             publish()
         }
         if screen.onConsole { updates.tick() }
@@ -106,17 +106,15 @@ final class AppModel {
         }
     }
 
-    /// The list of apps and the activity are read only while they are visible.
+    /// The other apps and the log are read only while they are visible.
     var settingsPane: SettingsPane? {
         didSet {
-            activityDue = readsActivity ? .now : nil
+            activityDue = settingsPane == .status ? .now : nil
             guard settingsPane != nil, oldValue == nil else { return }
             refresh()
             Notifier.allowed { [weak self] in self?.setNotificationsAllowed($0) }
         }
     }
-
-    private var readsActivity: Bool { settingsPane == .awake || settingsPane == .activity }
 
     private func loadActivity() {
         activityDue = nil
@@ -126,7 +124,7 @@ final class AppModel {
             let recent = LogEvent.read(logs.output, commandOK: logs.ok)
             DispatchQueue.main.async {
                 self.activity = (others, recent)
-                if self.readsActivity { self.activityDue = .now + .seconds(10) }
+                if self.settingsPane == .status { self.activityDue = .now + .seconds(10) }
                 self.publish()
             }
         }
@@ -140,7 +138,8 @@ final class AppModel {
                 status: shown, minutesLeft: shown.minutesLeft(), panel: screen.state,
                 brightnessAvailable: screen.available, timerMinutes: preferences.timerMinutes,
                 idleMinutes: preferences.idleMinutes, idleFloor: preferences.idleFloor, login: loginEnabled,
-                notify: preferences.notifies && notificationsAllowed, automatic: updates.automatic,
+                notify: preferences.notifies && notificationsAllowed, countdown: preferences.showsCountdown,
+                automatic: updates.automatic,
                 updateReady: updates.ready, updateBusy: updates.busy, updateTitle: updates.buttonTitle,
                 updateNote: updates.note, adminReady: updates.canRunAdminTools,
                 serviceAvailable: LidwardCLI.bundled != nil, busy: busy, installing: work == .installing,
@@ -159,16 +158,18 @@ final class AppModel {
             choose(["--timer", "\(minutes)m"]) { $0.until = Date().addingTimeInterval(Double(minutes) * 60) }
         case .timer(nil): choose(["--timer", "off"]) { $0.until = nil }
         case .floor(let percent): choose(["--floor", "\(percent)"]) { $0.floor = percent }
+        case .closedHours(let hours): choose(["--closed-hours", "\(hours)"]) { $0.closedHours = hours }
         case .idle(let minutes): preferences.idleMinutes = minutes
         case .idleFloor(let percent): preferences.idleFloor = percent
         case .login: toggleLogin()
         case .notify: toggleNotifications()
+        case .countdown: preferences.showsCountdown.toggle()
         case .automatic: if updates.ready, !updates.busy { updates.automatic.toggle() }
         case .update: updates.action()
         case .service: installService()
         case .restart: restart()
         case .quit: quit()
-        case .settings: break  // The app delegate owns the windows.
+        case .settings, .status: break  // The app delegate owns the windows.
         }
         publish()
     }

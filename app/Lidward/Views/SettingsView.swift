@@ -2,20 +2,21 @@ import AppKit
 import SwiftUI
 
 enum SettingsPane: String, CaseIterable {
-    case general, awake, activity
+    case general, awake, status
 
     var title: String {
         switch self {
         case .general: tr("일반", "General")
         case .awake: PanelView.keepAwake()
-        case .activity: tr("기록", "Activity")
+        case .status: tr("상태", "Status")
         }
     }
     var image: NSImage? {
         switch self {
         case .general: NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
         case .awake: MenuBarIcon.image(.on, scale: 1.15)
-        case .activity: NSImage(systemSymbolName: "clock.arrow.circlepath", accessibilityDescription: nil)
+        case .status:
+            NSImage(systemSymbolName: "gauge.with.dots.needle.50percent", accessibilityDescription: nil)
         }
     }
 }
@@ -33,7 +34,7 @@ struct SettingsView: View {
             switch pane {
             case .general: general
             case .awake: awake
-            case .activity: activity
+            case .status: status
             }
         }
         .formStyle(.grouped)
@@ -70,6 +71,7 @@ struct SettingsView: View {
         Section {
             toggle(tr("로그인 시 실행", "Open at login"), state.login, .login)
             toggle(tr("중지되면 알림", "Notify when paused"), state.notify, .notify)
+            toggle(tr("메뉴 막대에 남은 시간 표시", "Show time left in the menu bar"), state.countdown, .countdown)
         }
         .disabled(state.busy)
         Section {
@@ -112,38 +114,73 @@ struct SettingsView: View {
             PercentSlider(
                 title: tr("배터리 부족 시 중지", "Pause at low battery"), value: state.status.floor, range: MenuSnapshot.floors
             ) { model.perform(.floor($0)) }
-            .disabled(!state.canChoose)
+            Picker(
+                tr("덮고 배터리로 쓸 때 중지", "Pause when closed on battery"),
+                selection: Binding(get: { state.status.closedHours }, set: { model.perform(.closedHours($0)) })
+            ) {
+                let kept = MenuSnapshot.closedHours.contains(state.status.closedHours) ? [] : [state.status.closedHours]
+                ForEach(MenuSnapshot.closedHours + kept, id: \.self) { Text(MenuSnapshot.hoursTitle($0)).tag($0) }
+            }
         } footer: {
             note(
                 tr(
-                    "덮은 채 과열되거나 배터리로 4시간이 지나도 중지됩니다. 고른 설정은 바뀌지 않습니다.",
-                    "Heat, or 4 hours on battery, also pauses a closed Mac. Your choice never changes."))
+                    "덮은 채 과열되어도 중지됩니다. 고른 설정은 바뀌지 않습니다.",
+                    "Heat also pauses a closed Mac. Your choice never changes."))
+        }
+        .disabled(!state.canChoose)
+    }
+
+    // MARK: Status
+
+    @ViewBuilder private var status: some View {
+        Section {
+            ForEach(state.status.vitals + [state.status.usage].compactMap { $0 }, id: \.title) { reading in
+                LabeledContent {
+                    Text(reading.full).monospacedDigit().foregroundStyle(reading.alert ? Palette.alert : .secondary)
+                } label: {
+                    label(Image(systemName: reading.symbol).foregroundStyle(.secondary), reading.title)
+                }
+            }
+            LabeledContent {
+                otherApps
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "macwindow.on.rectangle").foregroundStyle(.secondary).frame(width: 24, height: 24)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(tr("절전 방지 중인 다른 앱", "Other apps keeping it awake"))
+                        Text(tr("덮으면 풀립니다.", "Only while the lid is open."))
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+            }
         }
         Section {
-            otherApps
+            activity
         } header: {
-            Text(tr("절전 방지 중인 다른 앱", "Other apps keeping your Mac awake"))
-        } footer: {
-            note(tr("다른 앱의 절전 방지는 덮으면 풀립니다.", "These stop working when you close the lid."))
+            Text(tr("최근 기록", "Recent activity"))
         }
     }
 
     /// Asked for only while this pane is open; the first answer takes a moment.
     @ViewBuilder private var otherApps: some View {
         if let others = state.others, !others.isEmpty {
-            ForEach(others, id: \.self) { path in
-                if path.hasSuffix(".app") {
-                    label(Image(nsImage: NSWorkspace.shared.icon(forFile: path)).resizable(), OtherApps.name(path))
-                } else {
-                    label(Image(systemName: "terminal"), OtherApps.name(path))
+            VStack(alignment: .trailing, spacing: 6) {
+                ForEach(others, id: \.self) { path in
+                    HStack(spacing: 6) {
+                        Text(OtherApps.name(path)).lineLimit(1)
+                        if path.hasSuffix(".app") {
+                            Image(nsImage: NSWorkspace.shared.icon(forFile: path)).resizable().frame(
+                                width: 18, height: 18)
+                        } else {
+                            Image(systemName: "terminal").frame(width: 18, height: 18)
+                        }
+                    }
                 }
             }
         } else {
             empty(state.others == nil ? Self.unknown() : state.recent == nil ? Self.checking() : Self.none())
         }
     }
-
-    // MARK: Activity
 
     @ViewBuilder private var activity: some View {
         if let recent = state.recent, !recent.events.isEmpty {

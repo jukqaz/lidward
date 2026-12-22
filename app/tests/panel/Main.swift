@@ -214,9 +214,20 @@ enum PanelTests {
         }
         check("fit", tight.isEmpty, tight.isEmpty ? "두 언어의 모든 상태에서 잘리는 문구 없음" : tight.sorted().joined(separator: " / "))
 
+        // The widest line about the Mac still leaves a gap between its parts.
+        var worst = Samples.holding
+        (worst.battery, worst.thermalPressure, worst.celsius, worst.lidClosed) = (100, 3, 45, true)
+        let vitals = inBoth {
+            let used = worst.vitals.reduce(10) { $0 + 23 + 10 + width($1.short, PanelView.note) }
+            let texts = [worst, Samples.named("always-battery").status].flatMap { $0.vitals.dropFirst() + [$0.usage!] }
+            return used <= inner && texts.allSatisfy { hangul($0.title) == Language.korean }
+        }
+        check("vitals", vitals, "배터리·온도·덮개 한 줄이 두 언어에서 넘치지 않음")
+
         let labels = inBoth {
             let texts =
                 KeepMode.allCases.flatMap { [$0.title, $0.next, $0.help] } + SettingsPane.allCases.map(\.title)
+                + MenuSnapshot.closedHours.map(MenuSnapshot.hoursTitle)
                 + [PanelView.settings(), PanelView.timer(), PanelView.keepAwake()]
                 + MenuSnapshot.delays.map(MenuSnapshot.delayTitle) + MenuSnapshot.timers.map(MenuSnapshot.timerTitle)
                 + [true, false].map { PanelView.timerHelp(30, picked: $0, then: .auto) }
@@ -230,10 +241,10 @@ enum PanelTests {
     @MainActor static func panel() {
         let stand = Stand { PanelView(model: $0) }
         let right = PanelView.width - 1
-        /// The timer row is the last one; the lower edge is the origin.
+        /// From the lower edge: the line about the Mac, a divider, the timers.
         func timers(_ state: MenuSnapshot) -> [MenuCommand] {
             stand.show(state)
-            let y = PanelView.margin + PanelView.padding + 12
+            let y = PanelView.margin + 3 * PanelView.padding + PanelView.line + 14
             return stand.sweep(from: NSPoint(x: 90, y: y), to: NSPoint(x: right, y: y), step: 12)
         }
 
@@ -282,7 +293,11 @@ enum PanelTests {
         let blind = timers(Samples.named("version")).isEmpty
         let height = stand.show(Samples.named("auto")).height
         let gear = stand.sweep(from: NSPoint(x: 200, y: height - 26), to: NSPoint(x: right, y: height - 26))
-        check("safety", locked && blind && gear == [.settings], "작업 중이거나 버전을 모를 때 고르기 차단 · 톱니는 늘 동작")
+        let line = PanelView.margin + PanelView.padding + PanelView.line / 2
+        let details = stand.sweep(from: NSPoint(x: 30, y: line), to: NSPoint(x: right - 24, y: line), step: 40)
+        check(
+            "safety", locked && blind && gear == [.settings] && details == [.status],
+            "작업 중이거나 버전을 모를 때 고르기 차단 · 톱니와 상태 줄은 늘 동작")
         stand.window.orderOut(nil)
     }
 
@@ -298,15 +313,15 @@ enum PanelTests {
 
     @MainActor static func settings() {
         let edge = SettingsView.width - 38
-        let all: [MenuCommand] = [.update, .automatic, .login, .notify, .restart, .quit]
+        let all: [MenuCommand] = [.update, .automatic, .login, .notify, .countdown, .restart, .quit]
         let order = column(.general, edge, Samples.settings)
         func general(_ edit: (inout MenuSnapshot) -> Void) -> [MenuCommand] {
             column(.general, edge, Samples.snapshot(edit))
         }
         let blocked =
-            general { $0.updateBusy = true } == [.login, .notify, .restart, .quit]
-            && general { $0.updateReady = false } == [.login, .notify, .restart, .quit]
-            && general { $0.adminReady = false } == [.update, .automatic, .login, .notify, .quit]
+            general { $0.updateBusy = true } == [.login, .notify, .countdown, .restart, .quit]
+            && general { $0.updateReady = false } == [.login, .notify, .countdown, .restart, .quit]
+            && general { $0.adminReady = false } == [.update, .automatic, .login, .notify, .countdown, .quit]
             && general { $0.busy = true }.isEmpty
         check("general", order == all && blocked, "단추 \(order.count)개가 제 명령을 보냄 · 업데이트 중, 지원 안 함, 작업 중에는 해당 단추만 차단")
 
@@ -327,25 +342,24 @@ enum PanelTests {
             "최소 밝기·배터리 기준 \(levels)% · 안 쓰거나 지원하지 않으면 밝기만 차단")
 
         let event = LogEvent(date: .now, kind: .on, title: "켜짐")
-        let grows = [SettingsPane.awake, .activity].allSatisfy { pane in
-            let stand = Stand { SettingsView(pane: pane, model: $0) }
-            defer { stand.window.orderOut(nil) }
-            let heights = [0, 3].map { n in
-                stand.show(
-                    Samples.snapshot {
-                        $0.others = (0..<n).map { "/usr/bin/tool\($0)" }
-                        $0.recent = .init(events: Array(repeating: event, count: n), complete: true)
-                    }
-                ).height
-            }
-            return heights[0] < heights[1]
+        let stand = Stand { SettingsView(pane: .status, model: $0) }
+        let heights = [(0, 0), (6, 0), (6, LogEvent.limit)].map { apps, events in
+            stand.show(
+                Samples.snapshot {
+                    $0.others = (0..<apps).map { "/usr/bin/tool\($0)" }
+                    $0.recent = .init(events: Array(repeating: event, count: events), complete: true)
+                }
+            ).height
         }
+        stand.window.orderOut(nil)
+        // Together with its title bar it fits the smallest built-in screen.
+        let grows = heights[0] < heights[1] && heights[1] < heights[2] && heights[2] < 700
         let raw = String(repeating: "X", count: 2000)
         let line = #"{"timestamp":"2026-01-01T03:04:05Z","event":"system_sleep","message":"\#(raw)"}"#
         check(
             "history",
             grows && LogEvent.read(line).events.map(\.title) == ["깨어남"],
-            "빈 목록과 채운 목록 구분 · 원문 숨김")
+            "빈 목록과 채운 목록 구분 · 가장 길 때 \(Int(heights[2]))pt · 원문 숨김")
 
         let model = AppState()
         let window = SettingsWindow(model: model)

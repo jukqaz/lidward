@@ -28,6 +28,15 @@ struct DaemonStatus: Equatable {
     /// The end of a running timer, which outranks the mode.
     var until: Date?
     var floor = 20
+    /// How long a closed Mac may stay on with battery power.
+    var closedHours = 4
+    var charging: Bool?
+    /// Until the battery is empty, or full while charging.
+    var minutes: Int?
+    /// Of the battery.
+    var celsius: Int?
+    var watts: Int?
+    var chargerWatts: Int?
 
     /// Status is polled on the main thread. A pipe or huge status file
     /// must not freeze the menu while the service is being repaired.
@@ -86,6 +95,13 @@ struct DaemonStatus: Equatable {
         s.mode = (o["mode"] as? String).flatMap(KeepMode.init) ?? .auto
         s.until = (o["mode_until"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) }
         if let value = o["battery_floor"] as? Int, (10...50).contains(value) { s.floor = value }
+        if let value = o["closed_hours"] as? Int, (1...12).contains(value) { s.closedHours = value }
+        let readings = o["readings"] as? [String: Any] ?? [:]
+        s.charging = readings["charging"] as? Bool
+        s.minutes = readings["minutes"] as? Int
+        s.celsius = readings["celsius"] as? Int
+        s.watts = readings["watts"] as? Int
+        s.chargerWatts = readings["charger_watts"] as? Int
         return s
     }
 
@@ -119,7 +135,7 @@ struct DaemonStatus: Equatable {
 
     // First release with the current service. The signing preflight verifies
     // that the service sources and dependencies still match this release.
-    static let minimumServiceVersion = "0.7.0"
+    static let minimumServiceVersion = "0.8.0"
 
     private var olderService: Bool? {
         version.flatMap { LidwardVersion.isOlder($0, than: Self.minimumServiceVersion) }

@@ -4,7 +4,7 @@
 use crate::conditions::Conditions;
 use crate::files::{self, Owner, Protection, RunState, Status};
 use crate::logging::{self, Limits, Throttle};
-use crate::macos::{self, DisplayAssertion};
+use crate::macos::{self, DisplayAssertion, Readings};
 use crate::state::{self, Action, Battery, Event, Inputs, Memory, Phase, Power};
 use serde_json::{Map, Value};
 use std::collections::VecDeque;
@@ -349,7 +349,7 @@ fn emit(lv: Lv, event: &str, msg: &str, c: &Ctx) {
     }
 }
 
-fn describe(event: &Event, floor: u8) -> (Lv, &'static str, String) {
+fn describe(event: &Event, wanted: &Conditions) -> (Lv, &'static str, String) {
     match event {
         Event::PowerChanged(p) => (Lv::Info, "power", format!("power: {}", p.label())),
         Event::Holding(why) => (Lv::Info, "holding", format!("holding ({why}) requested")),
@@ -377,8 +377,9 @@ fn describe(event: &Event, floor: u8) -> (Lv, &'static str, String) {
             Lv::Warn,
             "battery_low",
             format!(
-                "battery {} below the {floor}% floor while discharging: releasing so the Mac can sleep",
-                p.map_or_else(|| "unreadable".into(), |p| format!("{p}%"))
+                "battery {} below the {}% floor while discharging: releasing so the Mac can sleep",
+                p.map_or_else(|| "unreadable".into(), |p| format!("{p}%")),
+                wanted.battery_floor
             ),
         ),
         Event::BatteryRecovered => (Lv::Info, "battery_low", "battery is safe again".into()),
@@ -392,8 +393,8 @@ fn describe(event: &Event, floor: u8) -> (Lv, &'static str, String) {
             Lv::Warn,
             "closed_limit",
             format!(
-                "awake on battery with the lid closed for {}: releasing so the Mac can sleep",
-                files::human_secs(state::CLOSED_BATTERY_MS / 1000)
+                "awake on battery with the lid closed for {} h: releasing so the Mac can sleep",
+                wanted.closed_hours
             ),
         ),
         Event::EndCancelled(why) => (Lv::Info, "end_cancelled", format!("release follow-up cancelled: {why}")),
@@ -541,6 +542,7 @@ pub fn run(dry_run: bool) -> i32 {
     let mut recent: VecDeque<String> = VecDeque::new();
     let mut last_status: Option<Status> = None;
     let mut last_status_write = 0u64;
+    let mut readings = Readings::default();
     let mut last_snapshot = 0u64;
     let mut prev_clocks: Option<(u64, u64, i64)> = None;
     let mut supply = PowerProbe::default();
@@ -594,6 +596,7 @@ pub fn run(dry_run: bool) -> i32 {
                     mode = c.mode.label(),
                     until = c.until,
                     battery_floor = c.battery_floor,
+                    closed_hours = c.closed_hours,
                     "conditions changed"
                 ),
                 Err(e) => {
@@ -703,6 +706,7 @@ pub fn run(dry_run: bool) -> i32 {
                 discharging,
             },
             battery_floor: floor,
+            closed_hours: wanted.closed_hours,
             reasons,
             hot,
             slept,
@@ -829,7 +833,7 @@ pub fn run(dry_run: bool) -> i32 {
             reason: held.unwrap_or("-"),
         };
         for event in &step.events {
-            let (lv, name, msg) = describe(event, floor);
+            let (lv, name, msg) = describe(event, &wanted);
             emit(lv, name, &msg, &ctx);
             recent.push_back(format!("{} {}", files::local_time(files::now_s()), msg));
             while recent.len() > RECENT_EVENTS {
@@ -1000,6 +1004,10 @@ pub fn run(dry_run: bool) -> i32 {
                 conflict_wall = Some((t, wall - (now.saturating_sub(t) / 1000).cast_signed()));
             }
         }
+        let due = now.saturating_sub(last_status_write) >= STATUS_REFRESH_MS;
+        if due && sim.power.is_none() {
+            readings = macos::readings();
+        }
         let status = Status {
             version: env!("CARGO_PKG_VERSION").into(),
             pid: std::process::id(),
@@ -1028,6 +1036,8 @@ pub fn run(dry_run: bool) -> i32 {
             },
             thermal_pressure: thermal,
             battery_floor: floor,
+            closed_hours: wanted.closed_hours,
+            readings,
             display_hold: "always".into(),
             end_action: "none".into(),
             settings_error: conditions.as_ref().err().cloned(),
@@ -1038,9 +1048,7 @@ pub fn run(dry_run: bool) -> i32 {
             last_error_at: last_error.as_ref().map(|(_, t)| *t),
             recent: recent.iter().cloned().collect(),
         };
-        if last_status.as_ref() != Some(&status)
-            || now.saturating_sub(last_status_write) >= STATUS_REFRESH_MS
-        {
+        if due || last_status.as_ref() != Some(&status) {
             let mut stamped = status.clone();
             stamped.updated_at = files::now_s();
             if let Err(e) = files::write_status(&stamped) {
@@ -1323,6 +1331,7 @@ mod tests {
                 discharging: true,
             },
             battery_floor: FLOOR,
+            closed_hours: state::CLOSED_HOURS,
             reasons: Reasons {
                 mode: Mode::On,
                 timer: false,
@@ -1362,6 +1371,7 @@ mod tests {
             sleep_disabled: Some(false),
             battery: Battery::default(),
             battery_floor: FLOOR,
+            closed_hours: state::CLOSED_HOURS,
             reasons: PLUGGED_IN,
             hot: false,
             slept: false,
@@ -1617,6 +1627,7 @@ mod tests {
                     discharging: discharging(&mut d, power, bat, FLOOR, m.low, now_ms, slept),
                 },
                 battery_floor: FLOOR,
+                closed_hours: state::CLOSED_HOURS,
                 reasons: PLUGGED_IN,
                 hot: false,
                 slept,
@@ -1732,11 +1743,11 @@ mod tests {
             Event::EndCancelled("test"),
         ];
         for e in events {
-            let (_, name, msg) = describe(&e, 20);
+            let (_, name, msg) = describe(&e, &Conditions::default());
             assert_ne!(name, "", "{e:?}");
             assert_ne!(msg, "", "{e:?}");
         }
-        assert!(describe(&Event::BatteryLow(None), 20)
+        assert!(describe(&Event::BatteryLow(None), &Conditions::default())
             .2
             .contains("unreadable"));
     }

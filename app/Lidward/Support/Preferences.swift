@@ -31,6 +31,11 @@ struct Preferences {
         nonmutating set { store.set(newValue, forKey: "notifyEvents") }
     }
 
+    var showsCountdown: Bool {
+        get { store.object(forKey: "menuBarCountdown") as? Bool ?? true }
+        nonmutating set { store.set(newValue, forKey: "menuBarCountdown") }
+    }
+
     /// The timer button pressed last, to highlight it while the timer runs.
     var timerMinutes: Int? {
         get { store.object(forKey: "timerMinutes") as? Int }

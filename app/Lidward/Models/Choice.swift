@@ -1,22 +1,25 @@
 import Foundation
 
-/// What the user asked for: the lasting mode, a timer and the battery floor.
+/// What the user asked for: the lasting mode, a timer and when to pause.
 struct Choice: Equatable {
     var mode: KeepMode
     var until: Date?
     var floor: Int
+    var closedHours: Int
 
-    init(_ s: DaemonStatus) { (mode, until, floor) = (s.mode, s.until, s.floor) }
+    init(_ s: DaemonStatus) {
+        (mode, until, floor, closedHours) = (s.mode, s.until, s.floor, s.closedHours)
+    }
 
     func applied(to status: DaemonStatus) -> DaemonStatus {
         var s = status
-        (s.mode, s.until, s.floor) = (mode, until, floor)
+        (s.mode, s.until, s.floor, s.closedHours) = (mode, until, floor, closedHours)
         return s
     }
 
     func matches(_ s: DaemonStatus) -> Bool {
         let gap = (until?.timeIntervalSince1970 ?? 0) - (s.until?.timeIntervalSince1970 ?? 0)
-        return mode == s.mode && floor == s.floor && abs(gap) < 10
+        return mode == s.mode && floor == s.floor && closedHours == s.closedHours && abs(gap) < 10
     }
 }
 

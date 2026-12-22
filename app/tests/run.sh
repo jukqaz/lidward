@@ -33,7 +33,7 @@ if [ -n "$outside" ]; then
   exit 1
 fi
 echo "PASS  unsafe code only in Brightness.swift and FileSwap.swift"
-status="Lidward/Models/DaemonStatus.swift Lidward/Models/StatusText.swift Lidward/Models/KeepMode.swift"
+status="Lidward/Models/DaemonStatus.swift Lidward/Models/Reading.swift Lidward/Models/StatusText.swift Lidward/Models/KeepMode.swift"
 swiftc Lidward/Services/BrightnessPolicy.swift tests/brightness-policy/main.swift -o "$out/brightness-policy"
 "$out/brightness-policy"
 swiftc Lidward/Services/BrightnessPolicy.swift Lidward/Services/BrightnessSession.swift \
