@@ -105,6 +105,8 @@ struct PanelView: View {
             ForEach(KeepMode.allCases, id: \.self) { Text($0.title).help($0.help).tag($0) }
         }
         .pickerStyle(.segmented).labelsHidden().controlSize(.large).buttonSizing(.flexible)
+        // On macOS 26 its own height changes by a point with the state.
+        .frame(height: 28)
         // A running timer outranks the choice, which waits in grey.
         .tint(state.pickedTimer == nil ? accent : Palette.waiting.color)
         .disabled(!state.canChoose)

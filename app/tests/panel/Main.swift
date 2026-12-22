@@ -152,19 +152,23 @@ enum PanelTests {
         check("contrast", text >= 4.5 && shape >= 3, String(format: "흰 글자 최저 %.2f∶1 · 흰 그림 최저 %.2f∶1", text, shape))
 
         let stand = Stand { PanelView(model: $0) }
-        var sizes: [Bool: Set<String>] = [:]
+        // Each size with the first state that has it.
+        var sizes: [String: String] = [:]
         _ = inBoth {
             for item in Samples.all {
                 let size = stand.show(item.state)
-                sizes[item.state.serviceStep == nil, default: []].insert("\(Int(size.width))×\(Int(size.height))")
+                let key = "\(Int(size.width))×\(Int(size.height))"
+                if sizes[key] == nil { sizes[key] = "\(item.name) \(Language.korean ? "ko" : "en")" }
             }
             return true
         }
         stand.window.orderOut(nil)
-        let all = sizes.values.flatMap { $0 }.sorted()
+        let all = sizes.keys.sorted()
+        let right = all.count == 2 && all.allSatisfy { $0.hasPrefix("344×") }
         check(
-            "size", all.count == 2 && all.allSatisfy { $0.hasPrefix("344×") },
-            "상태 \(Samples.all.count)개 × 언어 2개 · 평소와 설치 두 가지 크기 \(all.joined(separator: ", "))pt")
+            "size", right,
+            "상태 \(Samples.all.count)개 × 언어 2개 · 평소와 설치 두 가지 크기 "
+                + all.map { right ? $0 : "\($0)(\(sizes[$0] ?? ""))" }.joined(separator: ", ") + "pt")
 
         let frame = NSSize(width: 344, height: 334)
         let screen = NSRect(x: 0, y: 0, width: 1440, height: 900)
