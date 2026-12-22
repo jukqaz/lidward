@@ -10,9 +10,11 @@ extension NSHostingController {
         sizingOptions = []
     }
 
+    /// In whole points: a window rounds a fraction differently by position.
     var naturalSize: NSSize {
         view.layoutSubtreeIfNeeded()
-        return sizeThatFits(in: NSSize(width: CGFloat.infinity, height: .infinity))
+        let size = sizeThatFits(in: NSSize(width: CGFloat.infinity, height: .infinity))
+        return NSSize(width: size.width.rounded(.up), height: size.height.rounded(.up))
     }
 }
 
