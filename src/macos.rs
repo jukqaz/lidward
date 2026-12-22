@@ -6,6 +6,7 @@ use crate::ffi;
 use crate::state::Power;
 use core_foundation::base::CFType;
 use core_foundation::boolean::CFBoolean;
+use core_foundation::dictionary::CFDictionary;
 use core_foundation::number::CFNumber;
 use core_foundation::string::CFString;
 use nix::errno::Errno;
@@ -461,6 +462,84 @@ pub fn display_active(pid: u32) -> Option<bool> {
     Some(false)
 }
 
+/// Names people know for coding agents, whose executables often carry a
+/// version number or a platform suffix instead.
+fn agent(path: &str) -> Option<&'static str> {
+    let tool = path.rsplit('/').next().unwrap_or(path);
+    if tool == "claude" || path.contains("/share/claude/versions/") {
+        Some("Claude Code")
+    } else if tool == "codex" || tool.starts_with("codex-") {
+        Some("Codex")
+    } else {
+        None
+    }
+}
+
+/// A task is a command-line tool asking macOS to stay awake. Apps and system
+/// services ask all the time (music, calls, remote desktops), so they never
+/// count. `parent` names who started `caffeinate`.
+fn task_name(path: &str, parent: Option<&str>) -> Option<String> {
+    let in_app = |p: &str| p.contains(".app/") && !p.contains(".app/Contents/Developer/");
+    if let Some(name) = agent(path) {
+        return Some(name.into());
+    }
+    if path == "/usr/bin/caffeinate" {
+        return match parent {
+            Some(p) => agent(p).map_or_else(
+                || (!in_app(p)).then(|| "caffeinate".into()),
+                |name| Some(name.into()),
+            ),
+            None => Some("caffeinate".into()),
+        };
+    }
+    let system = [
+        "/System/",
+        "/Library/",
+        "/usr/libexec/",
+        "/usr/sbin/",
+        "/usr/bin/",
+        "/sbin/",
+    ];
+    if in_app(path) || system.iter().any(|dir| path.starts_with(dir)) {
+        return None;
+    }
+    let tool = path.rsplit('/').next().filter(|t| !t.is_empty())?;
+    (tool != "lidward" && tool != "lidward-cli").then(|| tool.into())
+}
+
+/// `None` when macOS can't list assertions, `Some(None)` when no task runs.
+pub fn running_task() -> Option<Option<String>> {
+    let all = ffi::assertions_by_process()?;
+    let key = CFString::new("AssertType");
+    let keeps_awake = |entry: &CFDictionary<CFString, CFType>| {
+        entry
+            .find(&key)
+            .and_then(|kind| kind.downcast::<CFString>())
+            .is_some_and(|kind| {
+                [
+                    "PreventUserIdleSystemSleep",
+                    "NoIdleSleepAssertion",
+                    "PreventSystemSleep",
+                ]
+                .iter()
+                .any(|k| kind == *k)
+            })
+    };
+    let mut names: Vec<String> = ffi::assertion_owners(&all)
+        .into_iter()
+        .filter(|pid| {
+            all.find(CFNumber::from(*pid))
+                .is_some_and(|list| list.iter().any(|entry| keeps_awake(&entry)))
+        })
+        .filter_map(|pid| {
+            let parent = ffi::parent_pid(pid).and_then(ffi::process_path);
+            task_name(&ffi::process_path(pid)?, parent.as_deref())
+        })
+        .collect();
+    names.sort();
+    Some(names.into_iter().next())
+}
+
 /// Released on drop or when the daemon or installer exits.
 pub struct DisplayAssertion {
     id: Option<u32>,
@@ -597,6 +676,76 @@ mod tests {
             "{:?}",
             t.elapsed()
         );
+    }
+
+    #[test]
+    fn only_command_line_tools_count_as_tasks() {
+        let shell = Some("/bin/zsh");
+        for (path, parent, name) in [
+            ("/usr/bin/caffeinate", shell, Some("caffeinate")),
+            ("/usr/bin/caffeinate", None, Some("caffeinate")),
+            (
+                "/usr/bin/caffeinate",
+                Some("/Users/me/.local/share/claude/versions/2.1.9"),
+                Some("Claude Code"),
+            ),
+            (
+                "/usr/bin/caffeinate",
+                Some("/Users/me/.local/bin/claude"),
+                Some("Claude Code"),
+            ),
+            // An app that keeps the Mac awake for its own reasons.
+            (
+                "/usr/bin/caffeinate",
+                Some("/Applications/Awake.app/Contents/MacOS/Awake"),
+                None,
+            ),
+            ("/opt/homebrew/bin/codex", shell, Some("Codex")),
+            (
+                "/opt/codex-darwin-arm64/codex-aarch64-apple-darwin",
+                shell,
+                Some("Codex"),
+            ),
+            ("/opt/homebrew/bin/ffmpeg", shell, Some("ffmpeg")),
+            (
+                "/Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild",
+                shell,
+                Some("xcodebuild"),
+            ),
+            ("/Applications/Remote.app/Contents/MacOS/Remote", None, None),
+            (
+                "/System/Library/CoreServices/powerd.bundle/powerd",
+                None,
+                None,
+            ),
+            ("/usr/libexec/sharingd", None, None),
+            ("/usr/sbin/coreaudiod", None, None),
+            ("/Library/PrivilegedHelperTools/helper", None, None),
+            ("/usr/local/libexec/lidward", None, None),
+            ("/", None, None),
+        ] {
+            assert_eq!(
+                task_name(path, parent).as_deref(),
+                name,
+                "{path} {parent:?}"
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "creates a real power assertion on this Mac"]
+    fn a_running_caffeinate_is_a_task() {
+        let mut child = Command::new("/usr/bin/caffeinate")
+            .args(["-i", "-t", "20"])
+            .spawn()
+            .unwrap();
+        let found = (0..50).any(|_| {
+            std::thread::sleep(Duration::from_millis(100));
+            running_task().flatten().is_some()
+        });
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(found);
     }
 
     /// Holds a real display assertion for a moment on this Mac.

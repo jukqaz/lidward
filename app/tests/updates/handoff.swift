@@ -182,6 +182,8 @@ final class Delegate: NSObject, NSApplicationDelegate {
         if appVersion == "0.5.0" {
             guard AppHandoff.predecessor() != nil, mode != "noStart" else { exit(5) }
         }
+        // The fixture bundle declares no languages; the checks read Korean.
+        Language.korean = true
         let app = NSApplication.shared
         let delegate = Delegate()
         app.delegate = delegate

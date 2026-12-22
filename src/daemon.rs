@@ -1,6 +1,7 @@
 //! The `LaunchDaemon` loop: read the machine, decide (state.rs), act, report,
 //! and log enough context to reconstruct any incident later.
 
+use crate::conditions::{Conditions, Reasons};
 use crate::files::{self, Owner, Protection, RunState, Status};
 use crate::logging::{self, Limits, Throttle};
 use crate::macos::{self, DisplayAssertion};
@@ -22,7 +23,14 @@ const WATCHDOG_STALL_MS: u64 = 30_000;
 /// shows up under ordinary load (`ProcessInfo` reports it as `fair`), so it is
 /// only logged; 3 means the system is throttling hard.
 pub const HOT_LEVEL: u64 = 3;
+/// A closed Mac on battery may be in a bag, where heat has nowhere to go.
+const HOT_LEVEL_BATTERY: u64 = 2;
 const HOT_SUSTAIN_MS: u64 = 60_000;
+const TASK_CHECK_MS: u64 = 5 * TICK_MS;
+/// Tools drop and renew their request between steps. Bridge that gap.
+const TASK_LINGER_MS: u64 = 60_000;
+/// Losing this much of the closed-lid total in a crash is acceptable.
+const CLOSED_CHECKPOINT_MS: u64 = 60_000;
 const RECOVERY_MS: u64 = 5 * TICK_MS;
 const CHECKPOINT_MS: u64 = 5 * TICK_MS;
 /// At normal charge levels, ignore small fluctuations in current.
@@ -41,7 +49,7 @@ static LAST_TICK: AtomicU64 = AtomicU64::new(0);
 /// Dry-run inputs that can change while the loop runs, so scenario tests can
 /// close the lid, pull the cable or drain the battery on a Mac nobody
 /// touches. `<run dir>/simulate` holds the lasting state, for example
-/// `power=battery lid=closed battery=15 thermal=3`;
+/// `power=battery lid=closed battery=15 thermal=3 task=ffmpeg`;
 /// `<run dir>/simulate-once` is read once and deleted: `sd=0` (another tool
 /// clears the flag) or `slept` (the Mac just woke from sleep).
 #[derive(Default)]
@@ -51,6 +59,7 @@ struct Sim {
     battery: Option<u8>,
     thermal: Option<u64>,
     amperage: Option<i64>,
+    task: Option<String>,
     sd: Option<bool>,
     slept: bool,
 }
@@ -76,6 +85,7 @@ impl Sim {
                 ("battery", n) => sim.battery = n.parse().ok(),
                 ("amperage", n) => sim.amperage = n.parse().ok(),
                 ("thermal", n) => sim.thermal = n.parse().ok(),
+                ("task", name) => sim.task = Some(name.to_string()),
                 ("sd", "0") => sim.sd = Some(false),
                 ("sd", "1") => sim.sd = Some(true),
                 ("slept", _) => sim.slept = true,
@@ -161,13 +171,55 @@ struct Thermal {
 }
 
 impl Thermal {
-    fn update(&mut self, lid: Option<bool>, level: Option<u64>, now: u64, slept: bool) -> bool {
+    fn update(
+        &mut self,
+        power: Power,
+        lid: Option<bool>,
+        level: Option<u64>,
+        now: u64,
+        slept: bool,
+    ) -> bool {
+        let limit = if power == Power::Battery {
+            HOT_LEVEL_BATTERY
+        } else {
+            HOT_LEVEL
+        };
         let pressure = match lid {
             Some(false) => Some(false),
-            Some(true) => level.map(|t| t >= HOT_LEVEL),
+            Some(true) => level.map(|t| t >= limit),
             None => None,
         };
         self.heat.update(pressure, now, HOT_SUSTAIN_MS, slept)
+    }
+}
+
+/// The task the user is waiting for, sampled only while that condition is on.
+#[derive(Default)]
+struct Tasks {
+    seen: Option<(u64, String)>,
+    next: u64,
+}
+
+impl Tasks {
+    fn update(
+        &mut self,
+        enabled: bool,
+        now: u64,
+        read: impl FnOnce() -> Option<Option<String>>,
+    ) -> Option<String> {
+        if !enabled {
+            *self = Self::default();
+            return None;
+        }
+        if now >= self.next {
+            self.next = now + TASK_CHECK_MS;
+            if let Some(Some(name)) = read() {
+                self.seen = Some((now, name));
+            }
+        }
+        self.seen
+            .take_if(|(at, _)| now.saturating_sub(*at) >= TASK_LINGER_MS);
+        self.seen.as_ref().map(|(_, name)| name.clone())
     }
 }
 
@@ -183,6 +235,7 @@ fn discharging(
     drain: &mut Drain,
     power: Power,
     bat: macos::BatteryInfo,
+    floor: u8,
     low: bool,
     now: u64,
     slept: bool,
@@ -197,7 +250,7 @@ fn discharging(
     if slept || bat.amperage_ma.is_some() || bat.charging == Some(true) {
         drain.baseline = None;
     }
-    let below = bat.percent.is_some_and(|p| p < state::BATTERY_FLOOR);
+    let below = bat.percent.is_some_and(|p| p < floor);
     let sample = match bat.amperage_ma {
         Some(a) if a < 0 && (low || below) => Some(true),
         _ if power == Power::Unknown => None,
@@ -227,6 +280,7 @@ impl Protection {
         }
         mem.low |= self.low;
         mem.hot |= self.hot;
+        mem.closed_ms = mem.closed_ms.max(self.closed_ms);
         heat.heat
             .resume(mem.hot, if fresh { self.heat_ms } else { 0 }, up);
         drain
@@ -236,8 +290,14 @@ impl Protection {
 
     fn checkpoint(&mut self, next: Self, stopping: bool) -> bool {
         let pending = next.heat_ms != 0 || next.drain_ms != 0;
+        let closed = self.closed_ms == next.closed_ms
+            || (!stopping
+                && self.closed_ms != 0
+                && next.closed_ms != 0
+                && self.closed_ms.abs_diff(next.closed_ms) < CLOSED_CHECKPOINT_MS);
         if self.hot == next.hot
             && self.low == next.low
+            && closed
             && (self.heat_ms == 0) == (next.heat_ms == 0)
             && (self.drain_ms == 0) == (next.drain_ms == 0)
             && (next.drain_ms == 0 || self.drain_baseline == next.drain_baseline)
@@ -327,7 +387,7 @@ fn emit(lv: Lv, event: &str, msg: &str, c: &Ctx) {
 fn describe(event: &Event, floor: u8) -> (Lv, &'static str, String) {
     match event {
         Event::PowerChanged(p) => (Lv::Info, "power", format!("power: {}", p.label())),
-        Event::Holding => (Lv::Info, "holding", "holding (ac) requested".into()),
+        Event::Holding(why) => (Lv::Info, "holding", format!("holding ({why}) requested")),
         Event::Conflict => (
             Lv::Warn,
             "conflict",
@@ -363,6 +423,14 @@ fn describe(event: &Event, floor: u8) -> (Lv, &'static str, String) {
             "severe thermal pressure (throttling) for a minute with the lid closed: releasing so the Mac can sleep".into(),
         ),
         Event::ThermalCleared => (Lv::Info, "thermal", "thermal stop cleared".into()),
+        Event::ClosedLimit => (
+            Lv::Warn,
+            "closed_limit",
+            format!(
+                "awake on battery with the lid closed for {}: releasing so the Mac can sleep",
+                files::human_secs(state::CLOSED_BATTERY_MS / 1000)
+            ),
+        ),
         Event::EndCancelled(why) => (Lv::Info, "end_cancelled", format!("release follow-up cancelled: {why}")),
     }
 }
@@ -494,7 +562,6 @@ pub fn run(dry_run: bool) -> i32 {
         macos = %macos::os_version(),
         model = %macos::model(),
         dry_run = dry_run,
-        battery_floor = state::BATTERY_FLOOR,
         "started"
     );
     LAST_TICK.store(macos::uptime_ms(), Ordering::Relaxed);
@@ -514,6 +581,9 @@ pub fn run(dry_run: bool) -> i32 {
     let mut supply = PowerProbe::default();
     let mut discharge = Drain::default();
     let mut heat = Thermal::default();
+    let mut tasks = Tasks::default();
+    let mut last_task: Option<String> = None;
+    let mut conditions: Result<Conditions, String> = Ok(Conditions::default());
     let mut last_phase = Phase::UnknownPower;
     let mut dry_display = false;
     // A dry run keeps its own SleepDisabled, so scenarios don't depend on
@@ -551,6 +621,29 @@ pub fn run(dry_run: bool) -> i32 {
             }
         }
         prev_clocks = Some((now, up, wall));
+
+        // ---- what the user asked for ----
+        let loaded = Conditions::load();
+        if loaded != conditions {
+            match &loaded {
+                Ok(c) => info!(
+                    event = "conditions",
+                    power = c.power,
+                    task = c.task,
+                    until = c.until,
+                    battery_floor = c.battery_floor,
+                    "conditions changed"
+                ),
+                Err(e) => {
+                    warn!(event = "settings_invalid", error = %e, "conditions unreadable; holding on external power only");
+                }
+            }
+            conditions = loaded;
+        }
+        // A file nobody can read must not extend a hold on battery.
+        let wanted = conditions.clone().unwrap_or_default();
+        let floor = wanted.battery_floor;
+        let timer = wanted.timer(wall);
 
         // ---- read the machine ----
         let sim = if dry_run { Sim::read() } else { Sim::default() };
@@ -634,9 +727,34 @@ pub fn run(dry_run: bool) -> i32 {
             }
         }
         let pct = sim.battery.or(bat.percent);
-        let discharging = discharging(&mut discharge, power, bat, mem.low, up, slept);
+        let discharging = discharging(&mut discharge, power, bat, floor, mem.low, up, slept);
         let thermal = sim.thermal.or_else(macos::thermal_pressure);
-        let hot = heat.update(lid, thermal, up, slept);
+        let hot = heat.update(power, lid, thermal, up, slept);
+        let task = tasks.update(wanted.task, now, || {
+            if sim.power.is_some() {
+                Some(sim.task.clone())
+            } else {
+                macos::running_task()
+            }
+        });
+        if task != last_task {
+            info!(
+                event = "task",
+                name = task.as_deref(),
+                "{}",
+                if task.is_some() {
+                    "task running"
+                } else {
+                    "task ended"
+                }
+            );
+            last_task.clone_from(&task);
+        }
+        let reasons = Reasons {
+            power: wanted.power,
+            task: task.is_some(),
+            timer: timer.is_some(),
+        };
         let inputs = Inputs {
             now_ms: now,
             power,
@@ -647,6 +765,8 @@ pub fn run(dry_run: bool) -> i32 {
                 percent: pct,
                 discharging,
             },
+            battery_floor: floor,
+            reasons,
             hot,
             slept,
         };
@@ -659,13 +779,14 @@ pub fn run(dry_run: bool) -> i32 {
                     hot,
                     low,
                     heat_ms: heat.heat.elapsed(up),
-                    drain_ms: if pct.is_none_or(|p| p < state::BATTERY_FLOOR) {
+                    drain_ms: if pct.is_none_or(|p| p < floor) {
                         discharge.signal.elapsed(up)
                     } else {
                         0
                     },
                     drain_baseline: discharge.baseline,
                     sampled_ms: now,
+                    closed_ms: mem.closed_ms,
                 },
                 stopping,
             );
@@ -690,7 +811,10 @@ pub fn run(dry_run: bool) -> i32 {
                 && (power == Power::Battery
                     || hot
                     || low
-                    || matches!(last_phase, Phase::Released | Phase::BatteryLow | Phase::Hot)
+                    || matches!(
+                        last_phase,
+                        Phase::Released | Phase::BatteryLow | Phase::Hot | Phase::ClosedLimit
+                    )
                     || mem.releasing());
             owner.changed_at = files::now_s();
             if !dry_run && owner_loaded {
@@ -766,16 +890,17 @@ pub fn run(dry_run: bool) -> i32 {
                 );
             }
         }
+        let held = mem.reason.filter(|_| mem.holding);
         let ctx = Ctx {
             phase: step.phase.label(),
             power: power.label(),
             lid: yes_no(lid, "closed", "open"),
             sd: yes_no(sd, "1", "0"),
             pct: pct.map_or(-1, i64::from),
-            reason: if mem.holding { "ac" } else { "-" },
+            reason: held.unwrap_or("-"),
         };
         for event in &step.events {
-            let (lv, name, msg) = describe(event, state::BATTERY_FLOOR);
+            let (lv, name, msg) = describe(event, floor);
             emit(lv, name, &msg, &ctx);
             recent.push_back(format!("{} {}", files::local_time(files::now_s()), msg));
             while recent.len() > RECENT_EVENTS {
@@ -961,12 +1086,12 @@ pub fn run(dry_run: bool) -> i32 {
             pending_sleep_disabled: mem.pending,
             owned: mem.owned,
             phase: step.phase.label().into(),
-            // Preserve the status schema for an older app during handoff.
-            reason: mem.holding.then(|| "ac".into()),
+            reason: held.map(Into::into),
+            task: task.clone(),
             grace_seconds: Some(0),
             grace_remaining_s: None,
             mode: "auto".into(),
-            mode_until: None,
+            mode_until: timer,
             display_requested: step.display_hold,
             display_held: if dry_run {
                 dry_display
@@ -974,11 +1099,11 @@ pub fn run(dry_run: bool) -> i32 {
                 assertion.held()
             },
             thermal_pressure: thermal,
-            triggers: vec!["ac".into()],
-            battery_floor: state::BATTERY_FLOOR,
+            triggers: wanted.enabled(wall),
+            battery_floor: floor,
             display_hold: "always".into(),
             end_action: "none".into(),
-            settings_error: None,
+            settings_error: conditions.as_ref().err().cloned(),
             conflicts: mem.conflicts,
             last_conflict_at: mem.last_conflict_at.and(conflict_wall.map(|(_, w)| w)),
             errors: errors_total,
@@ -1156,7 +1281,7 @@ pub fn guard() -> i32 {
         );
         Owner::default()
     });
-    let floor = state::BATTERY_FLOOR;
+    let floor = Conditions::load().unwrap_or_default().battery_floor;
     let mut fields = Map::new();
     fields.insert("power".into(), Value::String(power.label().into()));
     fields.insert("sd".into(), Value::String(yes_no(sd, "1", "0").into()));
@@ -1224,6 +1349,13 @@ pub fn guard() -> i32 {
 mod tests {
     use super::*;
 
+    const FLOOR: u8 = state::BATTERY_FLOOR;
+    const PLUGGED_IN: Reasons = Reasons {
+        power: true,
+        task: false,
+        timer: false,
+    };
+
     #[test]
     fn guard_backoff_cannot_stall_after_a_clock_reset() {
         assert!(guard_due(100, 3600, 300));
@@ -1242,6 +1374,8 @@ mod tests {
             clamshell_sleeps: Some(true),
             sleep_disabled: Some(false),
             battery: Battery::default(),
+            battery_floor: FLOOR,
+            reasons: PLUGGED_IN,
             hot: false,
             slept: false,
         };
@@ -1305,7 +1439,7 @@ mod tests {
                     (Some(true), Some(4))
                 };
                 assert_eq!(
-                    t.update(closed, pressure, sec * TICK_MS, false),
+                    t.update(Power::Ac, closed, pressure, sec * TICK_MS, false),
                     sec >= 60 + gap
                 );
             }
@@ -1324,7 +1458,7 @@ mod tests {
                     ..Default::default()
                 };
                 assert_eq!(
-                    discharging(&mut drain, power, bat, false, sec * TICK_MS, false),
+                    discharging(&mut drain, power, bat, FLOOR, false, sec * TICK_MS, false),
                     sec >= 30
                 );
             }
@@ -1336,7 +1470,15 @@ mod tests {
                 ..Default::default()
             };
             assert_eq!(
-                discharging(&mut drain, Power::Ac, bat, false, sec * TICK_MS, false),
+                discharging(
+                    &mut drain,
+                    Power::Ac,
+                    bat,
+                    FLOOR,
+                    false,
+                    sec * TICK_MS,
+                    false
+                ),
                 sec >= 70
             );
         }
@@ -1380,12 +1522,23 @@ mod tests {
                 percent: Some(11),
                 ..Default::default()
             };
-            assert!(!discharging(&mut d, Power::Ac, bat, false, now, false));
+            assert!(!discharging(
+                &mut d,
+                Power::Ac,
+                bat,
+                FLOOR,
+                false,
+                now,
+                false
+            ));
             assert_eq!(
-                discharging(&mut d, Power::Ac, bat, false, now + 8_000, false),
+                discharging(&mut d, Power::Ac, bat, FLOOR, false, now + 8_000, false),
                 fresh
             );
-            assert_eq!(h.update(Some(true), Some(3), now + 12_000, false), fresh);
+            assert_eq!(
+                h.update(Power::Ac, Some(true), Some(3), now + 12_000, false),
+                fresh
+            );
         }
     }
 
@@ -1429,14 +1582,17 @@ mod tests {
         let closed = Some(true);
         for sec in 0..=600 {
             let level = (sec % 60 != 59).then_some(HOT_LEVEL);
-            assert_eq!(t.update(closed, level, sec * 1000, false), sec >= 61);
+            assert_eq!(
+                t.update(Power::Ac, closed, level, sec * 1000, false),
+                sec >= 61
+            );
         }
-        assert!(t.update(Some(false), Some(3), 601_000, false));
-        assert!(t.update(closed, Some(3), 602_000, false));
-        assert!(t.update(closed, Some(0), 603_000, false));
-        assert!(t.update(closed, None, 604_000, false));
-        assert!(t.update(closed, Some(0), 606_000, false));
-        assert!(!t.update(closed, Some(0), 611_000, false));
+        assert!(t.update(Power::Ac, Some(false), Some(3), 601_000, false));
+        assert!(t.update(Power::Ac, closed, Some(3), 602_000, false));
+        assert!(t.update(Power::Ac, closed, Some(0), 603_000, false));
+        assert!(t.update(Power::Ac, closed, None, 604_000, false));
+        assert!(t.update(Power::Ac, closed, Some(0), 606_000, false));
+        assert!(!t.update(Power::Ac, closed, Some(0), 611_000, false));
 
         for (lid, level, slept, resumed) in [
             (closed, None, false, 65_000),
@@ -1445,11 +1601,11 @@ mod tests {
             (closed, None, true, 60_000),
         ] {
             let mut t = Thermal::default();
-            assert!(!t.update(closed, Some(3), 0, false));
-            assert!(!t.update(lid, level, 59_000, slept));
-            assert!(!t.update(closed, Some(3), resumed, false));
-            assert!(!t.update(closed, Some(3), resumed + 59_999, false));
-            assert!(t.update(closed, Some(3), resumed + 60_000, false));
+            assert!(!t.update(Power::Ac, closed, Some(3), 0, false));
+            assert!(!t.update(Power::Ac, lid, level, 59_000, slept));
+            assert!(!t.update(Power::Ac, closed, Some(3), resumed, false));
+            assert!(!t.update(Power::Ac, closed, Some(3), resumed + 59_999, false));
+            assert!(t.update(Power::Ac, closed, Some(3), resumed + 60_000, false));
         }
     }
 
@@ -1471,8 +1627,10 @@ mod tests {
                 sleep_disabled: Some(false),
                 battery: Battery {
                     percent: Some(10),
-                    discharging: discharging(&mut d, power, bat, m.low, now_ms, slept),
+                    discharging: discharging(&mut d, power, bat, FLOOR, m.low, now_ms, slept),
                 },
+                battery_floor: FLOOR,
+                reasons: PLUGGED_IN,
                 hot: false,
                 slept,
             };
@@ -1514,13 +1672,45 @@ mod tests {
             amperage_ma: Some(-150),
             ..Default::default()
         };
-        assert!(!discharging(&mut d, Power::Ac, bat, false, 0, false));
-        assert!(discharging(&mut d, Power::Ac, bat, false, 30_000, false));
+        assert!(!discharging(&mut d, Power::Ac, bat, FLOOR, false, 0, false));
+        assert!(discharging(
+            &mut d,
+            Power::Ac,
+            bat,
+            FLOOR,
+            false,
+            30_000,
+            false
+        ));
         bat.amperage_ma = None;
         bat.charging = Some(true);
-        assert!(!discharging(&mut d, Power::Ac, bat, false, 31_000, false));
-        assert!(discharging(&mut d, Power::Ac, bat, true, 32_000, false));
-        assert!(!discharging(&mut d, Power::Ac, bat, true, 36_000, false));
+        assert!(!discharging(
+            &mut d,
+            Power::Ac,
+            bat,
+            FLOOR,
+            false,
+            31_000,
+            false
+        ));
+        assert!(discharging(
+            &mut d,
+            Power::Ac,
+            bat,
+            FLOOR,
+            true,
+            32_000,
+            false
+        ));
+        assert!(!discharging(
+            &mut d,
+            Power::Ac,
+            bat,
+            FLOOR,
+            true,
+            36_000,
+            false
+        ));
     }
 
     #[test]
@@ -1541,7 +1731,7 @@ mod tests {
     fn every_event_has_a_description() {
         let events = [
             Event::PowerChanged(Power::Ac),
-            Event::Holding,
+            Event::Holding("task"),
             Event::Conflict,
             Event::RateLimited,
             Event::Released,
@@ -1551,6 +1741,7 @@ mod tests {
             Event::BatteryRecovered,
             Event::ThermalStop,
             Event::ThermalCleared,
+            Event::ClosedLimit,
             Event::EndCancelled("test"),
         ];
         for e in events {
@@ -1561,5 +1752,65 @@ mod tests {
         assert!(describe(&Event::BatteryLow(None), 20)
             .2
             .contains("unreadable"));
+    }
+
+    #[test]
+    fn heat_limit_is_one_level_lower_on_battery_with_the_lid_closed() {
+        for (power, lid, level, stops) in [
+            (Power::Ac, true, 2, false),
+            (Power::Ac, true, 3, true),
+            (Power::Battery, true, 1, false),
+            (Power::Battery, true, 2, true),
+            (Power::Battery, false, 4, false),
+            (Power::Unknown, true, 2, false),
+        ] {
+            let mut t = Thermal::default();
+            let mut hot = false;
+            for sec in 0..=60 {
+                hot = t.update(power, Some(lid), Some(level), sec * TICK_MS, false);
+            }
+            assert_eq!(hot, stops, "{power:?} {lid} {level}");
+        }
+    }
+
+    #[test]
+    fn a_task_bridges_short_gaps_and_is_read_only_while_wanted() {
+        let mut t = Tasks::default();
+        let some = || Some(Some("make".to_string()));
+        assert_eq!(t.update(false, 0, || panic!("read while off")), None);
+        assert_eq!(t.update(true, 1_000, some).as_deref(), Some("make"));
+        let early = t.update(true, 2_000, || panic!("read too often"));
+        assert_eq!(early.as_deref(), Some("make"));
+        // Neither the end of the task nor a failed read acts at once.
+        for (now, read) in [(6_000, Some(None)), (30_000, None), (60_999, Some(None))] {
+            assert!(t.update(true, now, || read).is_some(), "{now}");
+        }
+        assert_eq!(t.update(true, 66_000, || Some(None)), None);
+        assert!(t.update(true, 71_000, some).is_some());
+        assert_eq!(t.update(false, 72_000, || panic!("read while off")), None);
+        assert_eq!(t.update(true, 73_000, || None), None);
+    }
+
+    #[test]
+    fn closed_time_survives_a_restart_with_few_writes() {
+        let mut saved = Protection::default();
+        let at = |closed_ms| Protection {
+            closed_ms,
+            ..Protection::default()
+        };
+        assert!(saved.checkpoint(at(1_000), false));
+        let writes = (2..=600).filter(|s| saved.checkpoint(at(s * 1_000), false));
+        assert_eq!(writes.count(), 9);
+        assert!(saved.checkpoint(at(601_500), true));
+        let mut mem = Memory::default();
+        saved.restore(
+            &mut mem,
+            &mut Thermal::default(),
+            &mut Drain::default(),
+            0,
+            0,
+        );
+        assert_eq!(mem.closed_ms, 601_500);
+        assert!(saved.checkpoint(at(0), false));
     }
 }

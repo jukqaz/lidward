@@ -12,26 +12,26 @@ APP = Path(__file__).resolve().parents[1]
 OUT = APP / "build/dev"
 # One result per independent criterion. More samples never increase its weight.
 AUTO = {
-    "dark": ("외관", "메뉴 세 곳은 다크 모드, 메뉴 막대 아이콘 세 개는 20×16pt 템플릿"),
-    "contrast": ("대비", "다크 기준 배경에서 상태와 보조 글자 4.5∶1, 상태 점 3∶1 이상"),
-    "size": ("크기", "기본·배터리·설치·오류·긴 값의 메뉴 폭 240~300pt, 높이 330pt 이내"),
-    "header": ("정렬", "제목과 두 줄의 보조 문구의 왼쪽 정렬, 실제 글꼴로 잘림·겹침 없음"),
-    "structure": ("탐색", "상태 다음 명령 7개와 구분선 3개, 하위 메뉴 2개, 두 단계 이내"),
-    "native": ("조작", "상태를 제외한 모든 명령은 기본 메뉴 행. 클릭할 수 없는 상태 영역과 분리"),
-    "delays": ("선택", "밝기 시간 5개와 이전 30분 값의 표시·체크 일치, 선택 명령 일치"),
-    "toggle": ("선택", "로그인과 자동 업데이트 네 조합에서 실제 체크와 명령이 독립적"),
-    "updates": ("업데이트", "확인·진행·새 버전·다시 설치·미지원의 문구와 활성 상태 일치"),
-    "history": ("기록", "최근 기록을 펼칠 때 조회. 불러오는 중·없음·실패·부분·갱신 실패 구별"),
-    "bounds": ("기록", "많은 기록도 최신 5개, 메뉴 폭 300pt 이내, 원문 노출 없음"),
-    "states": ("상태", "전원·덮개·실측 밝기·보호·오류의 상태 문구와 아이콘 일치"),
-    "service": ("설치", "서비스 미설치·중단·구버전·버전 미확인 구분, 복구 불가 시 실행 차단"),
-    "safety": ("중복 방지", "작업 중 재실행과 종료 차단, 지원하지 않는 밝기 설정 비활성"),
+    "appearance": ("외관", "라이트·다크 색이 다르고 무대는 늘 어두움, 메뉴 막대 아이콘 세 개는 20×17pt 템플릿"),
+    "contrast": ("대비", "두 외관의 실제 색 조합에서 글자 4.5∶1, 의미 있는 그래픽 3∶1 이상"),
+    "size": ("크기", "모든 상태와 두 언어에서 폭 312pt, 높이가 같고 400pt 이내"),
+    "fit": ("정렬", "두 언어의 모든 상태를 실제 글꼴로 재서 잘리는 문구 없음"),
+    "language": ("언어", "한국어 화면은 한국어, 영어 화면과 메뉴에는 한글 없음"),
+    "states": ("상태", "모든 상태의 빛·메뉴 막대 아이콘·제목·원격 표시 일치"),
+    "conditions": ("조건", "전원·작업 유무와 조건 조합 20개의 칸 표시, 실제 클릭이 맞는 명령으로 연결"),
+    "service": ("설치", "서비스 미설치·중단·구버전·버전 미확인 구분, 실행할 수 없으면 클릭 차단"),
+    "placement": ("위치", "메뉴 막대 양 끝에서도 패널 전체가 화면 안에 표시"),
+    "safety": ("중복 방지", "작업 중 조건 칸과 모든 메뉴 명령 차단"),
+    "structure": ("탐색", "톱니 명령 7개와 구분선 2개, 하위 메뉴 2개, 모든 명령은 기본 메뉴 행"),
+    "choices": ("선택", "밝기 시간과 배터리 기준의 표시·체크·명령 일치, 적용할 수 없으면 비활성"),
+    "timer": ("시간", "시간 5종과 끄기, 남은 시간 표기 일치"),
+    "updates": ("업데이트", "로그인·자동 업데이트가 독립적, 확인·진행·새 버전·다시 설치·미지원 구분"),
+    "history": ("기록", "열 때 조회, 다섯 가지 중간 상태 구별, 최신 5개만 표시하고 원문 노출 없음"),
     "restart": ("재시동", "보안 입력창 하나, 실행은 위에 두고 취소를 기본으로 설정. 관리자와 FileVault 입력 분리"),
-    "commands": ("연결", "종료와 로그 명령 도달, 상태 갱신 뒤 항목 중복 없음"),
 }
 MANUAL = {
-    "visibility": ("화면 전체 대비", "기본·호버·하위 메뉴에서 일반 글자 4.5∶1, 의미 있는 그래픽 3∶1 이상. 색 없이 상태 구별"),
-    "usability": ("사용성", "처음 쓰는 사람이 밝기 시간 변경·자동 업데이트 확인·로그 폴더 찾기를 도움 없이 완료. 잘림·겹침 0건"),
+    "visibility": ("화면 전체 대비", "실제 화면의 기본·호버·메뉴에서 일반 글자 4.5∶1, 의미 있는 그래픽 3∶1 이상. 색 없이 상태 구별"),
+    "usability": ("사용성", "처음 쓰는 사람이 시간 켜기·배터리 기준 변경·최근 기록 찾기를 도움 없이 완료. 잘림·겹침 0건"),
 }
 AUTO_POINTS = 5
 MANUAL_POINTS = 10
@@ -49,7 +49,7 @@ def revision():
     """Invalidate manual observations if UI sources, scoring rules or host OS change."""
     digest = hashlib.sha256(platform.mac_ver()[0].encode())
     paths = list((APP / "Lidward").rglob("*.swift"))
-    paths += [APP / name for name in ("tests/menus.swift", "tests/run.sh",
+    paths += [APP / name for name in ("tests/panel.swift", "tests/run.sh",
                                       "tests/design.py", "build.sh", "../Cargo.toml", "Lidward/Resources/AppIcon.icns")]
     for path in sorted(paths):
         digest.update(str(path.relative_to(APP)).encode() + b"\0")
@@ -58,7 +58,8 @@ def revision():
 
 
 def collect(command):
-    result = subprocess.run(command, cwd=APP, text=True, stdout=subprocess.PIPE)
+    result = subprocess.run(command, cwd=APP, text=True, stdout=subprocess.PIPE,
+                            env=dict(os.environ, LIDWARD_RENDER=str(OUT)))
     data = {}
     for line in result.stdout.splitlines():
         if not line.startswith(("PASS\t", "FAIL\t")):
@@ -117,9 +118,9 @@ def report(results, errors, version):
         lines.append(f"| {group} | {criterion} | {verdict} | {evidence} |")
     lines.extend([
         "", *errors,
-        "모의 데이터를 실제 AppKit 메뉴에 넣어 검사했습니다. 설치판과 시스템 설정은 변경하지 않습니다.",
-        "", "이 점수는 회귀 검사와 수동 확인의 진행도를 나타냅니다. 기본·배터리·오류 상태에서 선택 표시와 긴 문구를 별도로 검토하세요.",
-        "", "메뉴 크기와 배점은 Lidward 기준입니다. 자동 대비는 기준 배경에 대한 측정이며 실제 반투명 메뉴의 대비는 별도로 확인합니다.",
+        "모의 데이터를 실제 패널과 메뉴에 넣어 검사했습니다. 설치판과 시스템 설정은 변경하지 않습니다.",
+        "", "이 점수는 회귀 검사와 수동 확인의 진행도를 나타냅니다. 같은 폴더의 `panel-*.png`에서 상태별 화면을 함께 보세요.",
+        "", "크기와 배점은 Lidward 기준입니다. 자동 대비는 패널의 색 값으로 계산하며, 기본 메뉴의 대비는 별도로 확인합니다.",
         "", SOURCES, "",
     ])
     return heading, "\n".join(lines)
@@ -133,7 +134,7 @@ def main():
     results = {}
     errors = []
     try:
-        results = collect(["sh", "tests/run.sh", "--menus"])
+        results = collect(["sh", "tests/run.sh", "--panel"])
     except (OSError, ValueError) as exc:
         errors.append(str(exc))
     missing = AUTO.keys() - results.keys()

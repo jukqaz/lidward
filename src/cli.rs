@@ -1,15 +1,16 @@
 //! Command-line interface.
 
+use crate::conditions::{Conditions, TIMER_MAX_S};
 use crate::daemon;
 use crate::files::{self, Status};
 use crate::logging::{self, Filter, Level};
 use crate::macos;
 use crate::state::Power;
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use std::fmt::Write as _;
 use std::fs;
 use std::io::{self, Read, Seek, SeekFrom};
-use std::os::unix::fs::{symlink, MetadataExt};
+use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -18,16 +19,25 @@ const EXIT_ERROR: i32 = 1;
 const EXIT_USAGE: i32 = 2;
 const EXIT_NOT_RUNNING: i32 = 3;
 
+/// The `admin` group: people who could already run `sudo lidward`.
+const ADMIN_GID: u32 = 80;
+
 #[derive(Parser)]
 #[command(
     name = "lidward",
     version,
-    about = "Keep a MacBook awake on external power and let it sleep on battery.",
+    about = "Keep a closed MacBook awake on power, for a task or for a set time.",
     long_about = None
 )]
 struct Cli {
     #[command(subcommand)]
     command: Cmd,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Switch {
+    On,
+    Off,
 }
 
 #[derive(Subcommand)]
@@ -37,6 +47,22 @@ enum Cmd {
         /// Print machine-readable JSON
         #[arg(long)]
         json: bool,
+    },
+    /// Choose when to stay awake (administrators, without sudo)
+    #[command(arg_required_else_help = true)]
+    Set {
+        /// While external power is connected
+        #[arg(long)]
+        power: Option<Switch>,
+        /// While a command-line tool such as caffeinate asks macOS to stay awake
+        #[arg(long)]
+        task: Option<Switch>,
+        /// For this long, 1 minute to 24 hours, e.g. 90m or 3h. "off" ends it
+        #[arg(long, value_name = "DURATION")]
+        timer: Option<String>,
+        /// Let the Mac sleep below this battery level, 10 to 50
+        #[arg(long, value_name = "PERCENT", value_parser = clap::value_parser!(u8).range(10..=50))]
+        floor: Option<u8>,
     },
     /// Show the event log
     Logs {
@@ -88,6 +114,12 @@ pub fn run() -> i32 {
     }
     match cli.command {
         Cmd::Status { json } => status(json),
+        Cmd::Set {
+            power,
+            task,
+            timer,
+            floor,
+        } => set(power, task, timer.as_deref(), floor),
         Cmd::Logs {
             lines,
             follow,
@@ -151,12 +183,12 @@ fn launchctl(args: &[&str]) -> (bool, String) {
     }
 }
 
-fn prepare_dir(path: &Path) -> io::Result<()> {
+fn prepare_dir(path: &Path, gid: u32) -> io::Result<()> {
     fs::create_dir_all(path)?;
     nix::unistd::chown(
         path,
         Some(nix::unistd::Uid::from_raw(0)),
-        Some(nix::unistd::Gid::from_raw(0)),
+        Some(nix::unistd::Gid::from_raw(gid)),
     )
     .map_err(io::Error::other)
 }
@@ -167,7 +199,7 @@ fn flag_issue(s: &Status, actual: Option<bool>) -> Option<&'static str> {
         ("unknown-power", _) => None,
         (_, None) => Some("SleepDisabled is unreadable"),
         ("holding" | "grace", Some(false)) => Some("hold requested but SleepDisabled=0"),
-        ("off" | "released" | "battery-low" | "thermal", Some(true)) => {
+        ("off" | "released" | "battery-low" | "thermal" | "closed-limit", Some(true)) => {
             Some(if s.pending_sleep_disabled == Some(false) {
                 "SleepDisabled=1, release pending"
             } else {
@@ -182,7 +214,10 @@ fn phase_text(s: &Status) -> String {
     if let Some(issue) = flag_issue(s, s.sleep_disabled) {
         return format!("{}: {issue}", s.phase);
     }
-    let reason = s.reason.as_deref().unwrap_or("-");
+    let reason = match (s.reason.as_deref(), s.task.as_deref()) {
+        (Some("task"), Some(name)) => format!("task: {name}"),
+        (reason, _) => reason.unwrap_or("-").to_string(),
+    };
     match s.phase.as_str() {
         "holding" => format!("holding ({reason}): the Mac stays awake, even with the lid closed"),
         "grace" => format!(
@@ -198,6 +233,10 @@ fn phase_text(s: &Status) -> String {
             s.battery_floor
         ),
         "thermal" => "severe thermal pressure with the lid closed: released".into(),
+        "closed-limit" => format!(
+            "awake on battery with the lid closed for {}: released so the Mac can sleep",
+            files::human_secs(crate::state::CLOSED_BATTERY_MS / 1000)
+        ),
         "off" => "off: sleep allowed".into(),
         "unknown-power" => "power source unreadable: changing nothing".into(),
         other => other.into(),
@@ -206,17 +245,81 @@ fn phase_text(s: &Status) -> String {
 
 fn mode_text(s: &Status) -> String {
     match (s.mode.as_str(), s.mode_until) {
-        ("auto", _) if s.triggers == ["ac"] => "automatic (external power)".into(),
-        ("auto", _) => format!(
-            "automatic (triggers: {})",
-            if s.triggers.is_empty() {
-                "none".to_string()
-            } else {
-                s.triggers.join(", ")
-            }
-        ),
+        ("auto", until) => format!("automatic ({})", conditions_text(&s.triggers, until)),
         (m, Some(t)) => format!("{m} until {}", files::local_time(t)),
         (m, None) => format!("{m} until changed"),
+    }
+}
+
+fn conditions_text(enabled: &[String], until: Option<i64>) -> String {
+    let names: Vec<String> = enabled
+        .iter()
+        .map(|name| match (name.as_str(), until) {
+            ("ac", _) => "external power".into(),
+            ("task", _) => "running task".into(),
+            ("timer", Some(t)) => format!("until {}", files::local_time(t)),
+            (other, _) => other.into(),
+        })
+        .collect();
+    if names.is_empty() {
+        "no condition is on".into()
+    } else {
+        names.join(", ")
+    }
+}
+
+// ---------- set ----------
+
+fn set(power: Option<Switch>, task: Option<Switch>, timer: Option<&str>, floor: Option<u8>) -> i32 {
+    let now = files::now_s();
+    let until = match timer {
+        None => None,
+        Some("off") => Some(None),
+        Some(text) => {
+            let Some(s) = files::parse_duration(text).filter(|s| (60..=TIMER_MAX_S).contains(s))
+            else {
+                eprintln!("lidward: --timer takes 1m to 24h, or off");
+                return EXIT_USAGE;
+            };
+            Some(Some(now + s))
+        }
+    };
+    let change = || -> io::Result<Conditions> {
+        let _lock = files::control_lock()?;
+        // Start over from the defaults if the previous file is unreadable.
+        let mut c = Conditions::load().unwrap_or_default();
+        if let Some(v) = power {
+            c.power = matches!(v, Switch::On);
+        }
+        if let Some(v) = task {
+            c.task = matches!(v, Switch::On);
+        }
+        c.until = until.unwrap_or(c.timer(now));
+        c.battery_floor = floor.unwrap_or(c.battery_floor);
+        c.save()?;
+        Ok(c)
+    };
+    match change() {
+        Ok(c) => {
+            println!(
+                "Stay awake: {}. Sleep below {}% battery.",
+                conditions_text(&c.enabled(now), c.timer(now)),
+                c.battery_floor
+            );
+            0
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            eprintln!("lidward: the service isn't installed: sudo lidward install");
+            EXIT_NOT_RUNNING
+        }
+        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+            eprintln!("lidward: only administrators can change this");
+            EXIT_ERROR
+        }
+        Err(e) => {
+            eprintln!("lidward: couldn't save the conditions: {e}");
+            EXIT_ERROR
+        }
     }
 }
 
@@ -302,7 +405,7 @@ fn status(json: bool) -> i32 {
                 .copied()
                 .unwrap_or("unknown");
             println!(
-                "  thermal        {name} ({t}; stops at 3 or higher for 60 s with the lid closed)"
+                "  thermal        {name} ({t}; stops at 3 or higher for 60 s with the lid closed, 2 on battery)"
             );
         }
         if let Some(e) = &s.settings_error {
@@ -565,8 +668,10 @@ fn install_files() -> io::Result<Status> {
             fs::create_dir_all(dir)?;
         }
     }
-    prepare_dir(&files::support_dir())?;
-    prepare_dir(&files::log_dir())?;
+    prepare_dir(&files::support_dir(), 0)?;
+    prepare_dir(&files::log_dir(), 0)?;
+    prepare_dir(&files::control_dir(), ADMIN_GID)?;
+    fs::set_permissions(files::control_dir(), fs::Permissions::from_mode(0o775))?;
 
     let files = [
         (bin, exe, 0o755),
@@ -797,10 +902,11 @@ fn uninstall(release: bool) -> i32 {
 // Never recursively remove unrecognized files from a shared Mac.
 fn remove_installation() -> io::Result<()> {
     // Never rewrite older settings during an upgrade. Only uninstall removes them.
-    let legacy = files::support_dir().join("control");
+    let legacy = files::control_dir();
     if fs::symlink_metadata(&legacy).is_ok_and(|m| m.is_dir()) {
         files::remove_if_present(&legacy.join("mode"))?;
         files::remove_if_present(&legacy.join("settings"))?;
+        files::remove_if_present(&files::conditions_path())?;
     }
     for path in [
         files::owner_path(),
@@ -1015,6 +1121,9 @@ fn doctor_report() -> Report {
         } else {
             r.warn("guard job missing: rerun `sudo lidward install`");
         }
+        if !files::control_dir().is_dir() {
+            r.warn("conditions folder missing: rerun `sudo lidward install`");
+        }
     }
     if let Ok(Some(rs)) = files::load_runstate() {
         if rs.unclean_exits > 0 {
@@ -1033,7 +1142,7 @@ fn doctor_report() -> Report {
     let sd = macos::sleep_disabled();
     if let Some(s) = &status {
         if s.settings_error.is_some() {
-            r.warn("older service reported invalid settings");
+            r.warn("conditions file rejected, holding on external power only: run `lidward set`");
         }
         if s.thermal_pressure.is_none() {
             r.warn("thermal pressure unavailable");
@@ -1122,6 +1231,30 @@ mod tests {
     fn retired_commands_are_rejected_without_dispatching() {
         for cmd in ["selftest", "restart", "diagnose", "set"] {
             assert!(Cli::try_parse_from(["lidward", cmd]).is_err(), "{cmd}");
+        }
+    }
+
+    #[test]
+    fn set_accepts_only_known_conditions_within_limits() {
+        let parse = |args: &[&str]| Cli::try_parse_from([&["lidward", "set"], args].concat());
+        for ok in [
+            &["--power", "off"][..],
+            &["--task", "on", "--timer", "90m", "--floor", "10"],
+            &["--timer", "off", "--floor", "50"],
+        ] {
+            assert!(parse(ok).is_ok(), "{ok:?}");
+        }
+        for bad in [
+            &[][..],
+            &["power=on"],
+            &["--power", "maybe"],
+            &["--floor", "9"],
+            &["--floor", "51"],
+        ] {
+            assert!(parse(bad).is_err(), "{bad:?}");
+        }
+        for bad in ["10s", "25h", "0", "-5m", "soon"] {
+            assert_eq!(set(None, None, Some(bad), None), EXIT_USAGE, "{bad}");
         }
     }
 
@@ -1466,6 +1599,7 @@ mod tests {
             "released",
             "battery-low",
             "thermal",
+            "closed-limit",
             "off",
             "unknown-power",
             "starting",
@@ -1491,10 +1625,18 @@ mod tests {
             ..Status::default()
         };
         let _ = writeln!(out, "battery-low, no reading: {}", phase_text(&unreadable));
-        let triggers = vec!["ac".to_string(), "process:ffmpeg".to_string()];
+        let task = Status {
+            phase: "holding".into(),
+            reason: Some("task".into()),
+            task: Some("Claude Code".into()),
+            sleep_disabled: Some(true),
+            ..Status::default()
+        };
+        let _ = writeln!(out, "holding for a task: {}", phase_text(&task));
         for (mode, triggers) in [
             ("auto", vec!["ac".into()]),
-            ("auto", triggers),
+            ("auto", vec!["ac".into(), "task".into()]),
+            ("auto", vec![]),
             ("on", vec![]),
             ("off", vec![]),
         ] {

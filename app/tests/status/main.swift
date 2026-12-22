@@ -1,5 +1,6 @@
 import Foundation
 
+Language.korean = true
 var failed = 0
 func check(_ name: String, _ ok: Bool) {
     if !ok { failed += 1 }
@@ -17,23 +18,25 @@ func status(_ change: (inout DaemonStatus) -> Void) -> DaemonStatus {
     return copy
 }
 
-check("confirmed hold", ready.holding && ready.title == "잠자기 방지 중" && ready.updateWaitReason == nil)
+check("confirmed hold", ready.holding && ready.title == "덮어도 계속 켜져 있습니다" && ready.updateWaitReason == nil)
 check("service absent", DaemonStatus().serviceAction == "전원 서비스 설치…" && !DaemonStatus().holding)
-check("stale service hides old power", status { $0.fresh = false }.summary.contains("확인할 수 없습니다"))
+check("stale service hides old power", status { $0.fresh = false }.summary == "지금 상태를 확인할 수 없습니다")
 check("needs service update on 0.4.6", status { $0.version = "0.4.6" }.needsServiceUpdate)
 check("0.5.0 needs the power transition fixes", status { $0.version = "0.5.0" }.needsServiceUpdate)
 check("0.5.1 needs protection fixes", status { $0.version = "0.5.1" }.needsServiceUpdate)
 check("0.5.2 needs closed service replacement", status { $0.version = "0.5.2" }.needsServiceUpdate)
 check("0.5.3 still runs the old service", status { $0.version = "0.5.3" }.needsServiceUpdate)
 check("0.5.4 needs restart protection", status { $0.version = "0.5.4" }.needsServiceUpdate)
-check("do not downgrade a newer service", !status { $0.version = "0.6.0" }.needsServiceUpdate)
+check("0.5.5 ignores conditions", status { $0.version = "0.5.5" }.needsServiceUpdate)
+check("do not downgrade a newer service", !status { $0.version = "0.7.0" }.needsServiceUpdate)
 check("ambiguous versions cannot force a reinstall", !status { $0.version = "0.5-beta" }.needsServiceUpdate)
 let current = DaemonStatus.minimumServiceVersion
 for version in [nil, "", "broken", "1.2", "0.01.2", "0.5.1\n"] {
     let invalid = status { $0.version = version }
     check(
         "unreadable service version has a warning without a privileged action: \(String(describing: version))",
-        invalid.serviceVersionUnknown && invalid.title == "서비스 버전 미확인" && invalid.serviceAction == nil
+        invalid.serviceVersionUnknown && invalid.title == "서비스 버전을 알 수 없습니다" && !invalid.canChoose
+            && invalid.serviceAction == nil
             && invalid.versionLabel(appVersion: current) == "앱 \(current) · 서비스 버전 미확인"
             && invalid.updateWaitReason != nil && MenuBarIcon.glyph(for: invalid) == .alert)
 }
@@ -45,11 +48,11 @@ let pending = status {
     $0.sleepDisabled = false
     $0.pendingSleepDisabled = true
 }
-check("a request alone is not a confirmed hold", !pending.holding && pending.issue == "잠자기 방지 적용 중")
+check("a request alone is not a confirmed hold", !pending.holding && pending.issue == "잠자기 방지를 켜고 있습니다")
 let effective = status { $0.owned = false }
 check(
     "effective external hold keeps display management without claiming ownership",
-    effective.holding && effective.externalHold && effective.title.contains("외부 설정")
+    effective.holding && effective.externalHold && effective.title.contains("다른 앱")
         && MenuBarIcon.glyph(for: effective) == .alert && effective.updateWaitReason == nil)
 let foreign = status {
     $0.owned = false
@@ -57,7 +60,7 @@ let foreign = status {
 }
 check(
     "external hold after release explains the conflict",
-    !foreign.holding && foreign.title.contains("외부 설정") && foreign.updateWaitReason?.contains("Lidward 이외") == true)
+    !foreign.holding && foreign.title.contains("다른 앱") && foreign.updateWaitReason?.contains("Lidward 이외") == true)
 let unknownOwner = status { $0.owned = nil }
 check(
     "missing ownership is not a confirmed external hold",
@@ -69,16 +72,16 @@ let overheated = status {
     $0.displayRequested = false
     $0.displayHeld = false
 }
-check("heat has priority even with missing power", overheated.title == "발열 보호" && overheated.summary.contains("전원 미확인"))
+check("heat has priority even with missing power", overheated.title == "뜨거워서 잠시 멈췄습니다" && overheated.issue == nil)
 let releasing = status {
     $0.phase = "thermal"
     $0.pendingSleepDisabled = false
 }
-check("unconfirmed release", releasing.title == "잠자기 방지 해제 중")
+check("unconfirmed release", releasing.title == "잠자기 방지를 풀고 있습니다")
 let failedDisplay = status { $0.displayHeld = false }
-check("separate display failure", failedDisplay.holding && failedDisplay.title == "화면 유지 실패")
+check("separate display failure", failedDisplay.holding && failedDisplay.title == "화면이 잠길 수 있습니다")
 let noPower = status { $0.power = "?" }
-check("unknown power is not battery", noPower.title == "전원 확인 불가" && noPower.summary.hasPrefix("전원 미확인"))
+check("unknown power is not battery", noPower.title == "전원 상태를 알 수 없습니다" && noPower.summary.hasPrefix("전원 미확인"))
 let closed = status { $0.lidClosed = true }
 check("closed on AC with service and display holds", closed.updateWaitReason == nil && closed.serviceWaitReason == nil)
 for (thermal, percent, ok) in [
@@ -200,6 +203,21 @@ check(
     "a malformed version cannot be shown verbatim",
     try loadReport().versionLabel(appVersion: current).hasSuffix("서비스 버전 미확인"))
 report["version"] = current
+report["triggers"] = ["ac", "task", "process:ffmpeg"]
+report["task"] = String(repeating: "x", count: 400)
+report["mode_until"] = 1_800_000_000
+report["battery_floor"] = 35
+let chosen = try loadReport()
+check(
+    "read conditions and ignore unknown ones",
+    chosen.conditions == ["ac", "task"] && chosen.task?.count == 40 && chosen.floor == 35
+        && chosen.until == Date(timeIntervalSince1970: 1_800_000_000))
+report["battery_floor"] = 5
+report["task"] = NSNull()
+report["mode_until"] = NSNull()
+check(
+    "no task, no timer, safe floor",
+    try loadReport().floor == 20 && loadReport().task == nil && loadReport().until == nil)
 check("invalid battery percentage is hidden", try loadReport().battery == nil)
 let link = settingsFile.appendingPathExtension("alias")
 try FileManager.default.createSymbolicLink(at: link, withDestinationURL: settingsFile)
@@ -225,6 +243,16 @@ report["pid"] = Int(getpid())
 report.removeValue(forKey: "discharging")
 check("unknown discharge state cannot authorize an update", try !(loadReport().updateWaitReason == nil))
 try FileManager.default.removeItem(at: settingsFile)
+
+let choice = status { $0.toggle("ac", false) }
+check("switching the last condition off ends the reason to stay awake", ready.keepsAwake && !choice.keepsAwake)
+check("power alone does not keep a battery Mac awake", !status { $0.power = "battery" }.keepsAwake)
+var timed = choice
+timed.toggle("timer", true)
+timed.until = Date()
+check("a timer keeps it awake on any supply", timed.keepsAwake)
+timed.toggle("timer", false)
+check("ending the timer drops its time", timed.conditions.isEmpty && timed.until == nil)
 
 let invalid = LidwardCLI.exec("/usr/bin/printf", ["\\377"])
 check("malformed command output is not an empty success", !invalid.ok)

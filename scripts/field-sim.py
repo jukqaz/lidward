@@ -3,7 +3,7 @@
 
 Each scenario runs its own `lidward daemon --dry-run` under a private
 LIDWARD_ROOT and drives it through `<run dir>/simulate` (power, lid,
-battery, thermal) and `<run dir>/simulate-once` (another tool
+battery, thermal, task) and `<run dir>/simulate-once` (another tool
 clearing the flag, a wake from sleep). Dry runs change nothing on the
 system: actions are only logged as "would run".
 
@@ -78,6 +78,13 @@ class Sim:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(dict(owned=True, boot_id="prior-boot",
                                         changed_at=int(time.time()) - 3600, **fields)))
+
+    def conditions(self, **fields):
+        path = self.root / "Library/Application Support/lidward/control/conditions.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(fields))
+        tmp.replace(path)
 
     def cli(self, *a):
         return subprocess.run([BIN, *a], env=self.env, capture_output=True, text=True, timeout=20)
@@ -156,7 +163,7 @@ def holding(s, reason):
 
 def released(s):
     st = s.status() or {}
-    return st.get("phase") in ("released", "battery-low", "thermal") and st.get("sleep_disabled") is False
+    return st.get("phase") in ("released", "battery-low", "thermal", "closed-limit") and st.get("sleep_disabled") is False
 
 
 WOULD_SLEEP = dict(action="pmset_sleepnow")
@@ -508,7 +515,94 @@ def rejected_commands(s):
     s.never("same automatic session", lambda: s.status()["pid"] != pid or not holding(s, "ac"), 2)
 
 
-SCENARIOS = [lid_close_unplug, unplug_then_close, legacy_settings, battery_floor, thermal_ac, thermal_battery,
+def task_on_battery(s):
+    """A running task keeps a closed Mac awake on battery. It sleeps a minute after the task ends."""
+    s.conditions(task=True)
+    s.start("power=ac lid=closed task=ffmpeg")
+    s.wait("AC hold", lambda: holding(s, "ac") and s.status()["task"] == "ffmpeg", 5)
+    m = s.mark()
+    s.set("power=battery lid=closed task=ffmpeg")
+    s.wait("unplugged, task keeps it awake", lambda: holding(s, "task") and s.status()["power"] == "battery", 4)
+    s.never("no release while it runs", lambda: s.has("action", since=m) or not s.status()["display_held"], 8)
+    s.set("power=battery lid=closed")
+    s.never("short gaps between steps are bridged", lambda: not holding(s, "task"), 45)
+    s.wait("ended: release and sleep", lambda: released(s) and s.has("action", since=m, **WOULD_SLEEP), 25)
+
+
+def timer_on_battery(s):
+    """A timer holds on battery until its time, then the Mac sleeps."""
+    s.conditions(until=int(time.time()) + 15)
+    s.start("power=battery lid=closed")
+    s.wait("timer holds", lambda: holding(s, "timer") and s.status()["mode_until"], 5)
+    s.wait("time is up: release and sleep", lambda: released(s) and s.has("action", **WOULD_SLEEP), 20)
+    if s.status()["mode_until"] is not None:
+        s.fail("ended timer still shown", "")
+
+
+def change_conditions(s):
+    """Changes from the app apply within seconds. A broken file falls back to external power only."""
+    s.start("power=ac lid=open")
+    s.wait("default", lambda: holding(s, "ac") and s.status()["triggers"] == ["ac"], 5)
+    (s.root / "Library/Application Support/lidward/control").mkdir(parents=True, exist_ok=True)
+    r = s.cli("set", "--power", "off", "--floor", "50")
+    (s.ok if r.returncode == 0 else s.fail)("set --power off --floor 50", r.stdout.strip() or r.stderr.strip())
+    s.wait("released on AC without sleep", lambda: released(s) and s.status()["triggers"] == []
+           and s.status()["battery_floor"] == 50, 4)
+    s.cli("set", "--timer", "1h")
+    s.wait("timer holds on AC", lambda: holding(s, "timer") and s.status()["battery_floor"] == 50, 4)
+    s.set("power=battery lid=open battery=49")
+    s.wait("chosen floor", lambda: s.phase() == "battery-low" and released(s), 4)
+    s.set("power=battery lid=open battery=80")
+    s.wait("recovered", lambda: holding(s, "timer"), 9)
+    path = s.root / "Library/Application Support/lidward/control/conditions.json"
+    path.write_text('{"until": 99999999999, "battery_floor": 1}')
+    s.wait("broken file: no hold on battery", lambda: released(s) and s.status().get("settings_error")
+           and s.status()["battery_floor"] == 20, 4)
+    path.unlink()
+    s.set("power=ac lid=open")
+    # Seven changes in a row also meet the write limit of five per 10 s.
+    s.wait("no file: external power only", lambda: holding(s, "ac") and not s.status().get("settings_error"), 14)
+    elsewhere = s.root / "elsewhere.json"
+    elsewhere.write_text('{"power": false}')
+    path.symlink_to(elsewhere)
+    s.wait("a link is never followed", lambda: s.status().get("settings_error") and holding(s, "ac"), 4)
+    if s.has("action", **WOULD_SLEEP):
+        s.fail("slept with the lid open", "")
+
+
+def closed_limit(s):
+    """After four hours awake in a bag the Mac may sleep, even across a service restart."""
+    state = s.root / "Library/Application Support/lidward/runstate.json"
+    s.conditions(task=True)
+    s.start("power=battery lid=closed task=ffmpeg")
+    s.wait("task holds", lambda: holding(s, "task"), 5)
+    time.sleep(3)
+    s.stop()
+    saved = json.loads(state.read_text())
+    if not saved["protection"]["closed_ms"]:
+        s.fail("closed time not recorded", str(saved["protection"]))
+    saved["protection"]["closed_ms"] = 4 * 3600_000 - 6000
+    state.write_text(json.dumps(saved))
+    m = s.mark()
+    s.start("power=battery lid=closed task=ffmpeg")
+    s.wait("resumes the count", lambda: s.phase() == "closed-limit" and released(s), 15)
+    s.wait("and asks for sleep", lambda: s.has("action", since=m, **WOULD_SLEEP), 4)
+    s.never("stays released", lambda: s.phase() != "closed-limit", 6)
+    s.set("power=battery lid=open task=ffmpeg")
+    s.wait("opening the lid starts over", lambda: holding(s, "task"), 5)
+
+
+def heat_in_a_bag(s):
+    """On battery with the lid closed, one thermal level less is enough to stop."""
+    s.conditions(task=True)
+    s.start("power=battery lid=closed task=ffmpeg thermal=2")
+    s.wait("task holds", lambda: holding(s, "task"), 5)
+    s.never("not before a minute", lambda: s.phase() == "thermal", 50)
+    s.wait("stop and sleep", lambda: s.phase() == "thermal" and released(s) and s.has("action", **WOULD_SLEEP), 17)
+
+
+SCENARIOS = [task_on_battery, timer_on_battery, change_conditions, closed_limit, heat_in_a_bag,
+             lid_close_unplug, unplug_then_close, legacy_settings, battery_floor, thermal_ac, thermal_battery,
              weak_reconnect, thermal_unknown_power, restart_thermal, restart_drain,
              bag_check, bag_after_sleep, conflict, release_retry, foreign_flag, close_during_release,
              restart_during_release, legacy_owner, missing_owner, stale_owner, stale_clear_record,

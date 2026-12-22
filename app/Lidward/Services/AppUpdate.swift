@@ -14,13 +14,35 @@ enum AppUpdate {
         case network, format, incompatible, untrusted, file, launch, restore
         var message: String {
             switch self {
-            case .network: "새 버전을 확인하지 못했습니다. 잠시 후 다시 시도하세요."
-            case .format: "배포 파일이 없거나 버전 정보가 맞지 않습니다."
-            case .incompatible: "이 Mac에서 실행할 수 없는 버전입니다."
-            case .untrusted: "배포 파일이 안전한지 확인할 수 없어 설치를 중단했습니다."
-            case .file: "앱을 교체하지 못했습니다. 저장 공간과 쓰기 권한을 확인하세요."
-            case .launch: "새 앱을 열지 못해 이전 버전으로 되돌렸습니다. 원인을 확인한 뒤 ‘업데이트 확인…’에서 다시 설치할 수 있습니다."
-            case .restore: "앱을 복원하지 못했습니다. Lidward를 다시 설치해 주세요."
+            case .network:
+                tr(
+                    "새 버전을 확인하지 못했습니다. 잠시 후 다시 시도하세요.",
+                    "Couldn’t check for a new version. Try again later.")
+            case .format:
+                tr(
+                    "배포 파일이 없거나 버전 정보가 맞지 않습니다.",
+                    "The release is incomplete or its version doesn’t match.")
+            case .incompatible:
+                tr(
+                    "이 Mac에서 실행할 수 없는 버전입니다.",
+                    "This version can’t run on this Mac.")
+            case .untrusted:
+                tr(
+                    "배포 파일이 안전한지 확인할 수 없어 설치를 중단했습니다.",
+                    "Stopped because the release couldn’t be verified.")
+            case .file:
+                tr(
+                    "앱을 교체하지 못했습니다. 저장 공간과 쓰기 권한을 확인하세요.",
+                    "Couldn’t replace the app. Check free space and permissions.")
+            case .launch:
+                tr(
+                    "새 앱을 열지 못해 이전 버전으로 되돌렸습니다. 원인을 확인한 뒤 ‘업데이트 확인…’에서 다시 설치할 수 있습니다.",
+                    "The new version didn’t open, so the previous one was restored. Choose “Check for Updates…” to try again."
+                )
+            case .restore:
+                tr(
+                    "앱을 복원하지 못했습니다. Lidward를 다시 설치해 주세요.",
+                    "Couldn’t restore the app. Please reinstall Lidward.")
             }
         }
     }

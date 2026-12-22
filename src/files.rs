@@ -41,6 +41,13 @@ pub fn guard_plist_path() -> PathBuf {
 pub fn support_dir() -> PathBuf {
     under("Library/Application Support/lidward")
 }
+/// Administrators may write here without a password; the daemon only reads it.
+pub fn control_dir() -> PathBuf {
+    support_dir().join("control")
+}
+pub fn conditions_path() -> PathBuf {
+    control_dir().join("conditions.json")
+}
 pub fn owner_path() -> PathBuf {
     support_dir().join("owner.json")
 }
@@ -58,6 +65,12 @@ pub fn status_path() -> PathBuf {
 }
 pub fn lock_path() -> PathBuf {
     run_dir().join("daemon.lock")
+}
+/// One change at a time, so two writers can't drop each other's choice.
+pub fn control_lock() -> io::Result<File> {
+    let dir = File::open(control_dir())?;
+    dir.lock()?;
+    Ok(dir)
 }
 /// Guard and teardown must own the daemon's lifetime lock to change ownership.
 pub fn daemon_lock() -> io::Result<File> {
@@ -268,6 +281,8 @@ pub struct Protection {
     pub drain_ms: u64,
     pub drain_baseline: Option<u8>,
     pub sampled_ms: u64,
+    /// Time spent awake on battery with the lid closed.
+    pub closed_ms: u64,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone, Debug)]
@@ -343,6 +358,8 @@ pub struct Status {
     pub owned: bool,
     pub phase: String,
     pub reason: Option<String>,
+    /// The command-line tool the task condition is waiting for.
+    pub task: Option<String>,
     pub grace_remaining_s: Option<u64>,
     pub grace_seconds: Option<u64>,
     pub mode: String,
@@ -568,6 +585,7 @@ mod tests {
             owned: true,
             phase: "holding".into(),
             reason: Some("ac".into()),
+            task: None,
             grace_remaining_s: None,
             grace_seconds: Some(0),
             mode: "auto".into(),

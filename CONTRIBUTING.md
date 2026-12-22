@@ -21,15 +21,16 @@ python3 -B scripts/field-sim.py app/build/Lidward.app/Contents/MacOS/lidward-cli
 
 - [모의 전원 시험](scripts/field-sim.py)은 독립된 `LIDWARD_ROOT`에서 `daemon --dry-run`을 사용한다. 바이너리 경로 뒤에 시나리오 이름을 붙이면 해당 사례만 실행한다.
 - `cargo test --locked -- --ignored`는 실제 화면 유지 요청을 잠시 생성·해제한다. 로그인한 Mac에서 `sh app/tests/handoff.sh`는 시험 앱의 교체와 복원을 검사한다. 설치판 검증은 별도다.
+- 화면 문구는 `tr("한국어", "English")`로 두 언어를 함께 쓴다. [사용 안내](README.ko.md)를 바꾸면 [영어판](README.md)도 맞춘다.
 - 상태 필드를 바꾸면 [앱 파서](app/Lidward/Models/DaemonStatus.swift)와 [스냅샷](src/snapshots/)을 함께 검토한다. `app/tools/update-sign.swift`는 키체인 접근에 영향을 줄 수 있어 일괄 서식 변경에서 제외한다.
 
 ## 화면 확인
 
-`sh app/build.sh --dev`는 [디자인 검사](docs/STYLE.md#디자인-검사)를 실행하고 `app/build/dev/design-score.md`에 결과를 기록한다. `sh app/tests/run.sh --menus`로 실제 AppKit 메뉴에 모의 상태와 명령 기록기를 연결해 검사만 다시 실행할 수 있다. 두 명령 모두 설치판을 교체하지 않는다. 개발용 앱을 직접 실행하면 실제 서비스와 화면을 제어하므로 실기기 절차를 따른다.
+`sh app/build.sh --dev`는 [디자인 검사](docs/STYLE.md#디자인-검사)를 실행하고 `app/build/dev/design-score.md`에 결과를 기록한다. `sh app/tests/run.sh --panel`로 실제 패널과 메뉴에 모의 상태와 명령 기록기를 연결해 검사만 다시 실행할 수 있다. 두 명령 모두 설치판을 교체하지 않는다. 개발용 앱을 직접 실행하면 실제 서비스와 화면을 제어하므로 실기기 절차를 따른다.
 
 ## 장애 확인과 복구
 
-[상태와 최근 기록](README.md#상태-확인)에서 장애 시각, 앱·CLI·실행 중인 서비스 버전, 전원·덮개, 요청과 실제 결과, 복구 여부를 대조한다. `daemon.updated_at`이 갱신되는지 확인한다. 공유 시 식별자·주소·경로·프로세스명·인증 정보를 빼고 재현 조건과 필요한 이벤트만 요약한다.
+[상태와 최근 기록](README.ko.md#상태-확인)에서 장애 시각, 앱·CLI·실행 중인 서비스 버전, 전원·덮개, 요청과 실제 결과, 복구 여부를 대조한다. `daemon.updated_at`이 갱신되는지 확인한다. 공유 시 식별자·주소·경로·프로세스명·인증 정보를 빼고 재현 조건과 필요한 이벤트만 요약한다.
 
 - 앱과 서비스는 따로 교체된다. 새 앱 실행 실패 시 이전 앱으로 되돌리기를 시도한다. 복원까지 실패하면 자동 업데이트를 반복하지 말고 검증한 이전 앱을 현장에서 다시 설치한다.
 - 서비스 교체 실패 시 설치기는 이전 실행 파일과 두 launchd 작업을 복구한다. 중단을 확인할 수 없다면 파일을 보존한다. 이전 서비스가 필요하면 설정 호환성을 확인하고 승인된 소스에서 `cargo build --release --locked` 후 `sudo ./target/release/lidward install`을 실행한다. 버전·상태 갱신과 원격 입력을 다시 확인한다.

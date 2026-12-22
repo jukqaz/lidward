@@ -2,8 +2,8 @@
 //   swift app/tools/make-icon.swift <out-dir>
 // For the app, pack the iconset with tools/pack-icon.py: same pixels, about
 // half the size of iconutil's file.
-// Concept: a laptop awake through the night. A night-sky squircle, a silver
-// laptop, and a warm sun glowing on its screen. Follows the macOS icon grid
+// Concept: light leaking from a closed MacBook that is still at work. The
+// panel draws the same laptop (Views/Stage.swift). Follows the macOS icon grid
 // (1024 canvas, 824 body, 100 margin) so macOS shows it without a frame.
 
 import AppKit
@@ -25,118 +25,63 @@ func drawIcon(_ ctx: CGContext) {
     ctx.saveGState()
     ctx.setShadow(offset: CGSize(width: 0, height: -12), blur: 28, color: rgb(0x000000, 0.35).cgColor)
     ctx.addPath(bodyPath)
-    ctx.setFillColor(rgb(0x141B3A).cgColor)
+    ctx.setFillColor(rgb(0x111113).cgColor)
     ctx.fillPath()
     ctx.restoreGState()
 
-    // Night gradient.
     ctx.saveGState()
     ctx.addPath(bodyPath)
     ctx.clip()
     let night = CGGradient(
-        colorsSpace: cs, colors: [rgb(0x34488C).cgColor, rgb(0x1A2350).cgColor, rgb(0x0B1029).cgColor] as CFArray,
-        locations: [0, 0.55, 1])!
+        colorsSpace: cs, colors: [rgb(0x1D1D21).cgColor, rgb(0x0C0C0E).cgColor] as CFArray, locations: [0, 1])!
     ctx.drawLinearGradient(night, start: CGPoint(x: 512, y: 924), end: CGPoint(x: 512, y: 100), options: [])
 
-    // A few stars.
-    let stars: [(CGFloat, CGFloat, CGFloat, CGFloat)] = [
-        (230, 820, 7, 0.9), (330, 760, 4, 0.6), (760, 835, 5, 0.75), (835, 730, 3.5, 0.55),
-        (190, 650, 3.5, 0.5), (650, 880, 3, 0.5), (575, 830, 2.5, 0.45),
-    ]
-    for (x, y, r, a) in stars {
-        ctx.setFillColor(rgb(0xFFFFFF, a).cgColor)
-        ctx.fillEllipse(in: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2))
-    }
-
-    // Warm glow behind the laptop, as if the screen lights the night.
+    // Warm glow, wider than tall, centred on the gap between lid and base.
+    let gap = CGPoint(x: 512, y: 512)
     let glow = CGGradient(
-        colorsSpace: cs, colors: [rgb(0xFFC857, 0.20).cgColor, rgb(0xFFC857, 0).cgColor] as CFArray,
-        locations: [0, 1])!
+        colorsSpace: cs,
+        colors: [0.72, 0.40, 0.14, 0.04, 0].map { rgb(0xFFCC73, $0).cgColor } as CFArray,
+        locations: [0, 0.25, 0.55, 0.82, 1])!
+    ctx.translateBy(x: gap.x, y: gap.y)
+    ctx.scaleBy(x: 1, y: 0.62)
     ctx.drawRadialGradient(
-        glow, startCenter: CGPoint(x: 512, y: 500), startRadius: 0,
-        endCenter: CGPoint(x: 512, y: 500), endRadius: 330, options: [])
-
-    // Top sheen.
-    let sheen = CGGradient(
-        colorsSpace: cs, colors: [rgb(0xFFFFFF, 0.10).cgColor, rgb(0xFFFFFF, 0).cgColor] as CFArray,
-        locations: [0, 1])!
-    ctx.drawLinearGradient(sheen, start: CGPoint(x: 512, y: 924), end: CGPoint(x: 512, y: 640), options: [])
+        glow, startCenter: .zero, startRadius: 0, endCenter: .zero, endRadius: 440, options: [])
     ctx.restoreGState()
 
-    // Laptop lid.
-    let lid = CGRect(x: 232, y: 334, width: 560, height: 372)
-    let lidPath = CGPath(roundedRect: lid, cornerWidth: 34, cornerHeight: 34, transform: nil)
-    ctx.saveGState()
-    ctx.setShadow(offset: CGSize(width: 0, height: -8), blur: 18, color: rgb(0x000000, 0.35).cgColor)
-    ctx.addPath(lidPath)
-    ctx.setFillColor(rgb(0xD9DDE6).cgColor)
-    ctx.fillPath()
-    ctx.restoreGState()
-    ctx.saveGState()
-    ctx.addPath(lidPath)
-    ctx.clip()
-    let silver = CGGradient(
-        colorsSpace: cs, colors: [rgb(0xF4F6FA).cgColor, rgb(0xB9C0CE).cgColor] as CFArray, locations: [0, 1])!
-    ctx.drawLinearGradient(silver, start: CGPoint(x: 512, y: lid.maxY), end: CGPoint(x: 512, y: lid.minY), options: [])
-    ctx.restoreGState()
-
-    // Display.
-    let display = lid.insetBy(dx: 24, dy: 24)
-    let displayPath = CGPath(roundedRect: display, cornerWidth: 14, cornerHeight: 14, transform: nil)
-    ctx.saveGState()
-    ctx.addPath(displayPath)
-    ctx.clip()
-    let screen = CGGradient(
-        colorsSpace: cs, colors: [rgb(0x1B2550).cgColor, rgb(0x0A0F25).cgColor] as CFArray, locations: [0, 1])!
-    ctx.drawLinearGradient(
-        screen, start: CGPoint(x: 512, y: display.maxY), end: CGPoint(x: 512, y: display.minY), options: [])
-    let sunCenter = CGPoint(x: display.midX, y: display.midY)
-    let screenGlow = CGGradient(
-        colorsSpace: cs, colors: [rgb(0xFFB340, 0.55).cgColor, rgb(0xFFB340, 0).cgColor] as CFArray,
-        locations: [0, 1])!
-    ctx.drawRadialGradient(
-        screenGlow, startCenter: sunCenter, startRadius: 0, endCenter: sunCenter, endRadius: 230, options: [])
-    ctx.restoreGState()
-
-    // Sun.
-    ctx.saveGState()
-    ctx.setLineCap(.round)
-    ctx.setLineWidth(20)
-    ctx.setStrokeColor(rgb(0xFFC857).cgColor)
-    for k in 0..<8 {
-        let a = CGFloat(k) * .pi / 4
-        ctx.move(to: CGPoint(x: sunCenter.x + 92 * cos(a), y: sunCenter.y + 92 * sin(a)))
-        ctx.addLine(to: CGPoint(x: sunCenter.x + 126 * cos(a), y: sunCenter.y + 126 * sin(a)))
+    // Closed laptop: lid, light, base.
+    func part(_ rect: CGRect, top: CGFloat, bottom: CGFloat, _ colors: [UInt32]) {
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: rect.minX, y: rect.midY))
+        path.addArc(
+            tangent1End: CGPoint(x: rect.minX, y: rect.maxY), tangent2End: CGPoint(x: rect.midX, y: rect.maxY),
+            radius: top)
+        path.addArc(
+            tangent1End: CGPoint(x: rect.maxX, y: rect.maxY), tangent2End: CGPoint(x: rect.maxX, y: rect.midY),
+            radius: top)
+        path.addArc(
+            tangent1End: CGPoint(x: rect.maxX, y: rect.minY), tangent2End: CGPoint(x: rect.midX, y: rect.minY),
+            radius: bottom)
+        path.addArc(
+            tangent1End: CGPoint(x: rect.minX, y: rect.minY), tangent2End: CGPoint(x: rect.minX, y: rect.midY),
+            radius: bottom)
+        path.closeSubpath()
+        ctx.saveGState()
+        ctx.addPath(path)
+        ctx.clip()
+        let metal = CGGradient(colorsSpace: cs, colors: colors.map { rgb($0).cgColor } as CFArray, locations: [0, 1])!
+        ctx.drawLinearGradient(
+            metal, start: CGPoint(x: 512, y: rect.maxY), end: CGPoint(x: 512, y: rect.minY), options: [])
+        ctx.restoreGState()
     }
-    ctx.strokePath()
-    let core = CGRect(x: sunCenter.x - 64, y: sunCenter.y - 64, width: 128, height: 128)
-    ctx.addEllipse(in: core)
-    ctx.clip()
-    let sun = CGGradient(
-        colorsSpace: cs, colors: [rgb(0xFFE8A3).cgColor, rgb(0xFFB02E).cgColor] as CFArray, locations: [0, 1])!
-    ctx.drawLinearGradient(
-        sun, start: CGPoint(x: core.midX, y: core.maxY), end: CGPoint(x: core.midX, y: core.minY), options: [])
-    ctx.restoreGState()
-
-    // Base.
-    let base = CGRect(x: 172, y: 282, width: 680, height: 46)
-    let basePath = CGPath(roundedRect: base, cornerWidth: 23, cornerHeight: 23, transform: nil)
-    ctx.saveGState()
-    ctx.setShadow(offset: CGSize(width: 0, height: -10), blur: 20, color: rgb(0x000000, 0.4).cgColor)
-    ctx.addPath(basePath)
-    ctx.setFillColor(rgb(0xC9CED9).cgColor)
+    part(CGRect(x: 198, y: 521, width: 628, height: 44), top: 34, bottom: 2, [0x9A9AA0, 0x68686E])
+    part(CGRect(x: 208, y: 503, width: 608, height: 18), top: 0, bottom: 0, [0xFFF7E6, 0xFFE9BF])
+    part(CGRect(x: 198, y: 434, width: 628, height: 69), top: 2, bottom: 50, [0x62626A, 0x3E3E44])
+    ctx.setFillColor(rgb(0x2C2C30).cgColor)
+    ctx.addPath(
+        CGPath(
+            roundedRect: CGRect(x: 462, y: 487, width: 100, height: 16), cornerWidth: 8, cornerHeight: 8, transform: nil
+        ))
     ctx.fillPath()
-    ctx.restoreGState()
-    ctx.saveGState()
-    ctx.addPath(basePath)
-    ctx.clip()
-    let baseGrad = CGGradient(
-        colorsSpace: cs, colors: [rgb(0xF1F3F8).cgColor, rgb(0xA9B0BE).cgColor] as CFArray, locations: [0, 1])!
-    ctx.drawLinearGradient(
-        baseGrad, start: CGPoint(x: 512, y: base.maxY), end: CGPoint(x: 512, y: base.minY), options: [])
-    ctx.setFillColor(rgb(0x8E95A5, 0.8).cgColor)
-    ctx.fill(CGRect(x: 452, y: base.maxY - 12, width: 120, height: 12))
-    ctx.restoreGState()
 }
 
 func png(size: Int) -> Data {
