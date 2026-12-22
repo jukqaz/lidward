@@ -109,12 +109,14 @@ final class AppModel {
     /// The list of apps and the activity are read only while they are visible.
     var settingsPane: SettingsPane? {
         didSet {
-            activityDue = settingsPane == .status ? .now : nil
+            activityDue = readsActivity ? .now : nil
             guard settingsPane != nil, oldValue == nil else { return }
             refresh()
             Notifier.allowed { [weak self] in self?.setNotificationsAllowed($0) }
         }
     }
+
+    private var readsActivity: Bool { settingsPane == .awake || settingsPane == .activity }
 
     private func loadActivity() {
         activityDue = nil
@@ -124,7 +126,7 @@ final class AppModel {
             let recent = LogEvent.read(logs.output, commandOK: logs.ok)
             DispatchQueue.main.async {
                 self.activity = (others, recent)
-                if self.settingsPane == .status { self.activityDue = .now + .seconds(10) }
+                if self.readsActivity { self.activityDue = .now + .seconds(10) }
                 self.publish()
             }
         }
@@ -278,7 +280,7 @@ final class AppModel {
                 if item.status != .requiresApproval { try item.register() }
                 if item.status == .requiresApproval {
                     Dialogs.allowInSettings(
-                        tr("자동 실행 허용 필요", "Allow Lidward to open at login"),
+                        tr("로그인 시 실행 허용 필요", "Allow Lidward to open at login"),
                         tr("시스템 설정 › 로그인 항목에서 Lidward를 켜세요.", "Turn on Lidward in System Settings › Login Items."),
                         open: SMAppService.openSystemSettingsLoginItems)
                 }

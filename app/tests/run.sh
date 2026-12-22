@@ -1,5 +1,6 @@
 #!/bin/sh
 # Model tests and isolated app-update fixtures (no Xcode project needed).
+#   run.sh --panel [folder]   the real windows; saves pictures of them there
 set -eu
 cd "$(dirname "$0")/.."
 out=$(mktemp -d "${TMPDIR:-/tmp}/lidward-app-tests.XXXXXXXX")
@@ -12,13 +13,14 @@ cleanup() {
 trap cleanup EXIT
 if [ "${1-}" = --panel ]; then
   # Send real clicks to a recorder, with no service or device access.
-  swiftc -swift-version 5 -parse-as-library -target arm64-apple-macos26.0 \
-    Lidward/Models/*.swift Lidward/Services/*.swift Lidward/Stores/*.swift \
-    Lidward/Support/*.swift Lidward/Views/*.swift tests/panel/*.swift -o "$out/panel"
-  "$out/panel"
+  shift
+  sources=$(ls Lidward/*/*.swift | grep -v '^Lidward/App/')
+  flags="-swift-version 5 -parse-as-library -target arm64-apple-macos26.0"
+  swiftc $flags -typecheck $sources tools/make-icon.swift
+  swiftc $flags $sources tests/panel/*.swift -o "$out/panel"
+  "$out/panel" "$@"
   exit 0
 fi
-python3 -B tests/test_design.py
 (cd .. && sh app/tools/release.sh compile)
 echo "PASS  release verifier compiles"
 # Only two app files may contain unsafe code: DisplayServices has no public

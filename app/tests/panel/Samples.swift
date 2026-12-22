@@ -91,8 +91,8 @@ enum Samples {
             $0.status.mode = .off
         },
         Item("heat", .cloudy, .alert, "과열로 중지됨", "식으면 다시 켜짐") { paused("thermal", &$0) },
-        Item("low", .cloudy, .alert, "배터리 부족", "전원을 연결하면 다시 켜짐") { paused("battery-low", &$0) },
-        Item("low-weak", .cloudy, .alert, "배터리 부족", "충전되면 다시 켜짐") {
+        Item("low", .cloudy, .alert, "배터리 부족으로 중지됨", "전원을 연결하면 다시 켜짐") { paused("battery-low", &$0) },
+        Item("low-weak", .cloudy, .alert, "배터리 부족으로 중지됨", "충전되면 다시 켜짐") {
             paused("battery-low", &$0)
             $0.status.power = "AC"
         },
@@ -108,7 +108,7 @@ enum Samples {
         Item("limit", .cloudy, .alert, "4시간이 지나 중지됨", "열거나 전원을 연결하면 다시 켜짐") {
             paused("closed-limit", &$0)
         },
-        Item("other", .cloudy, .alert, off, "다른 앱이 절전 막는 중") {
+        Item("other", .cloudy, .alert, off, "다른 앱이 절전 방지 중") {
             released(&$0)
             $0.status.mode = .off
             $0.status.sleepDisabled = true
@@ -119,7 +119,7 @@ enum Samples {
             $0.status.mode = .off
             $0.status.clamshellSleeps = false
         },
-        Item("weak", .day, .on, on, "전력이 부족해 배터리가 줄어듦") {
+        Item("weak", .day, .on, on, "전력 부족 · 배터리 줄어듦") {
             $0.status.discharging = true
             $0.status.battery = 60
         },
@@ -134,13 +134,13 @@ enum Samples {
             onBattery(&$0)
             $0.status.version = "0.6.0"
         },
-        Item("version", .day, .alert, "상태 확인 안 됨", wait) { $0.status.version = nil },
-        Item("owner", .day, .alert, "상태 확인 안 됨", wait) { $0.status.owned = nil },
-        Item("power", .day, .alert, "상태 확인 안 됨", wait) {
+        Item("version", .day, .alert, "상태를 알 수 없음", wait) { $0.status.version = nil },
+        Item("owner", .day, .alert, "상태를 알 수 없음", wait) { $0.status.owned = nil },
+        Item("power", .day, .alert, "상태를 알 수 없음", wait) {
             $0.status.power = "unknown"
             $0.status.battery = nil
         },
-        Item("unread", .night, .alert, "상태 확인 안 됨", wait) { $0.status.sleepDisabled = nil },
+        Item("unread", .night, .alert, "상태를 알 수 없음", wait) { $0.status.sleepDisabled = nil },
         Item("starting", .night, .alert, "켜는 중", wait) {
             $0.status.sleepDisabled = false
             $0.status.pendingSleepDisabled = true
@@ -155,7 +155,7 @@ enum Samples {
             $0.status.sleepDisabled = true
             $0.status.owned = true
         },
-        Item("lock", .day, .alert, "화면이 잠길 수 있음", wait) { $0.status.displayHeld = false },
+        Item("lock", .day, .alert, "화면이 꺼질 수 있음", wait) { $0.status.displayHeld = false },
         Item("file", .day, .alert, "설정을 읽지 못함", "아래에서 다시 고르세요") { $0.status.settingsError = "bad" },
         Item("busy", .day, .on, on, "전원 연결 중") { $0.busy = true },
     ]
@@ -166,16 +166,18 @@ enum Samples {
     }
 
     /// The settings window with real-looking content.
-    static let settings = snapshot {
-        $0.others = ["/System/Applications/Music.app", "/usr/bin/caffeinate"]
-        $0.updateNote = tr("최신 버전입니다", "Up to date")
-        let events: [(LogEvent.Kind, String, String, Double)] = [
-            (.updated, "0.7.0 버전으로 업데이트", "Updated to 0.7.0", 40), (.on, "켜짐", "Turned on", 95),
-            (.off, "꺼짐", "Turned off", 300), (.paused, "과열로 중지", "Paused: too hot", 1500),
-        ]
-        $0.recent = .init(
-            events: events.map {
-                LogEvent(date: Date(timeIntervalSinceNow: -$0.3 * 60), kind: $0.0, title: tr($0.1, $0.2))
-            }, complete: true)
+    static var settings: MenuSnapshot {
+        snapshot {
+            $0.others = ["/System/Applications/Music.app", "/usr/bin/caffeinate"]
+            $0.updateNote = tr("최신 버전", "Up to date")
+            let events: [(LogEvent.Kind, String, String, Double)] = [
+                (.updated, "0.7.0 버전으로 업데이트", "Updated to 0.7.0", 40), (.on, "켜짐", "Turned on", 95),
+                (.off, "꺼짐", "Turned off", 300), (.paused, "과열로 중지됨", "Paused: Too Hot", 1500),
+            ]
+            $0.recent = .init(
+                events: events.map {
+                    LogEvent(date: Date(timeIntervalSinceNow: -$0.3 * 60), kind: $0.0, title: tr($0.1, $0.2))
+                }, complete: true)
+        }
     }
 }

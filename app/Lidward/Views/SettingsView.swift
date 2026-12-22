@@ -2,22 +2,20 @@ import AppKit
 import SwiftUI
 
 enum SettingsPane: String, CaseIterable {
-    case general, screen, safety, status
+    case general, awake, activity
 
     var title: String {
         switch self {
         case .general: tr("일반", "General")
-        case .screen: tr("화면", "Display")
-        case .safety: tr("안전", "Safety")
-        case .status: tr("상태", "Status")
+        case .awake: PanelView.keepAwake()
+        case .activity: tr("기록", "Activity")
         }
     }
-    var symbol: String {
+    var image: NSImage? {
         switch self {
-        case .general: "gearshape"
-        case .screen: "display"
-        case .safety: "checkmark.shield"
-        case .status: "waveform.path.ecg"
+        case .general: NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
+        case .awake: MenuBarIcon.image(.on, scale: 1.15)
+        case .activity: NSImage(systemSymbolName: "clock.arrow.circlepath", accessibilityDescription: nil)
         }
     }
 }
@@ -34,9 +32,8 @@ struct SettingsView: View {
         Form {
             switch pane {
             case .general: general
-            case .screen: screen
-            case .safety: safety
-            case .status: status
+            case .awake: awake
+            case .activity: activity
             }
         }
         .formStyle(.grouped)
@@ -53,39 +50,44 @@ struct SettingsView: View {
 
     @ViewBuilder private var general: some View {
         Section {
-            toggle(tr("로그인 시 자동 실행", "Open at login"), state.login, .login)
+            LabeledContent {
+                Button(state.updateTitle) { model.perform(.update) }
+            } label: {
+                HStack(spacing: 12) {
+                    Image(nsImage: NSApp.applicationIconImage).resizable()
+                        .frame(width: 44, height: 44).accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Lidward \(appVersion)").font(.headline)
+                        if let note = state.updateNote {
+                            Text(note).font(.subheadline).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            toggle(tr("자동 업데이트", "Automatic updates"), state.updateReady && state.automatic, .automatic)
+        }
+        .disabled(!state.updateReady || state.updateBusy || state.busy)
+        Section {
+            toggle(tr("로그인 시 실행", "Open at login"), state.login, .login)
             toggle(tr("중지되면 알림", "Notify when paused"), state.notify, .notify)
         }
         .disabled(state.busy)
-        Section {
-            toggle(tr("자동 업데이트", "Automatic updates"), state.updateReady && state.automatic, .automatic)
-                .disabled(!state.updateReady || state.updateBusy || state.busy)
-            LabeledContent {
-                Button(state.updateTitle) { model.perform(.update) }
-                    .disabled(!state.updateReady || state.updateBusy || state.busy)
-            } label: {
-                Text(tr("버전 \(appVersion)", "Version \(appVersion)"))
-                if let note = state.updateNote { Text(note) }
-            }
-        }
         Section {
             LabeledContent {
                 Button(tr("재시동…", "Restart…")) { model.perform(.restart) }.disabled(!state.adminReady || state.busy)
             } label: {
                 Text(tr("FileVault 재시동", "Restart with FileVault"))
-                Text(tr("다음 한 번만 디스크 잠금을 자동으로 풉니다.", "Unlocks the disk by itself, just once."))
+                Text(FileVaultRestart.effect())
             }
-        }
-        Section {
-            LabeledContent(tr("Lidward 종료", "Quit Lidward")) {
-                Button(tr("종료…", "Quit…")) { model.perform(.quit) }.disabled(state.busy)
-            }
+        } footer: {
+            Button(tr("Lidward 종료", "Quit Lidward")) { model.perform(.quit) }.disabled(state.busy)
+                .frame(maxWidth: .infinity, alignment: .trailing).padding(.top, 6)
         }
     }
 
-    // MARK: Display
+    // MARK: Keep awake
 
-    @ViewBuilder private var screen: some View {
+    @ViewBuilder private var awake: some View {
         Section {
             Picker(
                 tr("안 쓸 때 화면 어둡게", "Dim when idle"),
@@ -98,70 +100,68 @@ struct SettingsView: View {
                 title: tr("최소 밝기", "Minimum brightness"), value: state.idleFloor, range: MenuSnapshot.idleFloors
             ) { model.perform(.idleFloor($0)) }
             .disabled(state.idleMinutes == 0)
-        } header: {
-            Text(tr("열어 뒀을 때", "Lid open"))
         } footer: {
-            note(state.screenNote ?? tr("켜져 있는 동안 화면은 꺼지지 않습니다.", "The screen stays on while Lidward is on."))
+            note(
+                state.screenNote
+                    ?? tr(
+                        "켜져 있는 동안 화면은 꺼지지 않습니다. 덮으면 0%, 열면 원래 밝기가 됩니다.",
+                        "The screen never turns off while on. It goes to 0% when closed and back when opened."))
         }
         .disabled(!state.canDim)
-        Section(tr("덮었을 때", "Lid closed")) {
-            LabeledContent(tr("밝기", "Brightness"), value: tr("항상 0%", "Always 0%"))
-            LabeledContent(tr("다시 열면", "When opened"), value: tr("원래 밝기로", "Back to your level"))
-        }
-    }
-
-    // MARK: Safety
-
-    @ViewBuilder private var safety: some View {
         Section {
             PercentSlider(
                 title: tr("배터리 부족 시 중지", "Pause at low battery"), value: state.status.floor, range: MenuSnapshot.floors
             ) { model.perform(.floor($0)) }
             .disabled(!state.canChoose)
+        } footer: {
+            note(
+                tr(
+                    "덮은 채 과열되거나 배터리로 4시간이 지나도 중지됩니다. 고른 설정은 바뀌지 않습니다.",
+                    "Heat, or 4 hours on battery, also pauses a closed Mac. Your choice never changes."))
         }
         Section {
-            LabeledContent(tr("덮은 채 과열", "Too hot, lid closed"), value: tr("식을 때까지 중지", "Pauses until cool"))
-            LabeledContent(
-                tr("덮은 채 배터리로 4시간", "4 hours on battery, lid closed"), value: tr("중지", "Pauses"))
+            otherApps
         } header: {
-            Text(tr("항상 켜져 있음", "Always on"))
+            Text(tr("절전 방지 중인 다른 앱", "Other apps keeping your Mac awake"))
         } footer: {
-            note(tr("중지돼도 고른 설정은 바뀌지 않습니다.", "A pause never changes your choice."))
+            note(tr("다른 앱의 절전 방지는 덮으면 풀립니다.", "These stop working when you close the lid."))
         }
     }
 
-    // MARK: Status
-
-    @ViewBuilder private var status: some View {
-        Section(tr("지금 절전 방지 중", "Keeping your Mac awake")) {
-            if state.status.holding {
-                app(Bundle.main.bundlePath, "Lidward", tr("덮어도 켜짐", "Even when closed"))
-            }
-            ForEach(state.others ?? [], id: \.self) { path in
-                app(path, OtherApps.name(path), tr("열어 뒀을 때만", "Only while open"))
-            }
-            if state.others == nil {
-                empty(Self.unavailable())
-            } else if !state.status.holding && state.others == [] {
-                empty(state.recent == nil ? Self.loading() : Self.nothing())
-            }
-        }
-        Section(tr("기록", "Activity")) {
-            if let recent = state.recent, !recent.events.isEmpty {
-                ForEach(Array(recent.events.enumerated()), id: \.offset) { _, event in
-                    row(Image(systemName: event.kind.symbol), event.title, Self.when(event.date))
+    /// Asked for only while this pane is open; the first answer takes a moment.
+    @ViewBuilder private var otherApps: some View {
+        if let others = state.others, !others.isEmpty {
+            ForEach(others, id: \.self) { path in
+                if path.hasSuffix(".app") {
+                    label(Image(nsImage: NSWorkspace.shared.icon(forFile: path)).resizable(), OtherApps.name(path))
+                } else {
+                    label(Image(systemName: "terminal"), OtherApps.name(path))
                 }
-            } else {
-                empty(
-                    state.recent == nil
-                        ? Self.loading() : state.recent?.complete == true ? Self.nothing() : Self.unavailable())
             }
+        } else {
+            empty(state.others == nil ? Self.unknown() : state.recent == nil ? Self.checking() : Self.none())
         }
     }
 
-    private static let loading = { tr("불러오는 중", "Loading") }
-    private static let nothing = { tr("없음", "None") }
-    private static let unavailable = { tr("읽을 수 없음", "Unavailable") }
+    // MARK: Activity
+
+    @ViewBuilder private var activity: some View {
+        if let recent = state.recent, !recent.events.isEmpty {
+            ForEach(Array(recent.events.enumerated()), id: \.offset) { _, event in
+                LabeledContent {
+                    Text(Self.when(event.date)).monospacedDigit()
+                } label: {
+                    label(Image(systemName: event.kind.symbol).foregroundStyle(event.kind.color), event.title)
+                }
+            }
+        } else {
+            empty(state.recent.map { $0.complete ? Self.none() : Self.unknown() } ?? Self.checking())
+        }
+    }
+
+    private static let checking = { tr("확인 중", "Checking") }
+    private static let none = { tr("없음", "None") }
+    private static let unknown = { tr("알 수 없음", "Unknown") }
 
     private func note(_ text: String) -> some View {
         Text(text).font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
@@ -169,22 +169,10 @@ struct SettingsView: View {
 
     private func empty(_ text: String) -> some View { Text(text).foregroundStyle(.secondary) }
 
-    @ViewBuilder private func app(_ path: String, _ name: String, _ detail: String) -> some View {
-        if path.hasSuffix(".app") {
-            row(Image(nsImage: NSWorkspace.shared.icon(forFile: path)).resizable(), name, detail)
-        } else {
-            row(Image(systemName: "terminal"), name, detail)
-        }
-    }
-
-    private func row(_ icon: some View, _ title: String, _ detail: String) -> some View {
-        LabeledContent {
-            Text(detail).monospacedDigit()
-        } label: {
-            HStack(spacing: 10) {
-                icon.foregroundStyle(.secondary).frame(width: 24, height: 24)
-                Text(title).lineLimit(1)
-            }
+    private func label(_ icon: some View, _ title: String) -> some View {
+        HStack(spacing: 10) {
+            icon.frame(width: 24, height: 24)
+            Text(title).lineLimit(1)
         }
     }
 
@@ -202,13 +190,21 @@ struct SettingsView: View {
 extension LogEvent.Kind {
     var symbol: String {
         switch self {
-        case .on: "play.circle"
-        case .off: "stop.circle"
-        case .paused: "pause.circle"
-        case .slept: "moon.circle"
-        case .woke: "sun.max.circle"
+        case .on: "sun.max.fill"
+        case .off: "moon.fill"
+        case .paused: "pause.circle.fill"
+        case .slept: "powersleep"
+        case .woke: "power"
         case .updated: "arrow.down.circle"
-        case .trouble: "exclamationmark.circle"
+        case .trouble: "exclamationmark.triangle.fill"
+        }
+    }
+    var color: Color {
+        switch self {
+        case .on: Palette.sun
+        case .off: Palette.plain
+        case .paused, .trouble: Palette.alert
+        case .slept, .woke, .updated: .secondary
         }
     }
 }

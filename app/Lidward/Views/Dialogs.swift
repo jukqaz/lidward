@@ -10,6 +10,7 @@ enum Dialogs {
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = text
+        alert.window.appearance = .lidward
         for button in buttons { alert.addButton(withTitle: button) }
         return alert
     }
@@ -40,7 +41,7 @@ enum Dialogs {
         }
         let alert = make(
             tr("종료해도 절전 방지는 켜져 있습니다", "Your Mac stays awake after you quit"), text.joined(separator: "\n"),
-            tr("켜 두고 종료", "Quit and Keep On"), tr("끄고 종료", "Turn Off and Quit"), tr("취소", "Cancel"))
+            tr("켠 채로 종료", "Quit and Keep On"), tr("끄고 종료", "Turn Off and Quit"), tr("취소", "Cancel"))
         alert.buttons.last?.keyEquivalent = "\u{1b}"
         return alert
     }
@@ -58,7 +59,7 @@ enum Dialogs {
         let alert = make(
             tr("끄면 바로 절전됩니다", "Your Mac will sleep right away"),
             tr("덮개가 닫혀 있습니다. 원격 연결도 끊깁니다.", "The lid is closed. Any remote session ends too."),
-            tr("켜 두기", "Keep On"), tr("끄기", "Turn Off"))
+            tr("취소", "Cancel"), tr("끄기", "Turn Off"))
         alert.buttons.last?.hasDestructiveAction = true
         return alert
     }

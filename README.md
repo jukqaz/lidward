@@ -4,7 +4,7 @@
 
 A free, open-source menu bar app that keeps a closed MacBook awake, so you can reach it remotely or let a job finish. For Apple Silicon and macOS 26 or later. You bring your own remote access app.
 
-![The Lidward panel while keeping the Mac awake, and while off](docs/images/panel-en.png)
+![The Lidward panel while keeping the Mac awake, and while off](docs/images/panel-en.jpg)
 
 > **A new version is on its way.** There is no public release yet. You can [build it yourself](CONTRIBUTING.md).
 
@@ -45,10 +45,9 @@ The gear in the panel opens the settings:
 
 | Tab | What's there |
 |---|---|
-| General | Open at login, notify when paused, automatic updates, quit. **Restart with FileVault** asks for an administrator password, restarts now and unlocks the disk by itself, just once. |
-| Display | **Dim when idle** lowers the screen to the **minimum brightness** while the lid is open and nobody uses the Mac, and brings it back when you do. Off at first. |
-| Safety | The battery level at which Lidward pauses. |
-| Status | Other apps that keep the Mac awake, and recent activity. |
+| General | Updates, open at login, notify when paused, quit. **Restart with FileVault** asks for an administrator password, restarts now and skips the disk password, just once. |
+| Keep Awake | **Dim when idle** lowers the screen to the **minimum brightness** while the lid is open and nobody uses the Mac, and brings it back when you do. Off at first. Also the battery level at which Lidward pauses, and other apps that keep the Mac awake. |
+| Activity | When it turned on, off or paused, latest eight. |
 
 The power service runs without the app. If you quit while Lidward is on, it asks whether to leave it on.
 

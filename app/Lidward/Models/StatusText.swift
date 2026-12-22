@@ -1,6 +1,19 @@
 import Foundation
 
-/// What the state is called. Short words only; docs/STYLE.md has the rules.
+/// A safety stop. It has the same name in the panel, the notice and the log.
+enum SafetyStop {
+    case heat, battery, time
+
+    var title: String {
+        switch self {
+        case .heat: tr("과열로 중지됨", "Paused: Too Hot")
+        case .battery: tr("배터리 부족으로 중지됨", "Paused: Low Battery")
+        case .time: tr("4시간이 지나 중지됨", "Paused After 4 Hours")
+        }
+    }
+}
+
+/// What the state is called, in short everyday words.
 extension DaemonStatus {
     /// Why the service can't be replaced now. Closed Macs need extra care,
     /// because a failed handoff puts them to sleep.
@@ -11,7 +24,7 @@ extension DaemonStatus {
         if let reason = report.updateWaitReason { return reason }
         if lidClosed == true {
             guard let thermalPressure, let battery else { return Self.checking }
-            if !(0...2).contains(thermalPressure) { return tr("식은 뒤 진행됩니다", "Waiting to cool down") }
+            if !(0...2).contains(thermalPressure) { return tr("식을 때까지 대기 중", "Waiting to cool down") }
             if battery < 20 { return tr("배터리 20% 이상 필요", "Needs 20% battery") }
         }
         return nil
@@ -36,11 +49,13 @@ extension DaemonStatus {
 
     // MARK: Words
 
-    private static var checking: String { tr("상태 확인 중", "Checking status") }
-    private static var unknown: String { tr("상태 확인 안 됨", "Status Unknown") }
+    private static var checking: String { tr("확인 중", "Checking") }
+    private static var unknown: String { tr("상태를 알 수 없음", "Status Unknown") }
     private static var turningOn: String { tr("켜는 중", "Turning On") }
     private static var turningOff: String { tr("끄는 중", "Turning Off") }
-    private static var weakPower: String { tr("전력이 부족해 배터리가 줄어듦", "Weak power, battery draining") }
+    static var screenMayTurnOff: String { tr("화면이 꺼질 수 있음", "Screen May Turn Off") }
+    static var settingsUnreadable: String { tr("설정을 읽지 못함", "Settings Unreadable") }
+    private static var weakPower: String { tr("전력 부족 · 배터리 줄어듦", "Weak power, battery draining") }
 
     /// Something other than plain on, off or a safety pause.
     var issue: String? {
@@ -51,10 +66,10 @@ extension DaemonStatus {
         if sleepDisabled && pendingSleepDisabled == nil && owned == nil { return Self.unknown }
         if !wantsHold && sleepDisabled && !externalHold { return Self.turningOff }
         if !displayHeld && (holding || displayRequested == true) {
-            return tr("화면이 잠길 수 있음", "Screen May Lock")
+            return Self.screenMayTurnOff
         }
         if displayHeld && displayRequested == false { return Self.turningOff }
-        if settingsError != nil { return tr("설정을 읽지 못함", "Settings Unreadable") }
+        if settingsError != nil { return Self.settingsUnreadable }
         return nil
     }
 
@@ -65,17 +80,15 @@ extension DaemonStatus {
         guard running, protecting, wanted else { return nil }
         switch phase {
         case "thermal":
-            return (tr("과열로 중지됨", "Paused: Too Hot"), tr("식으면 다시 켜짐", "Resumes when cool"))
+            return (SafetyStop.heat.title, tr("식으면 다시 켜짐", "Resumes when cool"))
         case "battery-low":
             return (
-                tr("배터리 부족", "Low Battery"),
+                SafetyStop.battery.title,
                 power == "AC"
                     ? tr("충전되면 다시 켜짐", "Resumes when charged") : tr("전원을 연결하면 다시 켜짐", "Resumes when plugged in")
             )
         default:
-            return (
-                tr("4시간이 지나 중지됨", "Paused After 4 Hours"), tr("열거나 전원을 연결하면 다시 켜짐", "Open or plug in to resume")
-            )
+            return (SafetyStop.time.title, tr("열거나 전원을 연결하면 다시 켜짐", "Open or plug in to resume"))
         }
     }
 
@@ -86,7 +99,7 @@ extension DaemonStatus {
         if let title = issue ?? pause?.title { return title }
         if wantsHold { return tr("절전 방지 켜짐", "Keep Awake On") }
         return protecting || phase == "released" || phase == "off"
-            ? tr("절전 방지 꺼짐", "Keep Awake Off") : tr("확인 중", "Checking")
+            ? tr("절전 방지 꺼짐", "Keep Awake Off") : Self.checking
     }
 
     /// One line on what changes the state in the title, or what to do.
@@ -96,7 +109,7 @@ extension DaemonStatus {
         if issue != nil { return tr("잠시 기다려 주세요", "Just a moment") }
         if let pause { return pause.note }
         guard holding else {
-            if externalHold { return tr("다른 앱이 절전 막는 중", "Another app blocks sleep") }
+            if externalHold { return tr("다른 앱이 절전 방지 중", "Another app keeps it awake") }
             if clamshellSleeps == false { return tr("외장 화면 · 덮어도 켜짐", "External display: stays on") }
             return mode == .auto && power == "battery"
                 ? tr("전원을 연결하면 켜짐", "Turns on when plugged in") : tr("덮으면 절전", "Sleeps when closed")

@@ -1,119 +1,101 @@
 import SwiftUI
 
-/// A closed laptop on the horizon with the lighthouse on it. Decoration only:
-/// the words below say the same.
+/// The app icon's scene: the lamp is lit while the Mac is kept awake.
+/// Decoration only: the words below say the same.
 struct SkyView: View {
     let sky: MenuSnapshot.Sky
-    @Environment(\.colorScheme) private var scheme
-    static let horizon: CGFloat = 128
+    /// The app icon stands still and leaves out the small waves.
+    var icon = false
+    @Environment(\.accessibilityReduceMotion) private var still
+    @State private var lit = false
+
+    static let horizon: CGFloat = 132
+    /// Where the tower starts, so that the laptop floats on the horizon.
+    private static let top = horizon - Lighthouse.height - 5
+    private static let moon: CGFloat = -98
 
     var body: some View {
         VStack(spacing: 0) {
-            gradient(Palette.above(sky, scheme)).frame(height: Self.horizon)
-                .overlay(alignment: .top) { ZStack(alignment: .top) { lights } }
-                .clipped()
-            gradient(Palette.below(sky, scheme))
-                .overlay(alignment: .top) { if sky != .night { reflection } }
-                .clipped()
+            above.frame(height: Self.horizon)
+                .overlay(alignment: .top) { ZStack(alignment: .top) { weather } }.clipped()
+            below.overlay(alignment: .top) { if !icon { glints } }
         }
-        .overlay(alignment: .top) { lighthouse.offset(x: 84, y: Self.horizon - 52) }
-        .overlay(alignment: .top) { laptop.offset(y: Self.horizon - 9) }
+        .overlay(alignment: .top) {
+            if sky == .day {
+                let spread = lit || still || icon
+                Beams().scaleEffect(x: spread ? 1 : 0.1).opacity(spread ? 1 : 0)
+                    .offset(y: Self.top + Lighthouse.lamp - Beams.height / 2)
+                    .onAppear { withAnimation(.easeOut(duration: 0.7)) { lit = true } }
+            }
+        }
+        .overlay(alignment: .top) {
+            Lighthouse(lit: sky == .day)
+                .saturation(sky == .day ? 1 : 0.6)
+                .colorMultiply(Color(sky == .day ? 0xFFFFFF : sky == .night ? 0x8E97CC : 0xC4C9D6))
+                .offset(y: Self.top)
+        }
         .accessibilityHidden(true)
     }
 
-    private func gradient(_ tones: [Palette.Tone]) -> LinearGradient {
-        LinearGradient(colors: tones.map(\.color), startPoint: .top, endPoint: .bottom)
-    }
-
-    @ViewBuilder private var lights: some View {
+    private var above: LinearGradient {
         switch sky {
-        case .day, .cloudy: sun
-        case .night: night
+        case .day: LinearGradient(0x18215C, 0x4B4796, 0xD9706C, 0xFFBE6B)
+        case .night: LinearGradient(0x060920, 0x101843, 0x2C3474)
+        case .cloudy: LinearGradient(0x232A38, 0x434B5D, 0x857A86)
         }
     }
 
-    @ViewBuilder private var sun: some View {
-        let dull = sky == .cloudy
-        let halo = [
-            Palette.Tone(0xFFF4D6).color(dull ? 0.35 : 0.9), Palette.Tone(0xFFE2B0).color(dull ? 0.12 : 0.35),
-            Palette.Tone(0xFFE2B0).color(0),
-        ]
-        Circle().fill(RadialGradient(colors: halo, center: .center, startRadius: 34, endRadius: 150))
-            .frame(width: 300, height: 300).blendMode(.screen).offset(y: Self.horizon - 170)
-        Circle().fill(
-            gradient(
-                dull
-                    ? [Palette.Tone(0xFFC9A0), Palette.Tone(0xF08A62)]
-                    : [Palette.Tone(0xFFFDF3), Palette.Tone(0xFFD97F)])
-        )
-        .frame(width: 104, height: 104).offset(y: Self.horizon - 70)
-        if dull {
-            // Clear of the lighthouse, which still has to be readable.
-            cloud(84, 0.92, -14, 46)
-            cloud(46, 0.6, -112, 32)
-        } else {
-            cloud(34, 0.6, -108, 50)
-            cloud(22, 0.45, 84, 52)
+    private var below: LinearGradient {
+        switch sky {
+        case .day: LinearGradient(0xB9655A, 0x5A3A6E, 0x262558, 0x14163C)
+        case .night: LinearGradient(0x1E2560, 0x11163E, 0x080A1F)
+        case .cloudy: LinearGradient(0x5B5C6E, 0x3A4152, 0x232936)
         }
     }
 
-    private func cloud(_ size: CGFloat, _ opacity: Double, _ x: CGFloat, _ y: CGFloat) -> some View {
-        Image(systemName: "cloud.fill").font(.system(size: size)).foregroundStyle(.white.opacity(opacity))
-            .offset(x: x, y: y)
-    }
-
-    private static let stars: [(x: CGFloat, y: CGFloat, size: CGFloat)] = [
-        (-138, 24, 2.2), (-112, 62, 1.4), (-96, 18, 1.3), (-82, 88, 2), (-61, 41, 1.5), (-34, 20, 2.4), (-22, 74, 1.3),
-        (6, 44, 1.6), (14, 98, 1.4), (30, 16, 1.4), (112, 90, 1.5), (124, 66, 2.0), (140, 78, 1.4), (-128, 102, 1.4),
-        (-48, 104, 1.5), (92, 14, 1.2),
-    ]
-
-    @ViewBuilder private var night: some View {
-        ForEach(Self.stars, id: \.x) { star in
-            Circle().fill(.white.opacity(star.size > 1.9 ? 0.95 : 0.6)).frame(width: star.size, height: star.size)
-                .offset(x: star.x, y: star.y)
-        }
-        Circle().fill(
-            RadialGradient(
-                colors: [Palette.Tone(0xD5DCFF).color(0.32), .clear], center: .center, startRadius: 12, endRadius: 80)
-        )
-        .frame(width: 160, height: 160).offset(x: 48, y: -26)
-        Image(systemName: "moon.fill").font(.system(size: 46))
-            .foregroundStyle(gradient([Palette.Tone(0xFFFFFF), Palette.Tone(0xCBD3F7)])).offset(x: 48, y: 30)
-    }
-
-    private var reflection: some View {
-        VStack(spacing: 7) {
-            ForEach(0..<3, id: \.self) { i in
-                Capsule().fill(Palette.Tone(0xFFF3D0).color(max(0, (sky == .day ? 0.55 : 0.25) - Double(i) * 0.045)))
-                    .frame(width: 120 - CGFloat(i * 9) + (i % 2 == 0 ? 0 : 22), height: 3)
+    @ViewBuilder private var weather: some View {
+        switch sky {
+        case .day:
+            Glow(color: Color(0xFFEBC0).opacity(0.85), radius: 130).offset(y: Self.horizon - 130)
+            Circle().fill(LinearGradient(0xFFFCEF, 0xFFD36E)).frame(width: 100, height: 100)
+                .offset(y: Self.horizon - 52)
+        case .night:
+            ForEach(Self.stars, id: \.x) { star in
+                Circle().fill(.white.opacity(star.size > 1.9 ? 0.95 : 0.6))
+                    .frame(width: star.size, height: star.size).offset(x: star.x, y: star.y)
+            }
+            Glow(color: Color(0xD5DCFF).opacity(0.4), radius: 84).offset(x: Self.moon, y: 48 - 84)
+            Image(systemName: "moon.fill").font(.system(size: 38)).foregroundStyle(LinearGradient(0xFFFFFF, 0xCBD3F7))
+                .offset(x: Self.moon, y: 28)
+        case .cloudy:
+            ForEach(Self.clouds, id: \.x) { cloud in
+                Ellipse().fill(.white.opacity(0.3)).frame(width: cloud.size, height: 34).blur(radius: 12)
+                    .offset(x: cloud.x, y: cloud.y)
             }
         }
-        .padding(.top, 14)
     }
 
-    /// The same drawing as the menu bar icon.
-    private var lighthouse: some View {
-        let lit = sky == .day
-        return Image(nsImage: MenuBarIcon.image(lit ? .on : .off, scale: 2.45)).renderingMode(.template)
-            .foregroundStyle(.white.opacity(lit ? 1 : 0.62))
-            .shadow(color: lit ? Palette.Tone(0xFFB84D).color(0.9) : .clear, radius: 7)
-    }
+    private typealias Spot = (x: CGFloat, y: CGFloat, size: CGFloat)
+    private static let stars: [Spot] = [
+        (-150, 22, 1.4), (-138, 78, 1.6), (-122, 100, 1.2), (-60, 20, 2.2), (-52, 70, 1.3), (-40, 44, 1.5),
+        (-28, 98, 1.3), (-14, 16, 1.4), (22, 26, 2.0), (36, 62, 1.3), (48, 92, 1.5), (62, 34, 1.4), (84, 70, 2.1),
+        (98, 20, 1.3), (112, 98, 1.3), (126, 58, 1.5), (150, 82, 1.9), (160, 62, 1.2),
+    ]
+    private static let clouds: [Spot] = [(-104, 10, 230), (84, 34, 210), (-70, 62, 250), (96, 90, 260)]
 
-    private var laptop: some View {
-        let lit = sky == .day
-        return VStack(spacing: 0) {
-            UnevenRoundedRectangle(topLeadingRadius: 6, topTrailingRadius: 6)
-                .fill(gradient([Palette.Tone(0xF6F7FB), Palette.Tone(0xBCC1CE)])).frame(width: 208, height: 7)
-            Rectangle().fill(Palette.Tone(lit ? 0xFFF1C4 : 0x3C4162).color).frame(width: 202, height: 1.6)
-            UnevenRoundedRectangle(bottomLeadingRadius: 8, bottomTrailingRadius: 8)
-                .fill(gradient([Palette.Tone(0xCDD1DC), Palette.Tone(0x868CA0)])).frame(width: 208, height: 8)
-                .overlay(alignment: .top) {
-                    UnevenRoundedRectangle(bottomLeadingRadius: 3, bottomTrailingRadius: 3)
-                        .fill(Palette.Tone(0x6C7186).color).frame(width: 32, height: 3)
-                }
+    /// Light on the water, under the sun or the moon.
+    private var glints: some View {
+        let night = sky == .night
+        return ZStack(alignment: .top) {
+            ForEach(Self.waves, id: \.y) { wave in
+                Capsule().fill(Color(night ? 0xDCE3FF : 0xFFF4D4).opacity(sky == .day ? 0.65 : 0.3))
+                    .frame(width: wave.size, height: 1.6).offset(x: wave.x, y: wave.y)
+            }
         }
-        .brightness(lit ? 0 : sky == .night ? -0.2 : -0.06)
-        .shadow(color: lit ? Palette.Tone(0xFFC76A).color(0.7) : .black.opacity(0.3), radius: 10, y: 3)
+        .scaleEffect(x: night ? 0.45 : 1).offset(x: night ? Self.moon : 0)
     }
+
+    private static let waves: [Spot] = [
+        (-62, 7, 34), (66, 8, 30), (0, 12, 84), (-44, 15, 22), (46, 16, 30), (-10, 19, 52), (28, 22, 24), (4, 25, 34),
+    ]
 }

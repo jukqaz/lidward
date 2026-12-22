@@ -50,10 +50,8 @@ extension UpdateController {
         waitReason = { _ in nil }
         precondition(buttonTitle == "업데이트 확인")
         precondition(note == nil)
-        for success in [Self.current, Self.updated(to: appVersion)] {
-            message = success
-            precondition(note == success)
-        }
+        message = Self.current
+        precondition(note == Self.current)
         var transitions = 0
         changed = { transitions += 1 }
         busy = true

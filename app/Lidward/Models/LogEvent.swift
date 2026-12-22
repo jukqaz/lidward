@@ -77,16 +77,15 @@ struct LogEvent: Equatable {
         case "sleep": return (.slept, tr("절전", "Went to sleep"))
         case "system_sleep": return (.woke, tr("깨어남", "Woke up"))
         case "thermal":
-            return message.hasPrefix("thermal stop cleared") ? nil : (.paused, tr("과열로 중지", "Paused: too hot"))
+            return message.hasPrefix("thermal stop cleared") ? nil : (.paused, SafetyStop.heat.title)
         case "battery_low":
-            return message.hasPrefix("battery is safe") ? nil : (.paused, tr("배터리 부족으로 중지", "Paused: low battery"))
-        case "closed_limit": return (.paused, tr("4시간이 지나 중지", "Paused after 4 hours"))
-        case "conflict": return (.trouble, tr("다른 앱이 꺼서 다시 켬", "Turned on again after another app"))
-        case "display_lost": return (.trouble, tr("화면 절전 방지 끊김", "Screen hold lost"))
-        case "settings_invalid": return (.trouble, tr("설정 읽기 실패", "Couldn’t read settings"))
-        case "action_failed": return (.trouble, tr("설정 실패", "Couldn’t apply a setting"))
+            return message.hasPrefix("battery is safe") ? nil : (.paused, SafetyStop.battery.title)
+        case "closed_limit": return (.paused, SafetyStop.time.title)
+        case "conflict": return (.trouble, tr("다른 앱이 꺼서 다시 켜짐", "Turned on again after another app"))
+        case "display_lost": return (.trouble, DaemonStatus.screenMayTurnOff)
+        case "settings_invalid": return (.trouble, DaemonStatus.settingsUnreadable)
+        case "action_failed": return (.trouble, tr("바꾸지 못함", "Couldn’t apply a change"))
         case "panic", "watchdog", "unclean_exit": return (.trouble, tr("갑자기 종료됨", "Stopped unexpectedly"))
-        case "io": return (.trouble, tr("기록 저장 실패", "Couldn’t save a record"))
         default: return (o["level"] as? String) == "ERROR" ? (.trouble, tr("오류", "Error")) : nil
         }
     }

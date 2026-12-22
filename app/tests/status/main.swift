@@ -31,7 +31,7 @@ for version in [nil, "", "broken", "1.2", "0.01.2", "0.5.1\n"] {
     let invalid = status { $0.version = version }
     check(
         "unreadable service version has a warning without a privileged action: \(String(describing: version))",
-        invalid.serviceVersionUnknown && invalid.title == "상태 확인 안 됨" && !invalid.canChoose
+        invalid.serviceVersionUnknown && invalid.title == "상태를 알 수 없음" && !invalid.canChoose
             && invalid.serviceAction == nil && invalid.updateWaitReason != nil)
 }
 for invalid in ["", "1.1", "-1.0.0", "+1.0.0", "v0.4.0", "01.0.0", "0..4.6", "1.1.1.dev"] {
@@ -57,7 +57,7 @@ check(
 let unknownOwner = status { $0.owned = nil }
 check(
     "missing ownership is not a confirmed external hold",
-    !unknownOwner.externalHold && unknownOwner.title == "상태 확인 안 됨")
+    !unknownOwner.externalHold && unknownOwner.title == "상태를 알 수 없음")
 let overheated = status {
     $0.phase = "thermal"
     $0.power = "unknown"
@@ -74,7 +74,7 @@ let pausing = status {
 }
 check(
     "the reason for a pause is known before the release is confirmed",
-    pausing.title == "끄는 중" && pausing.pause?.title == "배터리 부족" && pausing.pause?.note == "전원을 연결하면 다시 켜짐")
+    pausing.title == "끄는 중" && pausing.pause?.title == "배터리 부족으로 중지됨" && pausing.pause?.note == "전원을 연결하면 다시 켜짐")
 check(
     "a safety stop pauses only what the user chose",
     [(KeepMode.off, "AC"), (.auto, "battery")].allSatisfy { mode, power in
@@ -90,9 +90,9 @@ let releasing = status {
 }
 check("unconfirmed release", releasing.title == "끄는 중")
 let failedDisplay = status { $0.displayHeld = false }
-check("separate display failure", failedDisplay.holding && failedDisplay.title == "화면이 잠길 수 있음")
+check("separate display failure", failedDisplay.holding && failedDisplay.title == "화면이 꺼질 수 있음")
 let noPower = status { $0.power = "?" }
-check("unknown power is not battery", noPower.title == "상태 확인 안 됨")
+check("unknown power is not battery", noPower.title == "상태를 알 수 없음")
 let closed = status { $0.lidClosed = true }
 check("closed on AC with service and display holds", closed.updateWaitReason == nil && closed.serviceWaitReason == nil)
 for (thermal, percent, ok) in [
@@ -176,7 +176,7 @@ let pauses = LogEvent.read(
     ].joined(separator: "\n"))
 check(
     "a pause explains why it turned off, and only then",
-    pauses.events.map(\.title) == ["꺼짐", "켜짐", "배터리 부족으로 중지", "켜짐"])
+    pauses.events.map(\.title) == ["꺼짐", "켜짐", "배터리 부족으로 중지됨", "켜짐"])
 let folded = LogEvent.read([line("sleep", 7), line("sleep", 6), line("system_sleep", 8)].joined(separator: "\n"))
 check("going to sleep differs from waking", folded.events.map(\.title) == ["깨어남", "절전"])
 let tie = LogEvent.read([line("released", 2), line("holding", 2)].joined(separator: "\n"))

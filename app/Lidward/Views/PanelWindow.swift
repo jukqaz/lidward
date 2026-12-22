@@ -38,6 +38,7 @@ final class PanelWindow: NSPanel {
         level = .popUpMenu
         isOpaque = false
         backgroundColor = .clear
+        appearance = .lidward
         hasShadow = true
         isReleasedWhenClosed = false
         hidesOnDeactivate = false

@@ -47,7 +47,7 @@ import SwiftUI
         }
     }
 
-    /// On and off, for the README (docs/images).
+    /// On and off, for the README (docs/images, as JPEG).
     private struct Pair: View {
         var body: some View {
             HStack(spacing: 36) {
@@ -65,13 +65,13 @@ import SwiftUI
         return model
     }
 
-    private static func board(_ view: some View, _ look: NSAppearance.Name) -> NSWindow {
+    private static func board(_ view: some View) -> NSWindow {
         let host = NSHostingView(rootView: view)
         let window = Still(
             contentRect: NSRect(origin: .zero, size: host.fittingSize), styleMask: .borderless, backing: .buffered,
             defer: false)
         window.contentView = host
-        window.appearance = NSAppearance(named: look)
+        window.appearance = .lidward
         window.put()
         return window
     }
@@ -80,10 +80,8 @@ import SwiftUI
         for (korean, language) in [(true, "ko"), (false, "en")] {
             Language.korean = korean
             var windows: [(NSWindow, String)] = []
-            for (look, name) in [(NSAppearance.Name.aqua, "light"), (.darkAqua, "dark")] {
-                windows.append((board(Panels(), look), "panel-\(language)-\(name)"))
-            }
-            windows.append((board(Pair(), .aqua), "readme-\(language)"))
+            windows.append((board(Panels()), "panel-\(language)"))
+            windows.append((board(Pair()), "readme-\(language)"))
             let model = AppState()
             model.state = Samples.settings
             for (i, pane) in SettingsPane.allCases.enumerated() {
@@ -93,7 +91,7 @@ import SwiftUI
                 window.styleMask = [.titled, .closable]
                 window.toolbarStyle = .preference
                 window.title = pane.title
-                window.appearance = NSAppearance(named: pane == .screen ? .darkAqua : .aqua)
+                window.appearance = .lidward
                 window.put()
                 windows.append((window, "settings-\(language)-\(pane.rawValue)"))
             }

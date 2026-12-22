@@ -18,6 +18,7 @@ final class SettingsWindow: NSWindow, NSWindowDelegate {
             backing: .buffered, defer: true)
         contentViewController = tabs
         toolbarStyle = .preference
+        appearance = .lidward
         isReleasedWhenClosed = false
         collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         delegate = self
@@ -68,7 +69,7 @@ final class SettingsWindow: NSWindow, NSWindowDelegate {
                 host.title = pane.title
                 let item = NSTabViewItem(viewController: host)
                 item.label = pane.title
-                item.image = NSImage(systemSymbolName: pane.symbol, accessibilityDescription: nil)
+                item.image = pane.image
                 addTabViewItem(item)
             }
         }

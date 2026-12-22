@@ -40,10 +40,7 @@ final class UpdateController {
         if retryAfterRollback { return tr("\(pending.version) 다시 설치", "Reinstall \(pending.version)") }
         return automatic ? tr("다시 확인", "Check Again") : tr("\(pending.version) 설치", "Install \(pending.version)")
     }
-    private static var current: String { tr("최신 버전입니다", "Up to date") }
-    private static func updated(to version: String) -> String {
-        tr("\(version) 버전으로 업데이트했습니다", "Updated to \(version)")
-    }
+    private static var current: String { tr("최신 버전", "Up to date") }
 
     /// Shown under the version.
     var note: String? {
@@ -122,7 +119,7 @@ final class UpdateController {
         pending = nil
         retryAfterRollback = false
         guard let release, try release.available(after: appVersion) else {
-            message = release == nil ? tr("아직 공개된 버전이 없습니다", "Nothing released yet") : Self.current
+            message = Self.current
             return
         }
         if defaults.string(forKey: "blockedUpdate") == release.version {
@@ -182,7 +179,7 @@ final class UpdateController {
                     throw AppUpdate.Failure.restore
                 }
                 pending = nil
-                message = Self.updated(to: release.version)
+                message = Self.current
                 schedule(after: 86_400, for: release.version)
             } catch {
                 replacing = false

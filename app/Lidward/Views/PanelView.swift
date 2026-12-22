@@ -15,10 +15,8 @@ struct PanelView: View {
     static let radius: CGFloat = 26
 
     @ObservedObject var model: AppState
-    @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var still
     private var state: MenuSnapshot { model.state }
-    private var accent: Color { Palette.accent(scheme).color }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
@@ -39,15 +37,15 @@ struct PanelView: View {
                 .animation(still ? nil : .easeInOut(duration: 0.35), value: state.sky)
         }
         .clipShape(shape)
-        .overlay(shape.strokeBorder(.white.opacity(0.22), lineWidth: 0.5))
+        .overlay(shape.strokeBorder(.white.opacity(0.18), lineWidth: 0.5))
     }
 
     static let settings = { tr("설정", "Settings") }
     static let timer = { tr("잠깐 켜기", "Keep on for") }
-    static let keepAwake = { tr("절전 방지", "Keep awake") }
+    static let keepAwake = { tr("절전 방지", "Keep Awake") }
 
-    // The design check measures text with these same fonts.
-    static let title = NSFont.systemFont(ofSize: 15, weight: .bold)
+    // The panel tests measure text with these same fonts.
+    static let title = NSFont.systemFont(ofSize: 17, weight: .bold)
     static let note = NSFont.systemFont(ofSize: 12)
     static let chip = NSFont.systemFont(ofSize: 12, weight: .medium)
 
@@ -57,78 +55,71 @@ struct PanelView: View {
             header
             if state.serviceStep == nil {
                 modes
-                Divider()
                 timers
             }
         }
         .padding(Self.padding)
-        .tint(accent)
         .glassEffect(.regular, in: .rect(cornerRadius: Self.radius - Self.margin, style: .continuous))
         .padding(Self.margin)
     }
 
     private var header: some View {
         HStack(spacing: 10) {
-            badge
             VStack(alignment: .leading, spacing: 2) {
-                Text(state.status.title).font(Font(Self.title)).lineLimit(1)
+                HStack(spacing: 5) {
+                    // Setup is a next step, not a fault.
+                    if state.glyph == .alert, state.serviceStep == nil {
+                        Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 14))
+                            .foregroundStyle(Palette.alert)
+                    }
+                    Text(state.status.title).font(Font(Self.title)).lineLimit(1)
+                }
                 Text(state.note).font(Font(Self.note)).monospacedDigit()
                     .foregroundStyle(.primary.opacity(0.75)).lineLimit(1)
             }
             .accessibilityElement(children: .combine)
             Spacer(minLength: 0)
             if let step = state.serviceStep {
-                Button(step.title) { model.perform(.service) }
-                    .buttonStyle(.borderedProminent).controlSize(.large).disabled(!step.enabled)
+                Button {
+                    model.perform(.service)
+                } label: {
+                    Text(step.title).foregroundStyle(.black)
+                }
+                .buttonStyle(.borderedProminent).controlSize(.large).tint(Palette.sun).disabled(!step.enabled)
             }
         }
-    }
-
-    private var badge: some View {
-        // Setup is a next step, not a fault.
-        let glyph: MenuBarIcon.Glyph = state.serviceStep == nil ? state.glyph : .off
-        let fill: Color =
-            switch glyph {
-            case .on: accent
-            case .alert: Palette.alert(scheme).color
-            case .off: .primary.opacity(0.14)
-            }
-        return Image(nsImage: MenuBarIcon.image(glyph, scale: 1.25)).renderingMode(.template)
-            .foregroundStyle(glyph == .off ? Color.primary : .white).frame(width: 38, height: 38)
-            .background(Circle().fill(fill))
-            .accessibilityHidden(true)
+        .frame(height: 40)
     }
 
     private var modes: some View {
         let choice = Binding(get: { state.status.mode }, set: { model.perform(.mode($0)) })
+        // A running timer outranks the choice, which waits without colour.
+        let on = state.status.holding && state.pickedTimer == nil
         return Picker(Self.keepAwake(), selection: choice) {
             ForEach(KeepMode.allCases, id: \.self) { Text($0.title).help($0.help).tag($0) }
         }
         .pickerStyle(.segmented).labelsHidden().controlSize(.large).buttonSizing(.flexible)
+        .tint(on ? Palette.sun : Palette.plain)
         // On macOS 26 its own height is not always the same.
         .frame(height: 28)
-        // A running timer outranks the choice, which waits in grey.
-        .tint(state.pickedTimer == nil ? accent : Palette.waiting.color)
         .disabled(!state.canChoose)
     }
 
     private var timers: some View {
         HStack(spacing: 6) {
-            Text(Self.timer()).font(Font(Self.note))
-            Spacer(minLength: 0)
+            Text(Self.timer()).font(Font(Self.note)).fixedSize().padding(.trailing, 6)
             ForEach(MenuSnapshot.timers, id: \.self) { minutes in
                 let picked = minutes == state.pickedTimer
                 Button {
                     model.perform(.timer(picked ? nil : minutes))
                 } label: {
                     HStack(spacing: 4) {
-                        Text(MenuSnapshot.timerTitle(minutes)).font(Font(Self.chip))
+                        Text(MenuSnapshot.timerTitle(minutes)).font(Font(Self.chip)).fixedSize()
                         if picked { Image(systemName: "xmark").font(.system(size: 8, weight: .bold)) }
                     }
-                    .fixedSize()
-                    .foregroundStyle(picked ? .white : .primary)
-                    .padding(.horizontal, 9).frame(height: 24)
-                    .background(Capsule().fill(picked ? accent : .primary.opacity(0.1)))
+                    .foregroundStyle(picked ? .black : .primary)
+                    .frame(maxWidth: .infinity).frame(height: 26)
+                    .background(Capsule().fill(picked ? Palette.sun : .primary.opacity(0.09)))
                     .contentShape(Capsule())
                     .contentShape(.focusEffect, Capsule())
                 }

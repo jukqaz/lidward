@@ -25,12 +25,12 @@ enum FileVaultRestart {
         }
     }
 
+    static let effect = { tr("이번 한 번만 디스크 암호를 건너뜁니다.", "Skips the disk password, just this once.") }
+
     static func prompt() -> (NSAlert, NSSecureTextField) {
         let alert = Dialogs.make(
             tr("FileVault 재시동", "Restart with FileVault"),
-            tr(
-                "다음 한 번만 디스크 잠금이 자동으로 풀립니다.\n작업을 먼저 저장하세요.",
-                "The disk unlocks by itself, just this once.\nSave your work first."))
+            effect() + "\n" + tr("작업을 먼저 저장하세요.", "Save your work first."))
         let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 228, height: 22))
         field.placeholderString = tr("Mac 로그인 암호", "Mac login password")
         alert.accessoryView = field

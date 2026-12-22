@@ -24,7 +24,7 @@ enum PanelTests {
             panel()
             settings()
             dialogs()
-            if let folder = ProcessInfo.processInfo.environment["LIDWARD_RENDER"] { Pictures.save(to: folder) }
+            if CommandLine.arguments.count > 1 { Pictures.save(to: CommandLine.arguments[1]) }
         }
         exit(failed ? 1 : 0)
     }
@@ -41,13 +41,12 @@ enum PanelTests {
 
     static func hangul(_ text: String) -> Bool { text.unicodeScalars.contains { (0xAC00...0xD7A3).contains($0.value) } }
 
-    static func contrast(_ a: Palette.Tone, _ b: Palette.Tone) -> Double {
-        func luminance(_ c: Palette.Tone) -> Double {
-            func linear(_ v: Double) -> Double { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
-            return 0.2126 * linear(c.red) + 0.7152 * linear(c.green) + 0.0722 * linear(c.blue)
-        }
-        let (x, y) = (luminance(a), luminance(b))
-        return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+    /// Of black text on a colour.
+    static func contrast(_ color: Color) -> Double {
+        guard let c = NSColor(color).usingColorSpace(.sRGB) else { return 0 }
+        func linear(_ v: Double) -> Double { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+        let (r, g, b) = (linear(c.redComponent), linear(c.greenComponent), linear(c.blueComponent))
+        return (0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05) / 0.05
     }
 
     static func width(_ text: String, _ font: NSFont) -> CGFloat {
@@ -134,22 +133,17 @@ enum PanelTests {
     @MainActor static func looks() {
         let icons = MenuBarIcon.Glyph.allCases.map { MenuBarIcon.image($0) }
         let drawings = Set(icons.compactMap(\.tiffRepresentation))
-        let skies = MenuSnapshot.Sky.allCases.flatMap { sky in
-            [ColorScheme.light, .dark].map { scheme in
-                (Palette.above(sky, scheme) + Palette.below(sky, scheme)).map { "\($0)" }.joined()
-            }
-        }
+        let model = AppState()
+        let dark = [PanelWindow(model: model), SettingsWindow(model: model), Dialogs.sleeping().window]
+            .allSatisfy { $0.effectiveAppearance.name == .darkAqua }
         check(
             "appearance",
-            Set(skies).count == 6 && drawings.count == 3
+            dark && drawings.count == 3
                 && icons.allSatisfy { $0.isTemplate && $0.size == NSSize(width: 22, height: 18) },
-            "서로 다른 하늘 \(Set(skies).count)개 · 서로 다른 템플릿 등대 \(drawings.count)개")
+            "창 세 가지 모두 다크 · 서로 다른 템플릿 등대 \(drawings.count)개")
 
-        let white = Palette.Tone(0xFFFFFF)
-        let schemes: [ColorScheme] = [.light, .dark]
-        let text = ([Palette.waiting] + schemes.map(Palette.accent)).map { contrast(white, $0) }.min() ?? 0
-        let shape = schemes.map { contrast(white, Palette.alert($0)) }.min() ?? 0
-        check("contrast", text >= 4.5 && shape >= 3, String(format: "흰 글자 최저 %.2f∶1 · 흰 그림 최저 %.2f∶1", text, shape))
+        let text = min(contrast(Palette.sun), contrast(Palette.plain))
+        check("contrast", text >= 4.5, String(format: "강조색 위 검은 글자 최저 %.1f∶1", text))
 
         let stand = Stand { PanelView(model: $0) }
         // Each size with the first state that has it.
@@ -205,17 +199,17 @@ enum PanelTests {
             Samples.all.allSatisfy { item in
                 let s = item.state
                 let button = s.serviceStep.map { width($0.title, .systemFont(ofSize: 13)) + 38 } ?? 0
-                for text in [s.status.title, s.status.summary, s.note] {
-                    fit(text, text == s.status.title ? PanelView.title : PanelView.note, inner - 48 - button)
-                }
+                let mark: CGFloat = s.glyph == .alert && s.serviceStep == nil ? 22 : 0
+                fit(s.status.title, PanelView.title, inner - mark - button)
+                for text in [s.status.summary, s.note] { fit(text, PanelView.note, inner - button) }
                 return [s.status.title, s.status.summary, s.note].allSatisfy { hangul($0) == Language.korean }
             }
         }
         _ = inBoth {
             for mode in KeepMode.allCases { fit(mode.title, .systemFont(ofSize: 13, weight: .medium), inner / 3 - 16) }
-            let chips = MenuSnapshot.timers.map { width(MenuSnapshot.timerTitle($0), PanelView.chip) + 18 }
-            let used = width(PanelView.timer(), PanelView.note) + chips.reduce(0, +) + 6 * 5 + 12
-            if used > inner { tight.insert("timers \(Int(used))>\(Int(inner))") }
+            // Four equal buttons, with room for the cross in the picked one.
+            let chip = (inner - width(PanelView.timer(), PanelView.note) - 6 - 4 * 6) / 4
+            for minutes in MenuSnapshot.timers { fit(MenuSnapshot.timerTitle(minutes), PanelView.chip, chip - 14) }
             return true
         }
         check("fit", tight.isEmpty, tight.isEmpty ? "두 언어의 모든 상태에서 잘리는 문구 없음" : tight.sorted().joined(separator: " / "))
@@ -304,7 +298,7 @@ enum PanelTests {
 
     @MainActor static func settings() {
         let edge = SettingsView.width - 38
-        let all: [MenuCommand] = [.login, .notify, .automatic, .update, .restart, .quit]
+        let all: [MenuCommand] = [.update, .automatic, .login, .notify, .restart, .quit]
         let order = column(.general, edge, Samples.settings)
         func general(_ edit: (inout MenuSnapshot) -> Void) -> [MenuCommand] {
             column(.general, edge, Samples.snapshot(edit))
@@ -312,43 +306,45 @@ enum PanelTests {
         let blocked =
             general { $0.updateBusy = true } == [.login, .notify, .restart, .quit]
             && general { $0.updateReady = false } == [.login, .notify, .restart, .quit]
-            && general { $0.adminReady = false } == [.login, .notify, .automatic, .update, .quit]
+            && general { $0.adminReady = false } == [.update, .automatic, .login, .notify, .quit]
             && general { $0.busy = true }.isEmpty
         check("general", order == all && blocked, "단추 \(order.count)개가 제 명령을 보냄 · 업데이트 중, 지원 안 함, 작업 중에는 해당 단추만 차단")
 
-        // On the slider's track, away from the sample values.
+        // On the sliders' track, away from the sample values.
         let track = SettingsView.width - 150
-        let floor = column(.safety, track, Samples.settings)
-        let dim = column(.screen, track, Samples.settings)
-        let never = column(.screen, track, Samples.snapshot { $0.idleMinutes = 0 })
-        let none = column(.screen, track, Samples.snapshot { $0.brightnessAvailable = false })
-        var level: Int?
-        var darkest: Int?
-        if case .floor(let v)? = floor.first { level = v }
-        if case .idleFloor(let v)? = dim.first { darkest = v }
-        let range = [(level, MenuSnapshot.floors), (darkest, MenuSnapshot.idleFloors)].allSatisfy { value, allowed in
-            value.map { allowed.contains($0) && $0 % 5 == 0 } ?? false
+        let both = column(.awake, track, Samples.settings)
+        let never = column(.awake, track, Samples.snapshot { $0.idleMinutes = 0 })
+        let none = column(.awake, track, Samples.snapshot { $0.brightnessAvailable = false })
+        var levels: [Int] = []
+        if both.count == 2, case .idleFloor(let dim) = both[0], case .floor(let battery) = both[1] {
+            levels = [dim, battery]
+        }
+        let range = zip(levels, [MenuSnapshot.idleFloors, MenuSnapshot.floors]).allSatisfy { value, allowed in
+            allowed.contains(value) && value % 5 == 0
         }
         check(
-            "sliders", range && floor.count == 1 && dim.count == 1 && never.isEmpty && none.isEmpty,
-            "배터리 기준 \(level ?? -1)% · 최소 밝기 \(darkest ?? -1)% · 안 쓰거나 지원하지 않으면 차단")
+            "sliders", levels.count == 2 && range && never == [both[1]] && none == [both[1]],
+            "최소 밝기·배터리 기준 \(levels)% · 안 쓰거나 지원하지 않으면 밝기만 차단")
 
-        let shown = Stand { SettingsView(pane: .status, model: $0) }
         let event = LogEvent(date: .now, kind: .on, title: "켜짐")
-        let heights = [0, 3].map { n in
-            shown.show(
-                Samples.snapshot {
-                    $0.others = Array(repeating: "/usr/bin/caffeinate", count: n == 0 ? 0 : 1)
-                    $0.recent = .init(events: Array(repeating: event, count: n), complete: true)
-                }
-            ).height
+        let grows = [SettingsPane.awake, .activity].allSatisfy { pane in
+            let stand = Stand { SettingsView(pane: pane, model: $0) }
+            defer { stand.window.orderOut(nil) }
+            let heights = [0, 3].map { n in
+                stand.show(
+                    Samples.snapshot {
+                        $0.others = (0..<n).map { "/usr/bin/tool\($0)" }
+                        $0.recent = .init(events: Array(repeating: event, count: n), complete: true)
+                    }
+                ).height
+            }
+            return heights[0] < heights[1]
         }
-        shown.window.orderOut(nil)
         let raw = String(repeating: "X", count: 2000)
         let line = #"{"timestamp":"2026-01-01T03:04:05Z","event":"system_sleep","message":"\#(raw)"}"#
         check(
             "history",
-            heights[0] < heights[1] && LogEvent.read(line).events.map(\.title) == ["깨어남"],
+            grows && LogEvent.read(line).events.map(\.title) == ["깨어남"],
             "빈 목록과 채운 목록 구분 · 원문 숨김")
 
         let model = AppState()
