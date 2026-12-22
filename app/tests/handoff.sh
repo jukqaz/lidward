@@ -7,7 +7,7 @@ out=$(mktemp -d "${TMPDIR:-/tmp}/lidward-handoff.XXXXXXXX")
 # failure handling without exposing hooks in the shipping app.
 cat Lidward/Stores/UpdateController.swift tests/updates/handoff.swift > "$out/Handoff.swift"
 swiftc -swift-version 5 -parse-as-library Lidward/Services/AppUpdate.swift \
-  Lidward/Services/FileSwap.swift Lidward/Services/LidwardCLI.swift "$out/Handoff.swift" -o "$out/HandoffTest"
+  Lidward/Services/FileSwap.swift Lidward/Services/LidwardCLI.swift Lidward/Support/Language.swift "$out/Handoff.swift" -o "$out/HandoffTest"
 
 python3 -B - "$out" <<'PY'
 import pathlib, plistlib, shutil, subprocess, sys, time, uuid

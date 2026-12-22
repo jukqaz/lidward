@@ -3,7 +3,9 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let model = AppModel()
     private var item: NSStatusItem?
-    private lazy var controller = StatusMenu { [weak self] in self?.model.perform($0) }
+    private let content = PanelModel()
+    private lazy var panel = PanelWindow(model: content)
+    private lazy var menus = PanelMenus { [weak self] in self?.choose($0) }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         model.busy ? .terminateCancel : .terminateNow
@@ -23,16 +25,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func start(_ pending: BrightnessSession.Saved? = nil) {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         self.item = item
-        controller.onUpdate = { [weak self] in self?.model.refresh(force: true) }
-        controller.onVisibilityChange = { [weak self] in self?.model.menuVisibilityChanged($0) }
-        controller.onHistoryOpen = { [weak self] in self?.model.loadActivity() }
-        model.changed = { [weak self] state in
-            guard let self, self.controller.render(state) else { return }
-            self.item?.button?.image = MenuBarIcon.image(state.glyph)
-            self.item?.button?.toolTip = "\(state.title) · \(state.status.summary)"
+        content.perform = { [weak self] in self?.choose($0) }
+        content.open = { [weak self] list, anchor in
+            guard let menu = self?.menus.menu(list) else { return }
+            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: anchor)
         }
+        panel.onVisibilityChange = { [weak self] visible in
+            if visible { self?.model.refresh(force: true) }
+            self?.model.menuVisibilityChanged(visible)
+        }
+        menus.onHistoryOpen = { [weak self] in self?.model.loadActivity() }
+        item.button?.target = self
+        item.button?.action = #selector(toggle(_:))
+        item.button?.sendAction(on: [.leftMouseDown, .rightMouseDown])
+        model.changed = { [weak self] in self?.render($0) }
         model.start(inheriting: pending)
-        item.menu = controller.menu
+    }
+
+    private func render(_ state: MenuSnapshot) {
+        guard content.state != state || item?.button?.image == nil else { return }
+        content.state = state
+        menus.render(state)
+        item?.button?.image = MenuBarIcon.image(state.glyph)
+        item?.button?.toolTip = "\(state.status.title) · \(state.status.summary)"
+        item?.button?.setAccessibilityLabel("Lidward, \(state.status.title)")
+        if panel.isVisible { panel.place() }
+    }
+
+    @objc private func toggle(_ button: NSStatusBarButton) { panel.toggle(from: button) }
+
+    private func choose(_ command: MenuCommand) {
+        switch command {
+        // These stay in the panel. The rest open a window of their own.
+        case .power, .task, .timer, .floor, .idle, .login, .automatic: break
+        default: panel.dismiss()
+        }
+        model.perform(command)
     }
 }
 
@@ -44,7 +72,6 @@ enum Main {
         let app = NSApplication.shared
         if previous == nil && anotherInstanceIsRunning() { return }
         app.setActivationPolicy(.accessory)
-        app.appearance = NSAppearance(named: .darkAqua)
         let delegate = AppDelegate()
         app.delegate = delegate
         withExtendedLifetime(delegate) { app.run() }

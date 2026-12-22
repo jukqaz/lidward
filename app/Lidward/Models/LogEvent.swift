@@ -43,32 +43,42 @@ struct LogEvent: Equatable {
         let message = o["message"] as? String ?? ""
         switch event {
         case "power":
-            if message.hasSuffix("AC") { return "전원 연결됨" }
-            return message.hasSuffix("battery") ? "배터리로 전환" : "전원 확인 불가"
-        case "holding": return "잠자기 방지 요청"
-        case "released": return "잠자기 방지 해제"
-        case "sleep": return "Mac 잠자기 요청"
-        case "system_sleep": return "Mac이 잠자기에서 깨어남"
-        case "end_cancelled": return "잠자기 요청 취소"
-        case "thermal": return message.hasPrefix("thermal stop cleared") ? "발열 보호 해제" : "발열 보호 시작"
-        case "battery_low": return message.hasPrefix("battery is safe") ? "배터리 보호 해제" : "배터리 보호 시작"
-        case "display_lost": return "화면 유지 중단"
-        case "conflict": return "잠자기 설정 충돌"
-        case "flag_retry": return "잠자기 설정 재시도"
-        case "settings_invalid": return "서비스 설정 오류"
+            if message.hasSuffix("AC") { return tr("전원 연결됨", "Power connected") }
+            return message.hasSuffix("battery")
+                ? tr("배터리로 전환", "Switched to battery") : tr("전원 확인 불가", "Power state unknown")
+        case "holding": return tr("잠자기 방지 요청", "Asked to stay awake")
+        case "released": return tr("잠자기 방지 해제", "Sleep allowed")
+        case "sleep": return tr("Mac 잠자기 요청", "Asked Mac to sleep")
+        case "system_sleep": return tr("Mac이 잠자기에서 깨어남", "Mac woke from sleep")
+        case "end_cancelled": return tr("잠자기 요청 취소", "Sleep request cancelled")
+        case "thermal":
+            return message.hasPrefix("thermal stop cleared")
+                ? tr("발열 보호 해제", "Cooled down") : tr("발열 보호 시작", "Paused by heat")
+        case "battery_low":
+            return message.hasPrefix("battery is safe")
+                ? tr("배터리 보호 해제", "Battery recovered") : tr("배터리 보호 시작", "Paused by low battery")
+        case "closed_limit": return tr("덮개 닫힘 4시간 제한", "4-hour closed limit reached")
+        case "conditions": return tr("조건 변경", "Conditions changed")
+        case "task":
+            guard let name = o["name"] as? String, !name.isEmpty else { return tr("작업 끝남", "Task ended") }
+            return tr("작업 시작 · \(name.prefix(24))", "Task started · \(name.prefix(24))")
+        case "display_lost": return tr("화면 유지 중단", "Screen hold lost")
+        case "conflict": return tr("잠자기 설정 충돌", "Sleep setting conflict")
+        case "flag_retry": return tr("잠자기 설정 재시도", "Retried sleep setting")
+        case "settings_invalid": return tr("조건 설정 오류", "Conditions unreadable")
         case "action_failed":
             switch o["action"] as? String {
-            case "display_assertion": return "화면 유지 설정 실패"
-            case "pmset_sleepnow": return "잠자기 요청 실패"
-            case "pmset_disablesleep": return "잠자기 설정 실패"
-            default: return "전원 관리 요청 실패"
+            case "display_assertion": return tr("화면 유지 설정 실패", "Screen hold failed")
+            case "pmset_sleepnow": return tr("잠자기 요청 실패", "Sleep request failed")
+            case "pmset_disablesleep": return tr("잠자기 설정 실패", "Sleep setting failed")
+            default: return tr("전원 관리 요청 실패", "Power request failed")
             }
-        case "start": return "서비스 시작"
-        case "stop": return "서비스 종료"
-        case "panic", "watchdog", "unclean_exit": return "서비스 비정상 종료 감지"
-        case "io": return "기록 저장 실패"
-        case "recovered": return "서비스 오류 복구"
-        default: return (o["level"] as? String) == "ERROR" ? "서비스 오류" : nil
+        case "start": return tr("서비스 시작", "Service started")
+        case "stop": return tr("서비스 종료", "Service stopped")
+        case "panic", "watchdog", "unclean_exit": return tr("서비스 비정상 종료 감지", "Service stopped unexpectedly")
+        case "io": return tr("기록 저장 실패", "Couldn’t save a record")
+        case "recovered": return tr("서비스 오류 복구", "Service recovered")
+        default: return (o["level"] as? String) == "ERROR" ? tr("서비스 오류", "Service error") : nil
         }
     }
 }

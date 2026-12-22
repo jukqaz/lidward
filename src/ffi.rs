@@ -145,6 +145,18 @@ pub fn assertions_by_process() -> Option<AssertionsByProcess> {
     (rc == 0).then_some(all)
 }
 
+/// Processes holding assertions, to look up in the same dictionary.
+pub fn assertion_owners(all: &AssertionsByProcess) -> Vec<i32> {
+    let (keys, _) = all.get_keys_and_values();
+    keys.into_iter()
+        .filter_map(|key| {
+            // SAFETY: IOPMLib.h specifies CFNumber keys, and `all` outlives this borrowed reference.
+            let pid = unsafe { CFNumber::wrap_under_get_rule(key.cast()) };
+            pid.to_i32()
+        })
+        .collect()
+}
+
 /// Creates a power assertion and returns its ID, or the `IOReturn` code.
 pub fn assertion_create(kind: &CFString, name: &CFString) -> Result<u32, c_int> {
     let mut id = 0;
@@ -203,6 +215,28 @@ pub fn process_path(pid: libc::pid_t) -> Option<String> {
     // SAFETY: `cap` is the length of `buf`, so the path is written within it.
     let len = unsafe { libc::proc_pidpath(pid, buf.as_mut_ptr().cast(), cap) };
     text(&buf, len)
+}
+
+/// The process that started this one.
+pub fn parent_pid(pid: libc::pid_t) -> Option<libc::pid_t> {
+    let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::zeroed();
+    let size = c_int::try_from(size_of::<libc::proc_bsdinfo>()).ok()?;
+    // SAFETY: `info` is writable for `size` bytes, the length passed to the call.
+    let len = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            info.as_mut_ptr().cast(),
+            size,
+        )
+    };
+    if len != size {
+        return None;
+    }
+    // SAFETY: the call filled the whole struct, and every field is a plain integer.
+    let info = unsafe { info.assume_init() };
+    libc::pid_t::try_from(info.pbi_ppid).ok()
 }
 
 fn text(buf: &[u8], len: c_int) -> Option<String> {

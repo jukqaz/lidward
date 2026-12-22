@@ -17,6 +17,9 @@ battery-low, SleepDisabled None: battery-low: SleepDisabled is unreadable
 thermal, SleepDisabled Some(false): severe thermal pressure with the lid closed: released
 thermal, SleepDisabled Some(true): thermal: SleepDisabled=1 without an active hold
 thermal, SleepDisabled None: thermal: SleepDisabled is unreadable
+closed-limit, SleepDisabled Some(false): awake on battery with the lid closed for 4h 0m: released so the Mac can sleep
+closed-limit, SleepDisabled Some(true): closed-limit: SleepDisabled=1 without an active hold
+closed-limit, SleepDisabled None: closed-limit: SleepDisabled is unreadable
 off, SleepDisabled Some(false): off: sleep allowed
 off, SleepDisabled Some(true): off: SleepDisabled=1 without an active hold
 off, SleepDisabled None: off: SleepDisabled is unreadable
@@ -27,7 +30,9 @@ starting, SleepDisabled Some(false): starting
 starting, SleepDisabled Some(true): starting
 starting, SleepDisabled None: starting: SleepDisabled is unreadable
 battery-low, no reading: battery unreadable while discharging: sleep allowed
+holding for a task: holding (task: Claude Code): the Mac stays awake, even with the lid closed
 mode auto: automatic (external power)
-mode auto: automatic (triggers: ac, process:ffmpeg)
+mode auto: automatic (external power, running task)
+mode auto: automatic (no condition is on)
 mode on: on until changed
 mode off: off until changed

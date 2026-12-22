@@ -60,6 +60,8 @@ cat > "$out/Contents/Info.plist" <<EOF
 <dict>
   <key>CFBundleIdentifier</key><string>io.github.jukqaz.lidward.app</string>
   <key>CFBundleName</key><string>Lidward</string>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleLocalizations</key><array><string>en</string><string>ko</string></array>
   <key>CFBundleExecutable</key><string>Lidward</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>

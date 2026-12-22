@@ -39,11 +39,14 @@ enum LidwardCLI {
         exec(newest, ["logs", "-n", "300", "--json"])
     }
 
+    /// Writes the conditions file. Administrators need no password for it.
+    static func set(_ arguments: [String]) -> Result { exec(newest, ["set"] + arguments, timeout: 10) }
+
     static var newest: String { bundled ?? path }
 
     /// macOS shows its own admin password dialog; the app never sees the password.
     static func install() -> Result {
-        guard let cli = bundled else { return Result(ok: false, output: "앱 안에 lidward-cli가 없습니다.") }
+        guard let cli = bundled else { return Result(ok: false, output: "lidward-cli is missing from the app") }
         let path = "'" + cli.replacingOccurrences(of: "'", with: "'\\''") + "'"
         var r = exec(
             "/usr/bin/osascript",
@@ -51,7 +54,8 @@ enum LidwardCLI {
                 "-e", "on run argv",
                 "-e", "do shell script (item 1 of argv) with administrator privileges with prompt (item 2 of argv)",
                 "-e", "end run",
-                "\(path) install 2>&1", "Lidward 전원 서비스를 설치하거나 업데이트합니다.",
+                "\(path) install 2>&1",
+                tr("Lidward 전원 서비스를 설치하거나 업데이트합니다.", "Lidward wants to install or update its power service."),
             ], timeout: nil)
         r.cancelled = r.output.contains("(-128)")
         return r
@@ -77,7 +81,7 @@ enum LidwardCLI {
         do {
             try p.run()
         } catch {
-            return Result(ok: false, output: "실행하지 못했습니다: \(error.localizedDescription)")
+            return Result(ok: false, output: "couldn’t start: \(error.localizedDescription)")
         }
         // Bound both waits. A descendant can keep the pipe open after the
         // CLI exits, and a non-cooperative CLI can ignore SIGTERM.
@@ -103,7 +107,7 @@ enum LidwardCLI {
                     kill(p.processIdentifier, SIGKILL)
                 }
             }
-            return Result(ok: false, output: "\(t)초 안에 응답하지 않아 중단했습니다.", timedOut: true)
+            return Result(ok: false, output: "no answer within \(t) s", timedOut: true)
         }
         guard let text = String(data: data, encoding: .utf8) else {
             return Result(ok: false, output: String(decoding: data, as: UTF8.self))

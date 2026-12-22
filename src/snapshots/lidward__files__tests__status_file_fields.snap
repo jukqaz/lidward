@@ -18,6 +18,7 @@ expression: "serde_json::to_string_pretty(&s).unwrap()"
   "owned": true,
   "phase": "holding",
   "reason": "ac",
+  "task": null,
   "grace_remaining_s": null,
   "grace_seconds": 0,
   "mode": "auto",

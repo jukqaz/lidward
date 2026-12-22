@@ -10,7 +10,7 @@ import design
 class DesignScoreTests(unittest.TestCase):
     def test_incomplete_run(self):
         metrics = dict.fromkeys(design.AUTO, (True, "sample"))
-        metrics.pop("dark")
+        metrics.pop("appearance")
         metrics["contrast"] = (False, "failed")
         title, _ = design.report(metrics, [], "current")
         self.assertIn("70/100점 · 미확인 25점", title)

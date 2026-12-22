@@ -3,13 +3,16 @@ import AppKit
 enum FileVaultRestart {
     static func prompt() -> (NSAlert, NSSecureTextField) {
         let alert = NSAlert()
-        alert.messageText = "FileVault 재시동"
-        alert.informativeText = "먼저 작업을 저장하세요.\n관리자 권한과 FileVault를 확인한 뒤\n이번만 디스크 잠금을 자동으로 풉니다."
+        alert.messageText = tr("FileVault 재시동", "Restart with FileVault")
+        alert.informativeText = tr(
+            "먼저 작업을 저장하세요.\n관리자 권한과 FileVault를 확인한 뒤\n이번만 디스크 잠금을 자동으로 풉니다.",
+            "Save your work first.\nAfter checking your administrator rights,\nthe disk unlocks by itself just this once."
+        )
         let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 228, height: 22))
-        field.placeholderString = "Mac 로그인 암호"
+        field.placeholderString = tr("Mac 로그인 암호", "Mac login password")
         alert.accessoryView = field
-        let restart = alert.addButton(withTitle: "인증하고 지금 재시동")
-        let cancel = alert.addButton(withTitle: "취소")
+        let restart = alert.addButton(withTitle: tr("인증하고 지금 재시동", "Authenticate and Restart"))
+        let cancel = alert.addButton(withTitle: tr("취소", "Cancel"))
         alert.layout()
         restart.keyEquivalent = ""
         restart.isEnabled = false

@@ -1,47 +1,71 @@
 # Lidward
 
-전원에 연결한 MacBook을 덮고 원격으로 쓰는 무료 오픈소스 메뉴 막대 앱입니다. Apple Silicon과 macOS 26 이상에서 사용합니다. 원격 접속 앱은 따로 필요합니다.
+[한국어](README.ko.md)
 
-> **새 버전을 준비하고 있습니다.** 새 화면과 영어 지원을 만드는 중입니다. 아직 공개 릴리스는 없습니다.
+A free, open-source menu bar app that keeps a closed MacBook awake, so you can reach it remotely or let a job finish. For Apple Silicon and macOS 26 or later. You bring your own remote access app.
 
-**전원을 연결하면 잠자기를 막고 분리하면 즉시 해제합니다.** 덮개가 닫혀 있으면 조건을 다시 확인하고 잠자기를 요청합니다. 외장 화면이나 다른 앱이 잠자기를 막을 수 있으니 이동 전에 확인하세요.
+![Lidward on external power, and finishing a task on battery](docs/images/panel-en.png)
 
-## 설치와 업데이트
+> **A new version is on its way.** There is no public release yet. You can [build it yourself](CONTRIBUTING.md).
 
-1. [직접 빌드](CONTRIBUTING.md)한 `Lidward.app`을 `/Applications`에 복사해 엽니다. 로컬 서명 앱이며 Apple 공증은 받지 않았습니다. 손상 경고가 뜨면 설치를 멈추고 [Apple 안내](https://support.apple.com/ko-kr/102445)를 확인하세요.
-2. 메뉴에서 **전원 서비스 설치…** 또는 **전원 서비스 업데이트…**를 선택하고 macOS에서 관리자 승인을 합니다. 0.5.5 서비스는 같은 부팅 중에 재시작해도 발열·배터리 보호를 이어받습니다.
-3. **업데이트 확인…** 결과에서 앱과 서비스 버전을 확인합니다. **서비스 버전 다시 확인…**은 조회만 합니다.
+## When it stays on
 
-**0.5.3부터 덮개를 닫아도 업데이트됩니다.** 전원을 연결하고 Lidward가 잠자기 방지와 화면 유지를 맡고 있으면 됩니다. 밝기는 그대로 인계합니다. 방전 중이거나 상태가 불확실하면 기다립니다. 덮개를 닫은 채 서비스를 교체하려면 배터리가 20% 이상이고 발열 상태가 정상이어야 합니다.
+Turn on any of the three conditions. The Mac stays on while at least one is true, and its screen doesn't lock.
 
-- **자동 업데이트**는 매일 앱을 확인하고 설치합니다. 끄면 직접 확인하고 설치할 수 있습니다. GitHub 계정이나 별도 도구는 필요 없습니다. 이 저장소의 공개 릴리스를 받아 배포 서명을 확인한 뒤 교체합니다. 직접 빌드한 앱에는 검증 키가 없어 자동 업데이트가 꺼져 있습니다.
-- **0.5.2 이하**의 업데이트 기능은 덮개가 닫혀 있으면 교체를 보류합니다. 처음 한 번은 검증한 새 앱으로 수동 교체할 수 있습니다. 기존 데이터는 유지하세요.
-- 새 앱이 실행되지 않아 이전 앱으로 돌아오면 자동 재시도를 멈춥니다. **업데이트 확인… → 해당 버전 다시 설치…**가 보일 때만 같은 버전을 다시 설치할 수 있습니다.
+| Condition | Keeps your Mac on | On battery |
+|---|---|---|
+| **Power** | while a charger is connected. On by default. | Sleeps as soon as you unplug it. |
+| **Task** | while a command-line tool asks macOS to stay awake, such as Claude Code, Codex or anything started with `caffeinate -i`. Ends a minute after it stops asking. | Keeps going |
+| **Timer** | for 30 minutes to 8 hours | Keeps going |
 
-## 사용
+Apps such as music players, video calls and remote desktops ask macOS to stay awake all the time, so they don't count as tasks. Coding agents count only while they make that request. Some keep asking until you close the session, even when idle. Others never ask, for example when they run inside another app. For those, use the timer.
 
-덮개를 닫으면 내장 화면 밝기를 0%로 낮추고 열면 복원합니다. 처음부터 2% 이하면 그대로 둡니다. **밝기 0%여도 화면은 잠기지 않을 수 있습니다.** [전원과 화면 동작](docs/MACOS-POWER.md)
+Lidward lets the Mac sleep anyway when:
 
-| 메뉴 | 동작 |
+- the battery drops below 20% while draining. You can choose 10% to 50%, but not turn it off.
+- it stays hot for a minute with the lid closed. On battery the limit is one level lower, because a closed Mac may be in a bag.
+- it has been awake on battery with the lid closed for 4 hours. Open the lid or connect power to start over.
+
+An external display or another app can also keep a Mac awake. Check before you put it in a bag.
+
+## Install
+
+1. Copy `Lidward.app` to `/Applications` and open it. The app is not notarized by Apple yet. If macOS says it is damaged, stop and read [Apple's advice](https://support.apple.com/102445).
+2. Click the menu bar icon, choose **Install Power Service…** and enter an administrator password once.
+
+**Automatic Updates** checks once a day. Lidward downloads releases from this repository without an account and installs one only if its signature matches the key built into the app. Copies you build yourself have no key, so updates stay off.
+
+## Use
+
+Closing the lid dims the built-in screen to 0%, and opening it restores the brightness. **A dark screen is not a locked screen.**
+
+The clock icon shows recent activity. The gear has the rest:
+
+| Item | What it does |
 |---|---|
-| 미사용 시 밝기 낮추기 | 덮개를 열어 둔 채 입력이 없으면 밝기를 낮춥니다. 기본 5분이며 입력하면 복원합니다. |
-| 로그인 시 실행 | 로그인할 때 메뉴 앱을 엽니다. |
-| 최근 기록 | 주요 사건 5개와 로그 폴더를 엽니다. |
-| FileVault 재시동… | 작업을 저장한 뒤 관리자와 디스크 잠금 해제 권한이 있는 계정으로 인증합니다. 즉시 재시동하며 이번만 디스크 잠금이 자동으로 풀립니다. |
-| Lidward 종료 | 밝기 조절을 멈춥니다. 전원 서비스는 계속 실행됩니다. |
+| Dim When Idle | Dims the built-in screen while the lid is open and nobody uses the Mac. |
+| Battery Cutoff | The battery level at which the Mac may sleep. |
+| Restart with FileVault… | Restarts now and unlocks the disk by itself, just this once. |
+| Open at Login, Automatic Updates | Turn each on or off. |
+| Quit Lidward | Stops dimming the screen. The power service keeps running. |
 
-## 상태 확인
+The app follows your Mac's language: Korean, or English for everything else. To choose one just for Lidward, use System Settings › General › Language & Region › Applications.
+
+## Command line
 
 ```sh
-lidward status --json
+lidward status
+lidward set --task on --timer 3h --floor 30
 lidward doctor
-lidward logs --since 15m -n 300 --json
+lidward logs --since 15m
 ```
 
-**외부 설정으로 잠자기 방지 중**이면 다른 앱이나 사용자가 설정한 값이라 Lidward가 해제하지 않습니다. [실제 잠자기 확인](docs/FIELD-TESTS.ko.md#증거-확인)과 [상태 해석](docs/DESIGN.md#관찰과-복구)을 참고하세요.
+## Uninstall
 
-## 제거
+Connect power, open the lid and wait for the brightness to return. Quit the app, run `sudo lidward uninstall`, then move the app to the Trash. Logs stay in `/var/log/lidward`.
 
-현장에서 전원을 연결하고 덮개를 엽니다. 밝기가 돌아오면 메뉴 앱을 종료하고 `sudo lidward uninstall`을 실행합니다. 성공 후 앱을 휴지통으로 옮깁니다. 로그는 남습니다.
+---
 
-[개발과 배포](CONTRIBUTING.md) · [서비스 설계](docs/DESIGN.md) · [화면 규칙](docs/STYLE.md) · [실기기 검증](docs/FIELD-TESTS.ko.md) · [MIT](LICENSE-MIT) 또는 [Apache-2.0](LICENSE-APACHE)
+[Contributing](CONTRIBUTING.md) and the design documents are in Korean. Issues and pull requests in English are welcome. [Report a security problem privately](https://github.com/jukqaz/lidward/security/advisories/new).
+
+[MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE)

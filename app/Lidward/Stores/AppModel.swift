@@ -12,6 +12,8 @@ final class AppModel {
     private var loadingActivity = false
     private var working: MenuCommand?
     private var manualCheck = false
+    /// A choice the service hasn't reported back yet.
+    private var requested: (choice: Choice, deadline: ContinuousClock.Instant)?
     private var idleMinutes: Int {
         let minutes = defaults.object(forKey: "idleDimMinutes") as? Int ?? 5
         return MenuSnapshot.delays.contains(minutes) || minutes == 30 ? minutes : 5
@@ -37,14 +39,43 @@ final class AppModel {
     /// CLI calls run one at a time, in the order they were made.
     private let cli = DispatchQueue(label: "io.github.jukqaz.lidward.cli")
 
+    private struct Choice {
+        var conditions: [String]
+        var until: Date?
+        var floor: Int
+
+        init(_ s: DaemonStatus) { (conditions, until, floor) = (s.conditions, s.until, s.floor) }
+
+        func matches(_ s: DaemonStatus) -> Bool {
+            let gap = (until?.timeIntervalSince1970 ?? 0) - (s.until?.timeIntervalSince1970 ?? 0)
+            return Set(conditions) == Set(s.conditions) && floor == s.floor && abs(gap) < 10
+        }
+    }
+
+    /// Show a choice at once instead of a second later. The hold itself is
+    /// always reported by the service.
+    private var shown: DaemonStatus {
+        guard let requested else { return status }
+        if ContinuousClock.now >= requested.deadline || requested.choice.matches(status) {
+            self.requested = nil
+            return status
+        }
+        var s = status
+        (s.conditions, s.until, s.floor) = (requested.choice.conditions, requested.choice.until, requested.choice.floor)
+        return s
+    }
+
     private func publish(sample: Float? = nil) {
         guard live, let changed else { return }
+        let status = shown
         let level = menuVisible && onConsole ? (sample ?? brightness.read()) : nil
         let available = dimmer.ownsPanel || (level != nil && brightness.supported) || brightness.available
         changed(
             MenuSnapshot(
                 status: status, panel: dimmer.state, brightnessAvailable: available, measuredBrightness: level,
-                idleMinutes: idleMinutes, login: loginEnabled, automatic: updates.automatic,
+                idleMinutes: idleMinutes,
+                timerMinutes: status.until.map { max(1, Int(($0.timeIntervalSinceNow / 60).rounded(.up))) },
+                login: loginEnabled, automatic: updates.automatic,
                 updateReady: updates.ready, updateBusy: updates.busy, updateTitle: updates.buttonTitle,
                 updateNote: updates.appExplanation,
                 adminReady: updates.canRunAdminTools, serviceAvailable: LidwardCLI.bundled != nil, busy: busy,
@@ -67,7 +98,7 @@ final class AppModel {
         }
         updates.start { [weak self] recheck in
             guard let self, self.onConsole, !self.busy, NSApp.modalWindow == nil
-            else { return "진행 중인 작업을 기다리고 있습니다." }
+            else { return tr("진행 중인 작업을 기다리고 있습니다.", "Waiting for the current action.") }
             return self.updateWaitReason(recheck ? DaemonStatus.load() : self.status)
         }
         if !status.running || (status.lidClosed == false && pending == nil) {
@@ -203,7 +234,16 @@ final class AppModel {
             refresh(force: true)
             let versions = status.versionLabel(appVersion: appVersion)
             let note = status.serviceVersionUnknown ? DaemonStatus.versionHelp : status.serviceAction
-            Self.alert("전원 서비스 버전", [versions, note].compactMap { $0 }.joined(separator: "\n\n"))
+            Self.alert(
+                tr("전원 서비스 버전", "Power Service Version"), [versions, note].compactMap { $0 }.joined(separator: "\n\n"))
+        case .power(let on): choose(["--power", on ? "on" : "off"]) { $0.toggle("ac", on) }
+        case .task(let on): choose(["--task", on ? "on" : "off"]) { $0.toggle("task", on) }
+        case .timer(let minutes):
+            choose(["--timer", minutes.map { "\($0)m" } ?? "off"]) {
+                $0.toggle("timer", minutes != nil)
+                $0.until = minutes.map { Date().addingTimeInterval(Double($0) * 60) }
+            }
+        case .floor(let percent): choose(["--floor", "\(percent)"]) { $0.floor = percent }
         case .idle(let minutes):
             guard status.canSetIdleDimming, MenuSnapshot.delays.contains(minutes) || minutes == idleMinutes else {
                 return
@@ -227,7 +267,9 @@ final class AppModel {
             }
         case .logs:
             if !NSWorkspace.shared.open(URL(fileURLWithPath: logDir, isDirectory: true)) {
-                Self.alert("로그 폴더를 열지 못했습니다", "서비스 설치와 폴더 접근 권한을 확인하세요.")
+                Self.alert(
+                    tr("로그 폴더를 열지 못했습니다", "Couldn’t open the log folder"),
+                    tr("서비스 설치와 폴더 접근 권한을 확인하세요.", "Check that the service is installed and the folder is readable."))
             }
         case .restart: restart()
         case .quit: NSApp.terminate(nil)
@@ -236,7 +278,43 @@ final class AppModel {
     }
 
     private func showUpdateResult() {
-        Self.alert("Lidward 업데이트", "\(updates.message)\n\n\(status.versionLabel(appVersion: appVersion))")
+        Self.alert(
+            tr("Lidward 업데이트", "Lidward Update"), "\(updates.message)\n\n\(status.versionLabel(appVersion: appVersion))"
+        )
+    }
+
+    /// Save a condition through the CLI, off the main thread.
+    private func choose(_ arguments: [String], _ edit: (inout DaemonStatus) -> Void) {
+        var wanted = shown
+        guard wanted.canChoose else { return }
+        edit(&wanted)
+        // With the lid closed this Mac sleeps at once and drops a remote session.
+        if status.holding, status.lidClosed == true, !wanted.keepsAwake, !Self.confirmSleep() { return }
+        requested = (Choice(wanted), .now.advanced(by: .seconds(5)))
+        cli.async {
+            let r = LidwardCLI.set(arguments)
+            DispatchQueue.main.async {
+                self.refresh(force: true)
+                guard !r.ok else { return }
+                self.requested = nil
+                self.publish()
+                Self.alert(
+                    tr("조건을 바꾸지 못했습니다", "Couldn’t change the condition"),
+                    tr("이 Mac의 관리자 계정에서만 바꿀 수 있습니다.", "Only administrators of this Mac can change it."), log: r.output)
+            }
+        }
+    }
+
+    private static func confirmSleep() -> Bool {
+        NSApp.activate(ignoringOtherApps: true)
+        let a = NSAlert()
+        a.messageText = tr("이대로 바꾸면 Mac이 바로 잠듭니다", "Your Mac will sleep right away")
+        a.informativeText = tr(
+            "덮개가 닫혀 있고 Mac을 켜 둘 조건이 남지 않습니다. 원격으로 접속 중이면 연결이 끊깁니다.",
+            "The lid is closed and nothing else will keep it on. A remote session will disconnect.")
+        a.addButton(withTitle: tr("계속 켜 두기", "Keep On"))
+        a.addButton(withTitle: tr("바꾸고 잠자기", "Change and Sleep")).hasDestructiveAction = true
+        return a.runModal() == .alertSecondButtonReturn
     }
 
     private func toggleLogin() {
@@ -247,17 +325,25 @@ final class AppModel {
             } else {
                 if item.status != .requiresApproval { try item.register() }
                 if item.status == .requiresApproval {
-                    Self.alert("로그인 시 실행 승인 필요", "시스템 설정의 ‘로그인 항목 및 확장 프로그램’에서 Lidward를 허용하세요.")
+                    Self.alert(
+                        tr("로그인 시 실행 승인 필요", "Allow Lidward to open at login"),
+                        tr(
+                            "시스템 설정의 ‘로그인 항목 및 확장 프로그램’에서 Lidward를 허용하세요.",
+                            "Turn on Lidward in System Settings under Login Items & Extensions."))
                 }
             }
         } catch {
-            Self.alert("로그인 시 실행을 바꾸지 못했습니다", "시스템 설정에서 로그인 항목을 확인하세요.", log: error.localizedDescription)
+            Self.alert(
+                tr("로그인 시 실행을 바꾸지 못했습니다", "Couldn’t change Open at Login"),
+                tr("시스템 설정에서 로그인 항목을 확인하세요.", "Check Login Items in System Settings."),
+                log: error.localizedDescription)
         }
     }
 
     private func updateWaitReason(_ current: DaemonStatus, service: Bool = false) -> String? {
         if let reason = service ? current.serviceWaitReason : current.updateWaitReason { return reason }
-        return dimmer.canHandOff(lidClosed: current.lidClosed) ? nil : "화면 밝기 조절을 마칠 때까지 기다리고 있습니다."
+        return dimmer.canHandOff(lidClosed: current.lidClosed)
+            ? nil : tr("화면 밝기 조절을 마칠 때까지 기다리고 있습니다.", "Waiting for the screen brightness to settle.")
     }
 
     private func installService() {
@@ -276,9 +362,16 @@ final class AppModel {
                 self.refresh(force: true)
                 guard !r.cancelled else { return }
                 if !r.ok {
-                    Self.alert("서비스를 설치하지 못했습니다", "전원 연결과 잠자기 방지 상태를 확인한 뒤 관리자 권한으로 다시 시도하세요.", log: r.output)
+                    Self.alert(
+                        tr("서비스를 설치하지 못했습니다", "Couldn’t install the service"),
+                        tr(
+                            "전원 연결과 잠자기 방지 상태를 확인한 뒤 관리자 권한으로 다시 시도하세요.",
+                            "Connect power, check that your Mac isn’t kept awake by another app, and try again as an administrator."
+                        ), log: r.output)
                 } else if !self.status.running || self.status.needsServiceUpdate || self.status.serviceVersionUnknown {
-                    Self.alert("서비스 응답을 확인하고 있습니다", "잠시 후 메뉴 막대에서 상태를 확인하세요.")
+                    Self.alert(
+                        tr("서비스 응답을 확인하고 있습니다", "Waiting for the service"),
+                        tr("잠시 후 메뉴 막대에서 상태를 확인하세요.", "Check the menu bar again in a moment."))
                 }
             }
         }
@@ -300,14 +393,29 @@ final class AppModel {
                     guard let process = try FileVaultRestart.request() else { return }
                     let accepted = await Task.detached { FileVaultRestart.run(process) }.value
                     if !accepted && onConsole {
-                        Self.alert("재시동을 확인할 수 없습니다", "현재 계정의 관리자 권한과 FileVault 잠금 해제 권한, 로그인 암호를 확인하세요.")
+                        Self.alert(
+                            tr("재시동을 확인할 수 없습니다", "The restart wasn’t accepted"),
+                            tr(
+                                "현재 계정의 관리자 권한과 FileVault 잠금 해제 권한, 로그인 암호를 확인하세요.",
+                                "Check the password, and that this account is an administrator that can unlock FileVault."
+                            ))
                     }
                 } catch {
-                    Self.alert("재시동하지 않았습니다", "로그인 암호를 전달할 수 없습니다.")
+                    Self.alert(
+                        tr("재시동하지 않았습니다", "Your Mac didn’t restart"),
+                        tr("로그인 암호를 전달할 수 없습니다.", "The password couldn’t be used."))
                 }
-            case .off: Self.alert("FileVault가 꺼져 있습니다", "Apple 메뉴에서 일반 재시동을 사용할 수 있습니다.")
-            case .unsupported: Self.alert("이 Mac은 인증 재시동을 지원하지 않습니다", "Apple 메뉴에서 일반 재시동을 사용하세요.")
-            case .unavailable: Self.alert("FileVault 상태 확인 실패", "잠시 후 다시 시도하세요.")
+            case .off:
+                Self.alert(
+                    tr("FileVault가 꺼져 있습니다", "FileVault is off"),
+                    tr("Apple 메뉴에서 일반 재시동을 사용할 수 있습니다.", "Use Restart in the Apple menu."))
+            case .unsupported:
+                Self.alert(
+                    tr("이 Mac은 인증 재시동을 지원하지 않습니다", "This Mac can’t restart this way"),
+                    tr("Apple 메뉴에서 일반 재시동을 사용하세요.", "Use Restart in the Apple menu."))
+            case .unavailable:
+                Self.alert(
+                    tr("FileVault 상태 확인 실패", "Couldn’t check FileVault"), tr("잠시 후 다시 시도하세요.", "Try again shortly."))
             }
         }
     }
