@@ -199,6 +199,25 @@ check(
 
 // Idle dimming with the lid open
 check("idle 5 min with the lid open: dim", base { $0.inputIdle = 300 }, .dim(reason: "idle"))
+for (floor, level, dims) in [
+    (0.2, 0.5, true), (0.2, 0.22, true), (0.2, 0.21, false), (0.2, 0.2, false), (0.2, 0.1, false), (0, 0.03, true),
+    (0, 0.02, false), (0.5, 0.45, false),
+] as [(Float, Float, Bool)] {
+    check(
+        "idle at \(level) with a floor of \(floor)",
+        base {
+            $0.inputIdle = 300
+            $0.idleFloor = floor
+            $0.brightness = level
+        }, dims ? .dim(reason: "idle") : .none)
+    check(
+        "a closed lid ignores the floor of \(floor)",
+        base {
+            $0.lidClosed = true
+            $0.idleFloor = floor
+            $0.brightness = level
+        }, level > P.lit ? .dim(reason: "lid closed") : .none)
+}
 check("idle 4 min: nothing", base { $0.inputIdle = 240 }, .none)
 check(
     "idle dimming off: nothing",

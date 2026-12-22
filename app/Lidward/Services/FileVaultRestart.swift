@@ -1,17 +1,40 @@
 import AppKit
 
 enum FileVaultRestart {
+    /// Checks the Mac, asks for the password and restarts. Every way out
+    /// without a restart says why, except cancelling.
+    @MainActor static func begin() async {
+        let apple = tr("Apple 메뉴에서 재시동하세요.", "Use Restart in the Apple menu.")
+        let state = await Task.detached { FileVault.read() }.value
+        guard ScreenController.sessionOnConsole() else { return }
+        switch state {
+        case .off: Dialogs.tell(tr("FileVault가 꺼져 있습니다", "FileVault is off"), apple)
+        case .unsupported: Dialogs.tell(tr("지원하지 않는 Mac입니다", "This Mac doesn’t support it"), apple)
+        case .unavailable: Dialogs.stillChecking()
+        case .supported:
+            var accepted = false
+            do {
+                guard let process = try request() else { return }
+                accepted = await Task.detached { run(process) }.value
+            } catch {}
+            if !accepted && ScreenController.sessionOnConsole() {
+                Dialogs.tell(
+                    tr("재시동하지 못했습니다", "Couldn’t restart"),
+                    tr("로그인 암호와 관리자 권한을 확인하세요.", "Check the password and your administrator rights."))
+            }
+        }
+    }
+
+    static let effect = { tr("이번 한 번만 디스크 암호를 건너뜁니다.", "Skips the disk password, just this once.") }
+
     static func prompt() -> (NSAlert, NSSecureTextField) {
-        let alert = NSAlert()
-        alert.messageText = tr("FileVault 재시동", "Restart with FileVault")
-        alert.informativeText = tr(
-            "먼저 작업을 저장하세요.\n관리자 권한과 FileVault를 확인한 뒤\n이번만 디스크 잠금을 자동으로 풉니다.",
-            "Save your work first.\nAfter checking your administrator rights,\nthe disk unlocks by itself just this once."
-        )
+        let alert = Dialogs.make(
+            tr("FileVault 재시동", "Restart with FileVault"),
+            effect() + "\n" + tr("작업을 먼저 저장하세요.", "Save your work first."))
         let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 228, height: 22))
         field.placeholderString = tr("Mac 로그인 암호", "Mac login password")
         alert.accessoryView = field
-        let restart = alert.addButton(withTitle: tr("인증하고 지금 재시동", "Authenticate and Restart"))
+        let restart = alert.addButton(withTitle: tr("재시동", "Restart"))
         let cancel = alert.addButton(withTitle: tr("취소", "Cancel"))
         alert.layout()
         restart.keyEquivalent = ""
@@ -24,7 +47,7 @@ enum FileVaultRestart {
     }
 
     static func request() throws -> Process? {
-        guard AppModel.sessionOnConsole() else { return nil }
+        guard ScreenController.sessionOnConsole() else { return nil }
         let (alert, field) = prompt()
         let edit = NotificationCenter.default.addObserver(
             forName: NSControl.textDidChangeNotification, object: field, queue: .main
@@ -33,7 +56,9 @@ enum FileVaultRestart {
         }
         let deadline = ContinuousClock.now.advanced(by: .seconds(120))
         let timeout = Timer(timeInterval: 0.5, repeats: true) { _ in
-            if NSApp.modalWindow === alert.window && (ContinuousClock.now >= deadline || !AppModel.sessionOnConsole()) {
+            if NSApp.modalWindow === alert.window
+                && (ContinuousClock.now >= deadline || !ScreenController.sessionOnConsole())
+            {
                 NSApp.abortModal()
             }
         }
@@ -45,7 +70,8 @@ enum FileVaultRestart {
             field.stringValue = ""
         }
         NSApp.activate(ignoringOtherApps: true)
-        guard alert.runModal() == .alertFirstButtonReturn, ContinuousClock.now < deadline, AppModel.sessionOnConsole()
+        guard alert.runModal() == .alertFirstButtonReturn, ContinuousClock.now < deadline,
+            ScreenController.sessionOnConsole()
         else { return nil }
         return try prepare(user: NSUserName(), password: field.stringValue)
     }

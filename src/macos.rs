@@ -6,7 +6,6 @@ use crate::ffi;
 use crate::state::Power;
 use core_foundation::base::CFType;
 use core_foundation::boolean::CFBoolean;
-use core_foundation::dictionary::CFDictionary;
 use core_foundation::number::CFNumber;
 use core_foundation::string::CFString;
 use nix::errno::Errno;
@@ -14,6 +13,7 @@ use nix::fcntl::{fcntl, FcntlArg, FdFlag};
 use nix::poll::{poll, PollFd, PollFlags, PollTimeout};
 use nix::sys::event::{EvFlags, EventFilter, FilterFlag, KEvent, Kqueue};
 use nix::time::{clock_gettime, ClockId};
+use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::os::fd::AsFd;
 use std::os::raw::c_int;
@@ -282,6 +282,44 @@ pub fn battery() -> BatteryInfo {
     }
 }
 
+/// What the app shows about the Mac. No decision depends on these.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct Readings {
+    pub charging: Option<bool>,
+    /// Until the battery is empty, or full while charging.
+    pub minutes: Option<i64>,
+    /// Of the battery.
+    pub celsius: Option<i64>,
+    /// What the whole Mac uses.
+    pub watts: Option<i64>,
+    pub charger_watts: Option<i64>,
+}
+
+pub fn readings() -> Readings {
+    let get = |key: &str| registry_property("AppleSmartBattery", key);
+    let number =
+        |value: Option<CFType>, limit: i64| as_i64(&value?).filter(|n| (1..limit).contains(n));
+    let inside =
+        |holder: Option<CFType>, key: &str| ffi::dictionary_value(&holder?, &CFString::new(key));
+    // macOS 27 keeps the temperature in the pack.
+    let celsius = get("Temperature").or_else(|| {
+        inside(
+            registry_property("AppleSmartBatteryPack", "BatteryData"),
+            "Temperature",
+        )
+    });
+    Readings {
+        charging: get("IsCharging").and_then(|v| as_bool(&v)),
+        // 65535 is unknown.
+        minutes: number(get("TimeRemaining"), 65_535),
+        celsius: number(celsius, 10_000).map(|n| (n + 50) / 100),
+        watts: number(inside(get("PowerTelemetryData"), "SystemLoad"), 1_000_000)
+            .map(|n| (n + 500) / 1_000),
+        charger_watts: number(inside(get("AdapterDetails"), "Watts"), 1_000),
+    }
+}
+
 /// Darwin thermal pressure: 0 nominal, 1 moderate, 2 heavy, 3 trapping, 4 sleeping.
 pub fn thermal_pressure() -> Option<u64> {
     static TOKEN: Mutex<Option<c_int>> = Mutex::new(None);
@@ -291,19 +329,30 @@ pub fn thermal_pressure() -> Option<u64> {
     ffi::notify_state(token)
 }
 
-/// What people call the process: the outermost app bundle's name for anything
-/// inside a `.app`, otherwise the executable's file name.
-pub fn process_label(pid: u32) -> Option<String> {
+/// The outermost app bundle for anything inside a `.app`, otherwise the
+/// executable itself.
+pub fn process_app(pid: u32) -> Option<String> {
     let path = ffi::process_path(c_int::try_from(pid).ok()?)?;
-    Some(app_label(&path))
+    Some(app_path(&path).to_string())
 }
 
-pub fn app_label(path: &str) -> String {
-    path.split('/')
-        .find_map(|seg| seg.strip_suffix(".app"))
-        .or_else(|| path.rsplit('/').next())
+pub fn app_path(path: &str) -> &str {
+    path.find(".app/")
+        .and_then(|i| path.get(..i + ".app".len()))
         .unwrap_or(path)
-        .to_string()
+}
+
+/// What people call it: the name without its folder or `.app`.
+pub fn app_label(path: &str) -> &str {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name.strip_suffix(".app").unwrap_or(name)
+}
+
+/// Part of macOS, except its command-line tools and the apps people open.
+pub fn system_service(path: &str) -> bool {
+    ["/System/Library/", "/usr/libexec/", "/usr/sbin/", "/sbin/"]
+        .iter()
+        .any(|dir| path.starts_with(dir))
 }
 
 /// Identifies the current boot.
@@ -462,84 +511,6 @@ pub fn display_active(pid: u32) -> Option<bool> {
     Some(false)
 }
 
-/// Names people know for coding agents, whose executables often carry a
-/// version number or a platform suffix instead.
-fn agent(path: &str) -> Option<&'static str> {
-    let tool = path.rsplit('/').next().unwrap_or(path);
-    if tool == "claude" || path.contains("/share/claude/versions/") {
-        Some("Claude Code")
-    } else if tool == "codex" || tool.starts_with("codex-") {
-        Some("Codex")
-    } else {
-        None
-    }
-}
-
-/// A task is a command-line tool asking macOS to stay awake. Apps and system
-/// services ask all the time (music, calls, remote desktops), so they never
-/// count. `parent` names who started `caffeinate`.
-fn task_name(path: &str, parent: Option<&str>) -> Option<String> {
-    let in_app = |p: &str| p.contains(".app/") && !p.contains(".app/Contents/Developer/");
-    if let Some(name) = agent(path) {
-        return Some(name.into());
-    }
-    if path == "/usr/bin/caffeinate" {
-        return match parent {
-            Some(p) => agent(p).map_or_else(
-                || (!in_app(p)).then(|| "caffeinate".into()),
-                |name| Some(name.into()),
-            ),
-            None => Some("caffeinate".into()),
-        };
-    }
-    let system = [
-        "/System/",
-        "/Library/",
-        "/usr/libexec/",
-        "/usr/sbin/",
-        "/usr/bin/",
-        "/sbin/",
-    ];
-    if in_app(path) || system.iter().any(|dir| path.starts_with(dir)) {
-        return None;
-    }
-    let tool = path.rsplit('/').next().filter(|t| !t.is_empty())?;
-    (tool != "lidward" && tool != "lidward-cli").then(|| tool.into())
-}
-
-/// `None` when macOS can't list assertions, `Some(None)` when no task runs.
-pub fn running_task() -> Option<Option<String>> {
-    let all = ffi::assertions_by_process()?;
-    let key = CFString::new("AssertType");
-    let keeps_awake = |entry: &CFDictionary<CFString, CFType>| {
-        entry
-            .find(&key)
-            .and_then(|kind| kind.downcast::<CFString>())
-            .is_some_and(|kind| {
-                [
-                    "PreventUserIdleSystemSleep",
-                    "NoIdleSleepAssertion",
-                    "PreventSystemSleep",
-                ]
-                .iter()
-                .any(|k| kind == *k)
-            })
-    };
-    let mut names: Vec<String> = ffi::assertion_owners(&all)
-        .into_iter()
-        .filter(|pid| {
-            all.find(CFNumber::from(*pid))
-                .is_some_and(|list| list.iter().any(|entry| keeps_awake(&entry)))
-        })
-        .filter_map(|pid| {
-            let parent = ffi::parent_pid(pid).and_then(ffi::process_path);
-            task_name(&ffi::process_path(pid)?, parent.as_deref())
-        })
-        .collect();
-    names.sort();
-    Some(names.into_iter().next())
-}
-
 /// Released on drop or when the daemon or installer exits.
 pub struct DisplayAssertion {
     id: Option<u32>,
@@ -676,76 +647,6 @@ mod tests {
             "{:?}",
             t.elapsed()
         );
-    }
-
-    #[test]
-    fn only_command_line_tools_count_as_tasks() {
-        let shell = Some("/bin/zsh");
-        for (path, parent, name) in [
-            ("/usr/bin/caffeinate", shell, Some("caffeinate")),
-            ("/usr/bin/caffeinate", None, Some("caffeinate")),
-            (
-                "/usr/bin/caffeinate",
-                Some("/Users/me/.local/share/claude/versions/2.1.9"),
-                Some("Claude Code"),
-            ),
-            (
-                "/usr/bin/caffeinate",
-                Some("/Users/me/.local/bin/claude"),
-                Some("Claude Code"),
-            ),
-            // An app that keeps the Mac awake for its own reasons.
-            (
-                "/usr/bin/caffeinate",
-                Some("/Applications/Awake.app/Contents/MacOS/Awake"),
-                None,
-            ),
-            ("/opt/homebrew/bin/codex", shell, Some("Codex")),
-            (
-                "/opt/codex-darwin-arm64/codex-aarch64-apple-darwin",
-                shell,
-                Some("Codex"),
-            ),
-            ("/opt/homebrew/bin/ffmpeg", shell, Some("ffmpeg")),
-            (
-                "/Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild",
-                shell,
-                Some("xcodebuild"),
-            ),
-            ("/Applications/Remote.app/Contents/MacOS/Remote", None, None),
-            (
-                "/System/Library/CoreServices/powerd.bundle/powerd",
-                None,
-                None,
-            ),
-            ("/usr/libexec/sharingd", None, None),
-            ("/usr/sbin/coreaudiod", None, None),
-            ("/Library/PrivilegedHelperTools/helper", None, None),
-            ("/usr/local/libexec/lidward", None, None),
-            ("/", None, None),
-        ] {
-            assert_eq!(
-                task_name(path, parent).as_deref(),
-                name,
-                "{path} {parent:?}"
-            );
-        }
-    }
-
-    #[test]
-    #[ignore = "creates a real power assertion on this Mac"]
-    fn a_running_caffeinate_is_a_task() {
-        let mut child = Command::new("/usr/bin/caffeinate")
-            .args(["-i", "-t", "20"])
-            .spawn()
-            .unwrap();
-        let found = (0..50).any(|_| {
-            std::thread::sleep(Duration::from_millis(100));
-            running_task().flatten().is_some()
-        });
-        let _ = child.kill();
-        let _ = child.wait();
-        assert!(found);
     }
 
     /// Holds a real display assertion for a moment on this Mac.

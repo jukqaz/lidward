@@ -1,5 +1,5 @@
-//! Pure automatic policy. Only a confirmed supply and a condition the user
-//! switched on can start a hold, and heat, battery and time limits end it.
+//! Pure automatic policy. Only a confirmed supply and a hold the user
+//! asked for can start one, and heat, battery and time limits end it.
 //! All deadlines use the continuous monotonic clock supplied by the daemon.
 
 use crate::conditions::Reasons;
@@ -23,9 +23,9 @@ pub const BATTERY_FLOOR: u8 = 20;
 /// A low battery clears once the Mac charges again or reads this many points
 /// above the floor, so a reading hovering at the floor can't flap.
 pub const FLOOR_HYSTERESIS: u8 = 5;
-/// A task or timer may keep a closed Mac awake on battery for this long in
-/// total. Opening the lid or connecting power starts over.
-pub const CLOSED_BATTERY_MS: u64 = 4 * 3_600_000;
+/// Unless chosen otherwise, a hold may keep a closed Mac awake on battery for
+/// this long in total. Opening the lid or connecting power starts over.
+pub const CLOSED_HOURS: u8 = 4;
 /// One stray reading in a bag must not start that count over.
 pub const CLOSED_RESET_MS: u64 = 5_000;
 /// Longer steps between samples are a stall or a sleep, not time spent awake.
@@ -69,7 +69,9 @@ pub struct Inputs {
     pub battery: Battery,
     /// Protect below this charge while discharging.
     pub battery_floor: u8,
-    /// Conditions the user switched on that are true right now.
+    /// Let go after this long awake on battery with the lid closed.
+    pub closed_hours: u8,
+    /// What the user asked for, as of now.
     pub reasons: Reasons,
     /// Thermal pressure has stayed high long enough to count (caller debounces).
     pub hot: bool,
@@ -282,7 +284,8 @@ impl Memory {
             let spent = i.now_ms.saturating_sub(last).min(SAMPLE_MAX_MS);
             self.closed_ms = self.closed_ms.saturating_add(spent);
         }
-        !std::mem::replace(&mut self.limit, self.closed_ms >= CLOSED_BATTERY_MS) && self.limit
+        let limit = u64::from(i.closed_hours) * 3_600_000;
+        !std::mem::replace(&mut self.limit, self.closed_ms >= limit) && self.limit
     }
 
     fn missing_reading(&mut self) {
@@ -555,6 +558,7 @@ fn write_flag(m: &mut Memory, i: &Inputs, s: &mut Step, on: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::conditions::Mode;
 
     fn inp(now_s: u64, power: Power, lid: bool, sd: bool) -> Inputs {
         Inputs {
@@ -568,10 +572,8 @@ mod tests {
                 discharging: power == Power::Battery,
             },
             battery_floor: BATTERY_FLOOR,
-            reasons: Reasons {
-                power: true,
-                ..Reasons::default()
-            },
+            closed_hours: CLOSED_HOURS,
+            reasons: Reasons::default(),
             hot: false,
             slept: false,
         }
@@ -585,13 +587,18 @@ mod tests {
         }
     }
 
-    fn on(task: bool, timer: bool) -> Reasons {
-        Reasons {
-            power: true,
-            task,
-            timer,
-        }
-    }
+    const OFF: Reasons = Reasons {
+        mode: Mode::Off,
+        timer: false,
+    };
+    const ALWAYS: Reasons = Reasons {
+        mode: Mode::On,
+        timer: false,
+    };
+    const TIMER: Reasons = Reasons {
+        mode: Mode::Auto,
+        timer: true,
+    };
 
     /// The write and the macOS acknowledgement are separate ticks. Keep the
     /// ordered effects together for the behavior checks below.
@@ -1469,32 +1476,51 @@ mod tests {
     }
 
     #[test]
-    fn a_task_or_timer_survives_unplugging_and_its_end_puts_a_closed_mac_to_sleep() {
-        for reasons in [on(true, false), on(false, true), on(true, true)] {
+    fn a_chosen_hold_survives_unplugging_and_its_end_puts_a_closed_mac_to_sleep() {
+        for (reasons, reason, end) in [
+            (ALWAYS, "on", Reasons::default()),
+            (ALWAYS, "on", OFF),
+            (TIMER, "timer", Reasons::default()),
+        ] {
             let mut m = owned();
-            let mut i = inp(0, Power::Ac, true, true);
-            i.reasons = reasons;
-            step(&mut m, &i);
-            assert_eq!(m.reason, Some("ac"));
-            let mut i = inp(1, Power::Battery, true, true);
-            i.reasons = reasons;
-            let s = step(&mut m, &i);
-            assert_eq!(s.phase, Phase::Holding);
-            assert_eq!(s.display_hold, Some(true));
-            assert!(s.actions.is_empty());
-            assert_eq!(m.reason, Some(if reasons.task { "task" } else { "timer" }));
-            let s = release_with_ack(&mut m, &inp(60, Power::Battery, true, true));
+            for (t, power) in [(0, Power::Ac), (1, Power::Battery)] {
+                let mut i = inp(t, power, true, true);
+                i.reasons = reasons;
+                let s = step(&mut m, &i);
+                assert_eq!((s.phase, s.display_hold), (Phase::Holding, Some(true)));
+                assert!(!s.actions.contains(&Action::SetSleepDisabled(false)));
+                assert_eq!(m.reason, Some(reason));
+            }
+            let mut i = inp(60, Power::Battery, true, true);
+            i.reasons = end;
+            let s = release_with_ack(&mut m, &i);
             assert_eq!(s.phase, Phase::Released);
             assert_eq!(s.actions.last(), Some(&Action::SleepNow));
         }
     }
 
     #[test]
-    fn switching_every_condition_off_releases_on_power_too() {
+    fn a_timer_that_ends_on_power_hands_over_without_a_gap() {
+        let mut m = owned();
+        let mut i = inp(0, Power::Ac, true, true);
+        i.reasons = TIMER;
+        step(&mut m, &i);
+        assert_eq!(m.reason, Some("timer"));
+        let s = step(&mut m, &inp(1, Power::Ac, true, true));
+        assert_eq!((s.phase, m.reason), (Phase::Holding, Some("ac")));
+        assert!(s.actions.is_empty() && s.events.is_empty(), "{s:?}");
+        // With the lasting choice off, the same end releases.
+        i.reasons = OFF;
+        i.now_ms = 2_000;
+        assert_eq!(release_with_ack(&mut m, &i).phase, Phase::Released);
+    }
+
+    #[test]
+    fn switching_off_releases_on_power_too() {
         let mut m = owned();
         step(&mut m, &inp(0, Power::Ac, false, true));
         let mut i = inp(1, Power::Ac, false, true);
-        i.reasons = Reasons::default();
+        i.reasons = OFF;
         let s = release_with_ack(&mut m, &i);
         assert_eq!(s.phase, Phase::Released);
         assert_eq!(s.display_hold, Some(false));
@@ -1505,11 +1531,14 @@ mod tests {
     }
 
     #[test]
-    fn protection_outranks_every_condition() {
+    fn protection_outranks_every_choice() {
         for (percent, hot, phase) in [(19, false, Phase::BatteryLow), (80, true, Phase::Hot)] {
             let mut m = owned();
             let mut i = inp(0, Power::Battery, true, true);
-            i.reasons = on(true, true);
+            i.reasons = Reasons {
+                timer: true,
+                ..ALWAYS
+            };
             assert_eq!(step(&mut m, &i).phase, Phase::Holding);
             i.now_ms = 1_000;
             i.battery.percent = Some(percent);
@@ -1524,7 +1553,7 @@ mod tests {
     fn the_chosen_floor_moves_both_the_stop_and_the_recovery() {
         let mut m = Memory::default();
         let mut i = inp(0, Power::Battery, false, false);
-        i.reasons = on(false, true);
+        i.reasons = TIMER;
         i.battery_floor = 50;
         for (percent, low) in [(50, false), (49, true), (54, true), (55, false)] {
             i.now_ms += 1_000;
@@ -1537,12 +1566,14 @@ mod tests {
         }
     }
 
-    /// Samples a task on battery with the lid closed every five seconds.
+    const FOUR_HOURS_MS: u64 = 4 * 3_600_000;
+
+    /// Samples a hold on battery with the lid closed every five seconds.
     fn closed_for(m: &mut Memory, from_s: u64, seconds: u64) -> Vec<Event> {
         let mut events = Vec::new();
         for t in (from_s..from_s + seconds).step_by(5) {
             let mut i = inp(t, Power::Battery, true, m.owned);
-            i.reasons = on(true, false);
+            i.reasons = ALWAYS;
             events.extend(step(m, &i).events);
         }
         events
@@ -1550,14 +1581,14 @@ mod tests {
 
     #[test]
     fn a_closed_mac_on_battery_stops_after_four_hours_until_opened_or_plugged_in() {
-        let limit = CLOSED_BATTERY_MS / 1_000;
+        let limit = 4 * 3_600;
         for reopen in [true, false] {
             let mut m = owned();
             let early = closed_for(&mut m, 0, limit - 60);
             assert!(!early.contains(&Event::ClosedLimit) && m.holding);
             // A sleep in between is not time spent awake.
             let mut woke = inp(limit * 3, Power::Battery, true, true);
-            woke.reasons = on(true, false);
+            woke.reasons = ALWAYS;
             woke.slept = true;
             assert_eq!(step(&mut m, &woke).phase, Phase::Holding);
             let late = closed_for(&mut m, limit * 3 + 5, 120);
@@ -1567,7 +1598,7 @@ mod tests {
             assert!(!m.holding);
             let supply = if reopen { Power::Battery } else { Power::Ac };
             let mut i = inp(limit * 4, supply, !reopen, false);
-            i.reasons = on(true, false);
+            i.reasons = ALWAYS;
             // Power allows a hold at once. An open lid has to stay open.
             let first = step(&mut m, &i).phase;
             assert_eq!(first == Phase::Holding, !reopen, "{first:?}");
@@ -1579,17 +1610,33 @@ mod tests {
     }
 
     #[test]
+    fn the_chosen_limit_applies_at_once() {
+        let mut m = owned();
+        m.closed_ms = FOUR_HOURS_MS - 1_000;
+        for (hours, phase) in [
+            (8, Phase::Holding),
+            (1, Phase::ClosedLimit),
+            (8, Phase::Holding),
+        ] {
+            let mut i = inp(10, Power::Battery, true, m.owned);
+            i.reasons = ALWAYS;
+            i.closed_hours = hours;
+            assert_eq!(step(&mut m, &i).phase, phase, "{hours}");
+        }
+    }
+
+    #[test]
     fn a_stray_reading_does_not_restart_the_closed_count() {
         for (power, closed) in [(Power::Battery, false), (Power::Ac, true)] {
-            for spent in [CLOSED_BATTERY_MS / 2, CLOSED_BATTERY_MS] {
+            for (spent, over) in [(FOUR_HOURS_MS / 2, false), (FOUR_HOURS_MS, true)] {
                 let mut m = owned();
                 closed_for(&mut m, 0, 10);
                 m.closed_ms = spent;
                 closed_for(&mut m, 10, 10);
                 let limit = m.limit;
-                assert_eq!(limit, spent == CLOSED_BATTERY_MS);
+                assert_eq!(limit, over);
                 let mut i = inp(20, power, closed, m.owned);
-                i.reasons = on(true, false);
+                i.reasons = ALWAYS;
                 step(&mut m, &i);
                 closed_for(&mut m, 21, 10);
                 assert!(m.closed_ms >= spent && m.limit == limit);
@@ -1606,9 +1653,9 @@ mod tests {
         assert!(spent > 500_000);
         for t in 600..1_200 {
             let mut i = inp(t, Power::Unknown, true, true);
-            i.reasons = on(true, false);
+            i.reasons = ALWAYS;
             step(&mut m, &i);
-            assert_eq!(m.reason, Some("task"));
+            assert_eq!(m.reason, Some("on"));
         }
         assert_eq!(m.closed_ms, spent);
     }

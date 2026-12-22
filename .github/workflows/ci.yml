@@ -63,17 +63,13 @@ jobs:
         run: |
           sh app/build.sh
           codesign --verify --deep --strict app/build/Lidward.app
-      - name: Power simulations, app tests and design checks
+      - name: Power simulations, app tests and the real windows
         shell: bash
         run: |
           python3 -B scripts/field-sim.py app/build/Lidward.app/Contents/MacOS/lidward-cli &
           simulation=$!
-          # The dev build scores both renders and native menu interactions.
-          sh app/build.sh --dev &
-          appearance=$!
+          sh app/tests/run.sh --panel &
+          windows=$!
           sh app/tests/run.sh
           wait "$simulation"
-          wait "$appearance"
-      - name: Summarize design checks
-        if: always() && hashFiles('app/build/dev/design-score.md') != ''
-        run: cat app/build/dev/design-score.md >> "$GITHUB_STEP_SUMMARY"
+          wait "$windows"

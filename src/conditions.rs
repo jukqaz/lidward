@@ -1,52 +1,110 @@
-//! When to stay awake. The app and `lidward set` write one small file; the
-//! daemon only reads it. A missing file means external power only, and no
-//! value can turn off the battery, heat or closed-lid limits.
+//! When to stay awake: one lasting choice, and a timer that outranks it for a
+//! while. The app and `lidward set` write one small file; the daemon only
+//! reads it and never changes the choice. A missing file means automatic, and
+//! no value can turn off the battery, heat or closed-lid limits.
 
 use crate::files;
-use crate::state::{Power, BATTERY_FLOOR};
+use crate::state::{Power, BATTERY_FLOOR, CLOSED_HOURS};
 use serde::{Deserialize, Serialize};
 use std::io;
 use std::ops::RangeInclusive;
 
 pub const FLOORS: RangeInclusive<u8> = 10..=50;
+pub const CLOSED_LIMITS: RangeInclusive<u8> = 1..=12;
 /// Also bounds a timer after the wall clock is set back.
 pub const TIMER_MAX_S: i64 = 24 * 3600;
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(default, deny_unknown_fields)]
-pub struct Conditions {
-    /// While external power is connected.
-    pub power: bool,
-    /// While a command-line tool asks macOS to stay awake.
-    pub task: bool,
-    /// Until this wall-clock second.
-    pub until: Option<i64>,
-    pub battery_floor: u8,
+/// The lasting choice. Only the user changes it.
+#[derive(Serialize, Deserialize, clap::ValueEnum, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    /// Sleep as usual
+    Off,
+    /// Stay awake while external power is connected
+    #[default]
+    Auto,
+    /// Stay awake on battery too
+    On,
 }
 
-impl Default for Conditions {
+impl Mode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Mode::Off => "off",
+            Mode::Auto => "auto",
+            Mode::On => "on",
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(from = "Saved")]
+pub struct Conditions {
+    pub mode: Mode,
+    /// Stay awake until this wall-clock second, whatever the mode.
+    pub until: Option<i64>,
+    pub battery_floor: u8,
+    /// How long a closed Mac may stay awake on battery.
+    pub closed_hours: u8,
+}
+
+/// The file as written by this version or by 0.6, which had one switch for
+/// external power instead of a mode, and one for running tasks.
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Saved {
+    mode: Option<Mode>,
+    power: bool,
+    /// Accepted from 0.6 and ignored.
+    task: bool,
+    until: Option<i64>,
+    battery_floor: u8,
+    closed_hours: u8,
+}
+
+impl Default for Saved {
     fn default() -> Self {
-        Conditions {
+        Saved {
+            mode: None,
             power: true,
             task: false,
             until: None,
             battery_floor: BATTERY_FLOOR,
+            closed_hours: CLOSED_HOURS,
         }
+    }
+}
+
+impl From<Saved> for Conditions {
+    fn from(s: Saved) -> Self {
+        let previous = if s.power { Mode::Auto } else { Mode::Off };
+        Conditions {
+            mode: s.mode.unwrap_or(previous),
+            until: s.until,
+            battery_floor: s.battery_floor,
+            closed_hours: s.closed_hours,
+        }
+    }
+}
+
+impl Default for Conditions {
+    fn default() -> Self {
+        Saved::default().into()
     }
 }
 
 impl Conditions {
     pub fn parse(text: &str) -> Result<Self, String> {
         let c: Conditions = serde_json::from_str(text).map_err(|e| e.to_string())?;
-        if FLOORS.contains(&c.battery_floor) {
-            Ok(c)
-        } else {
-            Err(format!(
-                "battery_floor must be {} to {}",
-                FLOORS.start(),
-                FLOORS.end()
-            ))
+        for (name, value, range) in [
+            ("battery_floor", c.battery_floor, FLOORS),
+            ("closed_hours", c.closed_hours, CLOSED_LIMITS),
+        ] {
+            if !range.contains(&value) {
+                return Err(format!("{name} must be {range:?}"));
+            }
         }
+        Ok(c)
     }
 
     pub fn load() -> Result<Self, String> {
@@ -68,36 +126,29 @@ impl Conditions {
             .filter(|t| (1..=TIMER_MAX_S).contains(&t.saturating_sub(now_s)))
     }
 
-    /// Names of the conditions that are switched on, for the status file.
-    pub fn enabled(&self, now_s: i64) -> Vec<String> {
-        [
-            ("ac", self.power),
-            ("task", self.task),
-            ("timer", self.timer(now_s).is_some()),
-        ]
-        .into_iter()
-        .filter(|(_, on)| *on)
-        .map(|(name, _)| name.to_string())
-        .collect()
+    pub fn reasons(&self, now_s: i64) -> Reasons {
+        Reasons {
+            mode: self.mode,
+            timer: self.timer(now_s).is_some(),
+        }
     }
 }
 
-/// Conditions that are true right now.
+/// What the user asked for, as of now.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Reasons {
-    pub power: bool,
-    pub task: bool,
+    pub mode: Mode,
     pub timer: bool,
 }
 
 impl Reasons {
     /// Why to hold on this supply. Unknown power never starts or ends a hold.
     pub fn on(self, power: Power) -> Option<&'static str> {
-        match power {
-            Power::Unknown => None,
-            Power::Ac if self.power => Some("ac"),
-            _ if self.task => Some("task"),
+        match (power, self.mode) {
+            (Power::Unknown, _) => None,
             _ if self.timer => Some("timer"),
+            (_, Mode::On) => Some("on"),
+            (Power::Ac, Mode::Auto) => Some("ac"),
             _ => None,
         }
     }
@@ -112,8 +163,34 @@ mod tests {
     fn defaults_match_the_service_without_a_file() {
         let c = Conditions::parse("{}").unwrap();
         assert_eq!(c, Conditions::default());
-        assert_eq!(c.enabled(0), ["ac"]);
-        assert_eq!(c.battery_floor, 20);
+        assert_eq!((c.mode, c.until), (Mode::Auto, None));
+        assert_eq!((c.battery_floor, c.closed_hours), (20, 4));
+    }
+
+    #[test]
+    fn a_file_from_the_previous_version_keeps_the_choice() {
+        for (old, mode) in [
+            (
+                r#"{"power":true,"task":false,"until":null,"battery_floor":30}"#,
+                Mode::Auto,
+            ),
+            (
+                r#"{"power":false,"task":true,"until":null,"battery_floor":30}"#,
+                Mode::Off,
+            ),
+            (r#"{"power":false,"battery_floor":30}"#, Mode::Off),
+            (
+                r#"{"mode":"on","power":false,"battery_floor":30}"#,
+                Mode::On,
+            ),
+        ] {
+            let c = Conditions::parse(old).unwrap();
+            assert_eq!((c.mode, c.battery_floor), (mode, 30), "{old}");
+            assert_eq!(c.closed_hours, CLOSED_HOURS);
+            let saved = serde_json::to_string(&c).unwrap();
+            assert!(!saved.contains("power") && !saved.contains("task"));
+            assert_eq!(Conditions::parse(&saved).unwrap(), c);
+        }
     }
 
     #[test]
@@ -124,8 +201,12 @@ mod tests {
             r#"{"battery_floor":9}"#,
             r#"{"battery_floor":51}"#,
             r#"{"battery_floor":null}"#,
+            r#"{"closed_hours":0}"#,
+            r#"{"closed_hours":13}"#,
             r#"{"until":"tomorrow"}"#,
             r#"{"power":1}"#,
+            r#"{"mode":"always"}"#,
+            r#"{"mode":"On"}"#,
             r#"{"always":true}"#,
         ] {
             assert!(Conditions::parse(bad).is_err(), "{bad}");
@@ -151,32 +232,39 @@ mod tests {
     }
 
     #[test]
-    fn power_alone_never_holds_on_battery() {
-        let all = Reasons {
-            power: true,
-            task: true,
-            timer: true,
-        };
-        let power = Reasons {
-            power: true,
-            ..Reasons::default()
-        };
-        assert_eq!(all.on(Power::Ac), Some("ac"));
-        assert_eq!(all.on(Power::Battery), Some("task"));
-        assert_eq!(all.on(Power::Unknown), None);
-        assert_eq!(power.on(Power::Battery), None);
-        assert_eq!(Reasons::default().on(Power::Ac), None);
+    fn a_timer_outranks_the_mode_and_then_gives_way_to_it() {
+        for (mode, ac, battery) in [
+            (Mode::Off, None, None),
+            (Mode::Auto, Some("ac"), None),
+            (Mode::On, Some("on"), Some("on")),
+        ] {
+            let c = Conditions {
+                mode,
+                until: Some(1_000),
+                ..Conditions::default()
+            };
+            let on = |now, power| c.reasons(now).on(power);
+            for power in [Power::Ac, Power::Battery] {
+                assert_eq!(on(999, power), Some("timer"));
+            }
+            assert_eq!(on(1_000, Power::Ac), ac);
+            assert_eq!(on(1_000, Power::Battery), battery);
+            assert_eq!(on(999, Power::Unknown), None);
+            assert_eq!(on(1_000, Power::Unknown), None);
+        }
     }
 
     proptest! {
         #[test]
-        fn accepted_files_round_trip(power in any::<bool>(), task in any::<bool>(),
-            until in any::<Option<i64>>(), battery_floor in FLOORS, noise in "\\PC{0,80}") {
-            let c = Conditions { power, task, until, battery_floor };
+        fn accepted_files_round_trip(mode in prop::sample::select(vec![Mode::Off, Mode::Auto, Mode::On]),
+            until in any::<Option<i64>>(), battery_floor in FLOORS,
+            closed_hours in CLOSED_LIMITS, noise in "\\PC{0,80}") {
+            let c = Conditions { mode, until, battery_floor, closed_hours };
             let text = serde_json::to_string(&c).unwrap();
             prop_assert_eq!(Conditions::parse(&text).unwrap(), c);
             if let Ok(parsed) = Conditions::parse(&noise) {
                 prop_assert!(FLOORS.contains(&parsed.battery_floor));
+                prop_assert!(CLOSED_LIMITS.contains(&parsed.closed_hours));
             }
         }
     }

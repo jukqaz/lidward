@@ -18,7 +18,6 @@ expression: "serde_json::to_string_pretty(&s).unwrap()"
   "owned": true,
   "phase": "holding",
   "reason": "ac",
-  "task": null,
   "grace_remaining_s": null,
   "grace_seconds": 0,
   "mode": "auto",
@@ -26,10 +25,15 @@ expression: "serde_json::to_string_pretty(&s).unwrap()"
   "display_held": true,
   "display_requested": true,
   "thermal_pressure": 0,
-  "triggers": [
-    "ac"
-  ],
   "battery_floor": 20,
+  "closed_hours": 4,
+  "readings": {
+    "charging": false,
+    "minutes": null,
+    "celsius": 31,
+    "watts": 19,
+    "charger_watts": 94
+  },
   "display_hold": "always",
   "end_action": "none",
   "conflicts": 1,

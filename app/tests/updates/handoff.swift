@@ -25,35 +25,33 @@ extension UpdateController {
         }
         nextCheck = Date().addingTimeInterval(86_000)
         try consider(release, manual: false)
-        precondition(pending == nil && message.contains("자동 설치를 중단"))
+        precondition(pending == nil && message == AppUpdate.Failure.launch.message)
         for enabled in [false, true] {
             automatic = enabled
             try consider(release, manual: true)
-            precondition(buttonTitle == "0.5.0 다시 설치" && message.contains("다시 검증"))
+            precondition(buttonTitle == "0.5.0 다시 설치" && message == AppUpdate.Failure.launch.message)
             for _ in 0..<60 { tick() }
             precondition(!busy && rechecks == 0 && pending?.version == "0.5.0")
         }
         waitReason = { recheck in
             if recheck { rechecks += 1 }
-            return "전원을 연결해 주세요."
+            return "전원을 연결하세요"
         }
         action()
         precondition(!busy && rechecks == 1 && message.contains("전원"))
         // Rejected, interrupted or legacy attempts lack a verified rollback.
         AppUpdate.block(release.version)
         try consider(release, manual: true)
-        precondition(pending == nil && message.contains("건너뜁니다"))
+        precondition(pending == nil && message.contains("건너뜀"))
         defaults.removeObject(forKey: "automaticUpdates")
     }
 
     fileprivate func checkSchedule() {
         waitReason = { _ in nil }
         precondition(buttonTitle == "업데이트 확인")
-        precondition(appExplanation == nil)
-        for success in [Self.current, Self.updated(to: appVersion)] {
-            message = success
-            precondition(appExplanation == success)
-        }
+        precondition(note == nil)
+        message = Self.current
+        precondition(note == Self.current)
         var transitions = 0
         changed = { transitions += 1 }
         busy = true
@@ -61,16 +59,16 @@ extension UpdateController {
         precondition(transitions == 2)
         changed = nil
         message = AppUpdate.Failure.network.message
-        precondition(appExplanation == message)
-        showAvailable(.init(tagName: "v0.5.0", draft: false, prerelease: false, assets: []), reason: "전원을 연결해 주세요.")
-        precondition(appExplanation?.contains("전원") == true)
+        precondition(note == message)
+        showAvailable(.init(tagName: "v0.5.0", draft: false, prerelease: false, assets: []), reason: "전원을 연결하세요")
+        precondition(note?.contains("전원") == true)
         pending = .init(tagName: "v0.5.0", draft: false, prerelease: false, assets: [])
         schedule(after: 86_400)
         let relaunched = UpdateController()
         relaunched.restoreSchedule()
         precondition(relaunched.message.isEmpty && relaunched.nextCheck < Date())
         automatic = false
-        precondition(buttonTitle == "0.5.0 업데이트" && message.hasPrefix("새 버전 0.5.0"))
+        precondition(buttonTitle == "0.5.0 설치" && message.hasPrefix("새 버전 0.5.0"))
         automatic = true
         precondition(buttonTitle == "다시 확인" && !busy)
         var rechecks = 0
@@ -81,9 +79,9 @@ extension UpdateController {
         retryInstallAfter = .now.advanced(by: .seconds(60))
         for _ in 0..<60 { tick() }
         precondition(!busy && message.contains("잠시 후") && rechecks == 0)
-        waitReason = { _ in "전원을 연결해 주세요." }
+        waitReason = { _ in "전원을 연결하세요" }
         tick()
-        precondition(!busy && message.hasPrefix("설치 대기 0.5.0") && message.contains("전원"))
+        precondition(!busy && message.hasPrefix("새 버전 0.5.0") && message.contains("전원"))
         defaults.removeObject(forKey: "automaticUpdates")
         pending = nil
         defer {
@@ -119,14 +117,14 @@ extension UpdateController {
         precondition(!canRunAdminTools)
         replacing = false
         failed(AppUpdate.Failure.restore)
-        let warning = appExplanation
+        let warning = note
         precondition(!ready && recoveryRequired && !canRunAdminTools)
         precondition(warning?.contains("다시 설치") == true)
         tick()
         action()
         automatic = false
         automatic = true
-        precondition(!busy && appExplanation == warning)
+        precondition(!busy && note == warning)
         UserDefaults.standard.removeObject(forKey: "automaticUpdates")
     }
 }

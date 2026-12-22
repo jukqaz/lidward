@@ -1,26 +1,44 @@
 import AppKit
 import SwiftUI
 
+extension NSHostingController {
+    /// For a window that sets its own size. With limits from the content,
+    /// macOS 26 doesn't let a window shrink, or updates its constraints until
+    /// it gives up and crashes.
+    convenience init(unconstrained view: Content) {
+        self.init(rootView: view)
+        sizingOptions = []
+    }
+
+    /// In whole points: a window rounds a fraction differently by position.
+    var naturalSize: NSSize {
+        view.layoutSubtreeIfNeeded()
+        let size = sizeThatFits(in: NSSize(width: CGFloat.infinity, height: .infinity))
+        return NSSize(width: size.width.rounded(.up), height: size.height.rounded(.up))
+    }
+}
+
 /// The panel under the menu bar icon. A click elsewhere or Esc closes it.
 final class PanelWindow: NSPanel {
-    private let host: NSHostingView<PanelView>
-    private let model: PanelModel
+    private let host: NSHostingController<PanelView>
+    private let model: AppState
     private var monitors: [Any] = []
     private weak var button: NSStatusBarButton?
     /// The icon and its screen, in screen coordinates.
     private var origin: (icon: NSRect, screen: NSRect)?
     var onVisibilityChange: ((Bool) -> Void)?
 
-    init(model: PanelModel) {
+    init(model: AppState) {
         self.model = model
-        host = NSHostingView(rootView: PanelView(model: model))
+        host = NSHostingController(unconstrained: PanelView(model: model))
         super.init(
             contentRect: NSRect(x: 0, y: 0, width: PanelView.width, height: 1),
             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
-        contentView = host
+        contentView = host.view
         level = .popUpMenu
         isOpaque = false
         backgroundColor = .clear
+        appearance = .lidward
         hasShadow = true
         isReleasedWhenClosed = false
         hidesOnDeactivate = false
@@ -34,16 +52,23 @@ final class PanelWindow: NSPanel {
     override func cancelOperation(_ sender: Any?) { dismiss() }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        // There is no main menu to route Command-Q through.
-        guard Self.quits(event) else { return super.performKeyEquivalent(with: event) }
-        model.perform(.quit)
+        // There is no main menu to route these through.
+        if Shortcut.quit.matches(event) {
+            model.perform(.quit)
+        } else if Shortcut.settings.matches(event) {
+            model.perform(.settings)
+        } else {
+            return super.performKeyEquivalent(with: event)
+        }
         return true
     }
 
-    /// Korean layouts report "ㅂ" without the Command key and "q" with it.
-    static func quits(_ event: NSEvent) -> Bool {
-        event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command
-            && [event.characters, event.charactersIgnoringModifiers].contains { $0?.lowercased() == "q" }
+    /// Whether macOS has put the icon in the menu bar. That takes a moment
+    /// after launch, and doesn't happen while the bar is full.
+    static func placed(_ icon: NSRect, on screen: NSRect) -> Bool { icon.maxY >= screen.maxY - 1 }
+
+    static func iconWindow(of button: NSStatusBarButton) -> NSWindow? {
+        NSApp.windows.first { $0.contentView.map(button.isDescendant) ?? false }
     }
 
     /// Below the icon, moved inward when it would leave the screen.
@@ -57,14 +82,14 @@ final class PanelWindow: NSPanel {
         isVisible ? dismiss() : present(from: button)
     }
 
-    private func present(from button: NSStatusBarButton) {
+    func present(from button: NSStatusBarButton) {
         // VoiceOver presses the icon without a mouse event to take a window from.
-        guard let bar = NSApp.windows.first(where: { $0.contentView.map(button.isDescendant) ?? false }),
-            let screen = bar.screen ?? NSScreen.main
-        else { return }
+        guard let bar = Self.iconWindow(of: button), let screen = bar.screen ?? NSScreen.main else { return }
         self.button = button
-        // The window spans the menu bar's height, the button may not.
-        origin = (bar.frame, screen.frame)
+        // The window spans the menu bar's height, the button may not. An icon
+        // without a place would be at the right end.
+        let corner = NSRect(x: screen.frame.maxX, y: screen.visibleFrame.maxY, width: 0, height: 0)
+        origin = (Self.placed(bar.frame, on: screen.frame) ? bar.frame : corner, screen.frame)
         onVisibilityChange?(true)
         place()
         makeKeyAndOrderFront(nil)
@@ -85,8 +110,7 @@ final class PanelWindow: NSPanel {
     /// Keep the top edge under the icon when the content changes height.
     func place() {
         guard let origin else { return }
-        host.layoutSubtreeIfNeeded()
-        setFrame(Self.frame(size: host.fittingSize, icon: origin.icon, screen: origin.screen), display: true)
+        setFrame(Self.frame(size: host.naturalSize, icon: origin.icon, screen: origin.screen), display: true)
         invalidateShadow()
     }
 

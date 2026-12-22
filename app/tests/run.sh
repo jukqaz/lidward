@@ -1,5 +1,6 @@
 #!/bin/sh
 # Model tests and isolated app-update fixtures (no Xcode project needed).
+#   run.sh --panel [folder]   the real windows; saves pictures of them there
 set -eu
 cd "$(dirname "$0")/.."
 out=$(mktemp -d "${TMPDIR:-/tmp}/lidward-app-tests.XXXXXXXX")
@@ -11,14 +12,15 @@ cleanup() {
 }
 trap cleanup EXIT
 if [ "${1-}" = --panel ]; then
-  # Send real clicks and menu actions to a recorder, with no service or device access.
-  swiftc -swift-version 5 -parse-as-library -target arm64-apple-macos26.0 \
-    Lidward/Models/*.swift Lidward/Services/*.swift Lidward/Stores/*.swift \
-    Lidward/Support/*.swift Lidward/Views/*.swift tests/panel.swift -o "$out/panel"
-  "$out/panel"
+  # Send real clicks to a recorder, with no service or device access.
+  shift
+  sources=$(ls Lidward/*/*.swift | grep -v '^Lidward/App/')
+  flags="-swift-version 5 -parse-as-library -target arm64-apple-macos26.0"
+  swiftc $flags -typecheck $sources tools/make-icon.swift
+  swiftc $flags $sources tests/panel/*.swift -o "$out/panel"
+  "$out/panel" "$@"
   exit 0
 fi
-python3 -B tests/test_design.py
 (cd .. && sh app/tools/release.sh compile)
 echo "PASS  release verifier compiles"
 # Only two app files may contain unsafe code: DisplayServices has no public
@@ -31,14 +33,15 @@ if [ -n "$outside" ]; then
   exit 1
 fi
 echo "PASS  unsafe code only in Brightness.swift and FileSwap.swift"
+status="Lidward/Models/DaemonStatus.swift Lidward/Models/Reading.swift Lidward/Models/StatusText.swift Lidward/Models/KeepMode.swift"
 swiftc Lidward/Services/BrightnessPolicy.swift tests/brightness-policy/main.swift -o "$out/brightness-policy"
 "$out/brightness-policy"
 swiftc Lidward/Services/BrightnessPolicy.swift Lidward/Services/BrightnessSession.swift \
-  Lidward/Models/DaemonStatus.swift Lidward/Services/LidwardCLI.swift Lidward/Support/Language.swift \
+  $status Lidward/Services/LidwardCLI.swift Lidward/Support/Language.swift \
   tests/brightness-session/main.swift -o "$out/brightness-session"
 "$out/brightness-session"
-swiftc Lidward/Models/DaemonStatus.swift Lidward/Models/LogEvent.swift Lidward/Services/LidwardCLI.swift Lidward/Support/Language.swift \
-  Lidward/Support/MenuBarIcon.swift tests/status/main.swift -o "$out/status"
+swiftc $status Lidward/Models/Choice.swift Lidward/Models/LogEvent.swift \
+  Lidward/Services/LidwardCLI.swift Lidward/Support/Language.swift tests/status/main.swift -o "$out/status"
 "$out/status"
 swiftc Lidward/Services/LidwardCLI.swift Lidward/Services/AppUpdate.swift Lidward/Services/FileSwap.swift \
   Lidward/Support/Language.swift tests/updates/main.swift -o "$out/updates"
