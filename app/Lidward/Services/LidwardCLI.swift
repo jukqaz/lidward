@@ -1,0 +1,134 @@
+import Foundation
+
+/// The app, bundled CLI and service use the same three-part release numbers.
+/// Ambiguous or incomplete versions must never trigger an installation.
+enum LidwardVersion {
+    static func isOlder(_ current: String, than next: String) -> Bool? {
+        guard let here = parts(current), let there = parts(next) else { return nil }
+        return here.lexicographicallyPrecedes(there)
+    }
+
+    private static func parts(_ version: String) -> [Int]? {
+        let segments = version.split(separator: ".", omittingEmptySubsequences: false)
+        let numbers = segments.compactMap { Int($0) }
+        guard segments.count == 3, numbers.count == 3, numbers.allSatisfy({ $0 >= 0 }),
+            numbers.map(String.init).joined(separator: ".") == version
+        else { return nil }
+        return numbers
+    }
+}
+
+/// Blocking service and log operations run on the app’s serial queue.
+enum LidwardCLI {
+    static let path = "/usr/local/bin/lidward"
+
+    /// The CLI shipped inside the app (Contents/MacOS/lidward-cli; not
+    /// "lidward", which would collide with "Lidward" on a case-insensitive
+    /// volume). Used to install or update the daemon.
+    static let bundled: String? = Bundle.main.url(forAuxiliaryExecutable: "lidward-cli")?.path
+
+    struct Result {
+        var ok: Bool
+        var output: String
+        /// The user pressed Cancel in the macOS password dialog.
+        var cancelled = false
+        var timedOut = false
+    }
+
+    static func logs() -> Result {
+        exec(newest, ["logs", "-n", "300", "--json"])
+    }
+
+    static var newest: String { bundled ?? path }
+
+    /// macOS shows its own admin password dialog; the app never sees the password.
+    static func install() -> Result {
+        guard let cli = bundled else { return Result(ok: false, output: "앱 안에 lidward-cli가 없습니다.") }
+        let path = "'" + cli.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        var r = exec(
+            "/usr/bin/osascript",
+            [
+                "-e", "on run argv",
+                "-e", "do shell script (item 1 of argv) with administrator privileges with prompt (item 2 of argv)",
+                "-e", "end run",
+                "\(path) install 2>&1", "Lidward 전원 서비스를 설치하거나 업데이트합니다.",
+            ], timeout: nil)
+        r.cancelled = r.output.contains("(-128)")
+        return r
+    }
+
+    /// Runs any tool and collects stdout and stderr together. A tool still
+    /// running after `timeout` is stopped, so a stuck CLI can't hold the
+    /// serial queue (and every control) forever. `nil` waits for good: the
+    /// install waits on the macOS password dialog.
+    static func exec(
+        _ tool: String, _ args: [String], timeout: TimeInterval? = 30, environment: [String: String]? = nil
+    ) -> Result {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: tool)
+        p.arguments = args
+        if let environment { p.environment = environment }
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = out
+        let done = DispatchGroup()
+        done.enter()
+        p.terminationHandler = { _ in done.leave() }
+        do {
+            try p.run()
+        } catch {
+            return Result(ok: false, output: "실행하지 못했습니다: \(error.localizedDescription)")
+        }
+        // Bound both waits. A descendant can keep the pipe open after the
+        // CLI exits, and a non-cooperative CLI can ignore SIGTERM.
+        let input = out.fileHandleForReading
+        let reader = DispatchSource.makeReadSource(fileDescriptor: input.fileDescriptor)
+        var data = Data()
+        done.enter()
+        reader.setEventHandler {
+            let chunk = input.availableData
+            if chunk.isEmpty { reader.cancel() } else { data.append(chunk) }
+        }
+        reader.setCancelHandler {
+            try? input.close()
+            done.leave()
+        }
+        reader.resume()
+        defer { reader.cancel() }
+        let deadline = timeout.map { DispatchTime.now() + $0 } ?? .distantFuture
+        if done.wait(timeout: deadline) == .timedOut, let t = timeout {
+            if p.isRunning {
+                p.terminate()
+                if done.wait(timeout: .now() + 0.25) == .timedOut && p.isRunning {
+                    kill(p.processIdentifier, SIGKILL)
+                }
+            }
+            return Result(ok: false, output: "\(t)초 안에 응답하지 않아 중단했습니다.", timedOut: true)
+        }
+        guard let text = String(data: data, encoding: .utf8) else {
+            return Result(ok: false, output: String(decoding: data, as: UTF8.self))
+        }
+        return Result(
+            ok: p.terminationReason == .exit && p.terminationStatus == 0,
+            output: text.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+}
+
+/// fdesetup prints a Boolean for each query. Any other output (including a
+/// timeout or a permission error) means the state is still unknown.
+enum FileVault {
+    case off, unsupported, supported, unavailable
+
+    static func read(query: (String) -> String = { LidwardCLI.exec("/usr/bin/fdesetup", [$0]).output }) -> Self {
+        switch query("isactive") {
+        case "false": return .off
+        case "true":
+            switch query("supportsauthrestart") {
+            case "true": return .supported
+            case "false": return .unsupported
+            default: return .unavailable
+            }
+        default: return .unavailable
+        }
+    }
+}

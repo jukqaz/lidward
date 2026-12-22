@@ -1,0 +1,1402 @@
+//! Pure automatic policy. A confirmed adapter is the only reason to start a hold.
+//! All deadlines use the continuous monotonic clock supplied by the daemon.
+
+use std::collections::VecDeque;
+
+/// After lidward writes `SleepDisabled`, powerd applies it to the kernel a
+/// moment later. Wait this long before treating a still-cleared value as a
+/// conflict, so lidward never fights its own write.
+pub const SETTLE_MS: u64 = 3_000;
+/// At most `WRITE_LIMIT` writes per `WRITE_WINDOW_MS`, so a tug-of-war with
+/// another tool can never turn into a tight loop.
+pub const WRITE_WINDOW_MS: u64 = 10_000;
+pub const WRITE_LIMIT: usize = 5;
+/// Reconnecting a loose cable must not pile up overlapping helpers.
+pub const PROMOTE_SECONDS: u64 = 30;
+/// If the Mac is still awake with the lid closed after a sleep request, ask
+/// again every minute, up to this many requests in total.
+pub const BAG_RETRY_MS: u64 = 60_000;
+pub const BAG_MAX_REQUESTS: u32 = 3;
+pub const BATTERY_FLOOR: u8 = 20;
+/// A low battery clears once the Mac charges again or reads this many points
+/// above the floor, so a reading hovering at the floor can't flap.
+pub const FLOOR_HYSTERESIS: u8 = 5;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Power {
+    Ac,
+    Battery,
+    Unknown,
+}
+
+impl Power {
+    pub fn label(self) -> &'static str {
+        match self {
+            Power::Ac => "AC",
+            Power::Battery => "battery",
+            Power::Unknown => "unknown",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Battery {
+    /// `None` when the Mac has no battery reading.
+    pub percent: Option<u8>,
+    /// On battery power, or on AC but losing charge (a weak charger under load).
+    pub discharging: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Inputs {
+    pub now_ms: u64,
+    pub power: Power,
+    /// `None` when the lid state can't be read.
+    pub lid_closed: Option<bool>,
+    /// Whether closing the lid should cause sleep, not a monitor count.
+    pub clamshell_sleeps: Option<bool>,
+    /// Live kernel value. `None` when it can't be read.
+    pub sleep_disabled: Option<bool>,
+    pub battery: Battery,
+    /// Thermal pressure has stayed high long enough to count (caller debounces).
+    pub hot: bool,
+    /// The Mac slept between the previous tick and this one.
+    pub slept: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts the daemon remembers between samples"
+)]
+pub struct Memory {
+    /// Responsible for the flag until a release is observed, even on write failure.
+    pub owned: bool,
+    pub last_power: Option<Power>,
+    pub last_promotion_at: Option<u64>,
+    /// A low battery may need a few good samples after reconnecting.
+    pub promotion_pending: bool,
+    pub holding: bool,
+    pub last_lid: Option<bool>,
+    /// Last write dispatched and not yet confirmed. Never a rate-limited intent.
+    pub pending: Option<bool>,
+    /// A failed or rate-limited clear still needs to happen. Keep that
+    /// responsibility separate from what the system actually received.
+    pub release_requested: bool,
+    /// Sleep requests made since the last release.
+    pub sleep_requests: u32,
+    /// When the bag check next asks for sleep. `None`: not armed.
+    pub bag_due: Option<u64>,
+    /// Only a brief loss of the supply reading can defer a retry.
+    pub power_gap: Option<u64>,
+    pub low: bool,
+    pub hot: bool,
+    pub last_write: Option<(bool, u64)>,
+    pub writes: VecDeque<u64>,
+    pub conflicts: u64,
+    pub last_conflict_at: Option<u64>,
+    pub rate_limited_at: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    SetSleepDisabled(bool),
+    SleepNow,
+    /// Briefly declare user activity so a dark wake becomes a full wake and
+    /// remote-access services reconnect after power comes back.
+    PromoteWake,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Event {
+    PowerChanged(Power),
+    Holding,
+    Conflict,
+    RateLimited,
+    Released,
+    SleepRequested,
+    SleepRetried(u32),
+    BatteryLow(Option<u8>),
+    BatteryRecovered,
+    ThermalStop,
+    ThermalCleared,
+    EndCancelled(&'static str),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    Holding,
+    Released,
+    BatteryLow,
+    Hot,
+    UnknownPower,
+}
+
+impl Phase {
+    pub fn label(self) -> &'static str {
+        match self {
+            Phase::Holding => "holding",
+            Phase::Released => "released",
+            Phase::BatteryLow => "battery-low",
+            Phase::Hot => "thermal",
+            Phase::UnknownPower => "unknown-power",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Step {
+    pub actions: Vec<Action>,
+    pub events: Vec<Event>,
+    pub phase: Phase,
+    /// Hold the display-sleep assertion. `None`: leave it as it is.
+    pub display_hold: Option<bool>,
+}
+
+impl Step {
+    /// Saving ownership can take time. Recheck only for disruptive commands,
+    /// keeping a confirmed release even if new readings veto the command.
+    pub fn recheck_sleep(&mut self, m: &mut Memory, valid: impl FnOnce() -> Option<bool>) {
+        let sleep = |a: &Action| matches!(a, Action::SleepNow);
+        if !self.actions.iter().any(sleep) {
+            return;
+        }
+        let decision = valid();
+        if decision == Some(true) {
+            return;
+        }
+        // A transient read may defer the first request, never a veto or a past sleep.
+        let retry = decision.is_none() && self.events.contains(&Event::SleepRequested);
+        self.actions.retain(|a| !sleep(a));
+        self.events
+            .retain(|e| !matches!(e, Event::SleepRequested | Event::SleepRetried(_)));
+        if retry {
+            m.sleep_requests = 0;
+            m.bag_due = Some(0);
+        } else {
+            m.clear_bag();
+        }
+        self.events
+            .push(Event::EndCancelled("sleep conditions changed"));
+    }
+}
+
+fn clamshell_protected(lid_closed: Option<bool>, causes_sleep: Option<bool>) -> bool {
+    match lid_closed {
+        Some(false) => false,
+        Some(true) => causes_sleep != Some(true),
+        None => true,
+    }
+}
+
+impl Inputs {
+    /// A definite change vetoes sleep. Missing evidence defers the first
+    /// safety check rather than cancelling it permanently.
+    pub fn still_allows_sleep(
+        &self,
+        power: Power,
+        lid: Option<bool>,
+        causes_sleep: Option<bool>,
+        disabled: Option<bool>,
+    ) -> Option<bool> {
+        if (power != Power::Unknown && power != self.power)
+            || (lid.is_some() && lid != self.lid_closed)
+            || (lid == Some(true) && causes_sleep == Some(false))
+            || disabled == Some(true)
+        {
+            return Some(false);
+        }
+        (power != Power::Unknown
+            && disabled == Some(false)
+            && !clamshell_protected(lid, causes_sleep))
+        .then_some(true)
+    }
+}
+
+impl Memory {
+    pub fn releasing(&self) -> bool {
+        self.owned && (self.release_requested || self.pending == Some(false))
+    }
+
+    /// Undo only the rejected write. An earlier request may still land,
+    /// and a failed attempt still consumes retry and rate-limit budget.
+    pub fn flag_rejected(&mut self, previous: Option<bool>, actual: Option<bool>) {
+        self.pending = previous.filter(|p| Some(*p) != actual);
+        self.owned = actual != Some(false) || self.pending == Some(true);
+    }
+
+    pub fn battery_stop(&self, i: &Inputs) -> bool {
+        if i.power == Power::Unknown {
+            return self.low
+                || (i.battery.discharging && i.battery.percent.is_some_and(|p| p < BATTERY_FLOOR));
+        }
+        let floor = if self.low {
+            BATTERY_FLOOR + FLOOR_HYSTERESIS
+        } else {
+            BATTERY_FLOOR
+        };
+        i.battery.discharging && i.battery.percent.is_none_or(|p| p < floor)
+    }
+
+    fn missing_reading(&mut self) {
+        if self.sleep_requests > 0 && self.power_gap.is_none() {
+            self.clear_bag();
+        }
+    }
+
+    fn clear_bag(&mut self) {
+        self.power_gap = None;
+        self.bag_due = None;
+        self.sleep_requests = 0;
+    }
+}
+
+pub fn step(m: &mut Memory, i: &Inputs) -> Step {
+    let mut s = Step {
+        actions: Vec::new(),
+        events: Vec::new(),
+        phase: Phase::UnknownPower,
+        display_hold: Some(false),
+    };
+    if i.slept {
+        m.promotion_pending = false;
+    }
+    if i.power != Power::Unknown && m.last_power != Some(i.power) {
+        if m.last_power.is_some() {
+            m.promotion_pending = i.power == Power::Ac;
+            // A thermal release with unknown power can still be waiting for
+            // its first confirmed battery reading. Never carry over retries.
+            if i.power == Power::Ac || m.sleep_requests != 0 {
+                m.clear_bag();
+            }
+            s.events.push(Event::PowerChanged(i.power));
+        }
+        m.last_power = Some(i.power);
+    }
+    if i.hot {
+        m.promotion_pending = false;
+    }
+    // A real close on battery can follow a release with the lid still open.
+    // Never infer a close from a cold start or a scheduled wake.
+    let closed = m.last_lid == Some(false) && i.lid_closed == Some(true);
+    if i.slept || i.lid_closed.is_some() {
+        m.last_lid = i.lid_closed;
+    }
+    if i.slept {
+        m.clear_bag();
+        m.last_promotion_at = None;
+    } else if closed && m.last_power == Some(Power::Battery) {
+        // A close can coincide with a missing power sample. Remember the
+        // edge on battery, but require live confirmation before acting.
+        m.bag_due = Some(i.now_ms);
+    }
+    // A confirmed zero ends our responsibility. A later 1 on battery is
+    // someone else's, even if the last command returned an error.
+    if let Some(target) = m.pending.filter(|v| i.sleep_disabled == Some(*v)) {
+        m.pending = None;
+        if !target {
+            m.owned = false;
+            s.events.push(Event::Released);
+        }
+    }
+    if !m.owned {
+        m.release_requested = false;
+        if i.lid_closed == Some(false) {
+            m.clear_bag();
+        }
+    }
+
+    // Heat already includes a debounced lid check. One open sample cannot
+    // resume a hold, and a missing power reading cannot veto its release.
+    if m.hot != i.hot {
+        m.hot = i.hot;
+        s.events.push(if m.hot {
+            Event::ThermalStop
+        } else {
+            Event::ThermalCleared
+        });
+    }
+    let low = m.battery_stop(i);
+    if m.low != low {
+        m.low = low;
+        s.events.push(if low {
+            Event::BatteryLow(i.battery.percent)
+        } else {
+            Event::BatteryRecovered
+        });
+    }
+
+    // Never sleep on unknown power. Keep an outstanding retry only when
+    // every other condition is still confirmed and the gap is brief.
+    if m.power_gap
+        .is_some_and(|start| i.now_ms.saturating_sub(start) > 3_000)
+    {
+        m.clear_bag();
+    }
+    if i.power == Power::Unknown
+        && m.sleep_requests > 0
+        && m.bag_due.is_some()
+        && i.lid_closed == Some(true)
+        && i.clamshell_sleeps == Some(true)
+        && i.sleep_disabled == Some(false)
+    {
+        m.power_gap.get_or_insert(i.now_ms);
+    } else {
+        m.power_gap = None;
+    }
+    if i.power == Power::Unknown && !m.hot && !m.low {
+        // Cooling before a clear succeeds must not strand our flag.
+        if m.releasing() {
+            release(m, i, &mut s);
+            return s;
+        }
+        // Retain ownership for cleanup, but a hold from before sleep
+        // must not arm a new sleep request after this uncertain wake.
+        if i.slept {
+            m.holding = false;
+        }
+        if i.clamshell_sleeps == Some(false) || (!m.owned && i.sleep_disabled == Some(true)) {
+            m.clear_bag();
+        } else {
+            m.missing_reading();
+        }
+        if i.sleep_disabled == Some(false) && m.pending.is_none() {
+            m.owned = false;
+        }
+        s.display_hold = None;
+        return s;
+    }
+
+    if m.low || m.hot || i.power == Power::Battery {
+        s.phase = if m.hot {
+            Phase::Hot
+        } else if m.low {
+            Phase::BatteryLow
+        } else {
+            Phase::Released
+        };
+        release(m, i, &mut s);
+    } else {
+        m.clear_bag();
+        m.release_requested = false;
+        if !m.holding {
+            s.events.push(Event::Holding);
+        }
+        m.holding = true;
+        s.phase = Phase::Holding;
+        if std::mem::take(&mut m.promotion_pending)
+            && m.last_promotion_at
+                .is_none_or(|t| i.now_ms.saturating_sub(t) >= PROMOTE_SECONDS * 1000)
+        {
+            m.last_promotion_at = Some(i.now_ms);
+            s.actions.push(Action::PromoteWake);
+        }
+        hold(m, i, &mut s);
+        s.display_hold = Some(true);
+    }
+    s
+}
+
+// The flag is global. Only undo our own write. A release, lid closure and
+// actual sleep are separate events, which can arrive on different ticks.
+fn release(m: &mut Memory, i: &Inputs, s: &mut Step) {
+    if m.holding && m.owned && !i.slept {
+        m.bag_due = Some(i.now_ms);
+    }
+    m.holding = false;
+    if i.lid_closed == Some(true) && i.clamshell_sleeps == Some(false) {
+        m.clear_bag();
+    } else if clamshell_protected(i.lid_closed, i.clamshell_sleeps) {
+        m.missing_reading();
+    }
+    if m.owned {
+        // An in-flight 1 can still land after this read. Countermand it.
+        if i.sleep_disabled != Some(false) || m.pending == Some(true) {
+            m.release_requested = true;
+            write_flag(m, i, s, false);
+            return;
+        }
+        m.release_requested = false;
+        m.owned = false;
+        s.events.push(Event::Released);
+    }
+    if i.sleep_disabled == Some(true) || i.lid_closed == Some(false) {
+        m.clear_bag();
+        return;
+    }
+    if i.power == Power::Unknown
+        || i.sleep_disabled.is_none()
+        || clamshell_protected(i.lid_closed, i.clamshell_sleeps)
+    {
+        m.missing_reading();
+        return;
+    }
+    // Input from before unplugging, including a remote session or a Bluetooth
+    // mouse in transit, must not prolong a closed-lid battery session.
+    if m.bag_due.is_some_and(|due| i.now_ms >= due) {
+        m.sleep_requests += 1;
+        s.actions.push(Action::SleepNow);
+        s.events.push(if m.sleep_requests == 1 {
+            Event::SleepRequested
+        } else {
+            Event::SleepRetried(m.sleep_requests)
+        });
+        m.bag_due = (m.sleep_requests < BAG_MAX_REQUESTS).then_some(i.now_ms + BAG_RETRY_MS);
+    }
+}
+
+/// A pre-existing or unreadable flag is not evidence we set it.
+fn hold(m: &mut Memory, i: &Inputs, s: &mut Step) {
+    if !m.owned && i.sleep_disabled.is_none() {
+        return;
+    }
+    if i.sleep_disabled == Some(true) && m.pending != Some(false) {
+        return;
+    }
+    if m.owned && m.pending.is_none() && i.sleep_disabled == Some(false) {
+        // A fresh 1 is only ours if this tick actually sends the repair.
+        m.owned = false;
+        m.conflicts += 1;
+        m.last_conflict_at = Some(i.now_ms);
+        s.events.push(Event::Conflict);
+    }
+    write_flag(m, i, s, true);
+}
+
+fn write_flag(m: &mut Memory, i: &Inputs, s: &mut Step, on: bool) {
+    // The settle delay is for retries, never for an opposite command.
+    // A rate-limited first attempt owns nothing until it actually writes.
+    if m.last_write
+        .is_some_and(|(target, t)| target == on && i.now_ms.saturating_sub(t) < SETTLE_MS)
+    {
+        return;
+    }
+    while let Some(&t) = m.writes.front() {
+        if i.now_ms.saturating_sub(t) >= WRITE_WINDOW_MS {
+            m.writes.pop_front();
+        } else {
+            break;
+        }
+    }
+    // Rapid adapter changes must not strand a Mac on battery. Allow the
+    // first inverse write, then throttle repeated failed clears as usual.
+    let releasing = !on && m.owned && m.last_write.is_some_and(|(target, _)| target);
+    if m.writes.len() >= WRITE_LIMIT && !releasing {
+        if m.rate_limited_at
+            .is_none_or(|t| i.now_ms.saturating_sub(t) >= WRITE_WINDOW_MS)
+        {
+            m.rate_limited_at = Some(i.now_ms);
+            s.events.push(Event::RateLimited);
+        }
+        return;
+    }
+    m.owned = true;
+    m.pending = Some(on);
+    m.writes.push_back(i.now_ms);
+    m.last_write = Some((on, i.now_ms));
+    s.actions.push(Action::SetSleepDisabled(on));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn inp(now_s: u64, power: Power, lid: bool, sd: bool) -> Inputs {
+        Inputs {
+            now_ms: now_s * 1000,
+            power,
+            lid_closed: Some(lid),
+            clamshell_sleeps: Some(true),
+            sleep_disabled: Some(sd),
+            battery: Battery {
+                percent: Some(80),
+                discharging: power == Power::Battery,
+            },
+            hot: false,
+            slept: false,
+        }
+    }
+
+    // Explicitly model a flag acquired earlier, never infer ownership from 1.
+    fn owned() -> Memory {
+        Memory {
+            owned: true,
+            ..Memory::default()
+        }
+    }
+
+    /// The write and the macOS acknowledgement are separate ticks. Keep the
+    /// ordered effects together for the behavior checks below.
+    fn release_with_ack(m: &mut Memory, i: &Inputs) -> Step {
+        let mut request = step(m, i);
+        assert_eq!(request.actions, [Action::SetSleepDisabled(false)]);
+        assert!(!request.events.contains(&Event::Released));
+        assert!(m.owned && m.pending == Some(false));
+        let mut next = i.clone();
+        next.now_ms += 100;
+        next.sleep_disabled = Some(false);
+        let ack = step(m, &next);
+        assert!(!m.owned && m.pending.is_none());
+        request.actions.extend(ack.actions);
+        request.events.extend(ack.events);
+        request
+    }
+
+    #[test]
+    fn failed_clear_retries_until_confirmed_and_leaves_future_holds_alone() {
+        for mode in ["floor", "hot", "unplugged"] {
+            let mut m = owned();
+            step(&mut m, &inp(0, Power::Ac, true, true));
+            let mut i = inp(1, Power::Battery, true, true);
+            match mode {
+                "floor" => i.battery.percent = Some(15),
+                "hot" => i.hot = true,
+                _ => {}
+            }
+            for t in 1..=7 {
+                i.now_ms = t * 1000;
+                i.sleep_disabled = (t != 3).then_some(true);
+                let s = step(&mut m, &i);
+                assert_eq!(
+                    s.actions,
+                    if t % 3 == 1 {
+                        vec![Action::SetSleepDisabled(false)]
+                    } else {
+                        vec![]
+                    }
+                );
+                assert!(m.owned && !s.events.contains(&Event::Released));
+                assert_eq!(m.sleep_requests, 0);
+            }
+            i.now_ms += 1000;
+            i.sleep_disabled = Some(false);
+            let ack = step(&mut m, &i);
+            assert!(!m.owned && ack.events.contains(&Event::Released));
+            assert!(ack.actions.contains(&Action::SleepNow));
+            i.sleep_disabled = Some(true);
+            i.now_ms += BAG_RETRY_MS;
+            assert_eq!(step(&mut m, &i).actions, []);
+        }
+    }
+
+    #[test]
+    fn reconnection_cancels_pending_sleep() {
+        {
+            let mut m = owned();
+            step(&mut m, &inp(0, Power::Ac, true, true));
+            let i = inp(1, Power::Battery, true, true);
+            step(&mut m, &i);
+            let back = step(&mut m, &inp(2, Power::Ac, true, true));
+            assert!(back.actions.contains(&Action::SetSleepDisabled(true)));
+            assert!(!back.actions.contains(&Action::SleepNow));
+            assert!(m.bag_due.is_none());
+            let late = step(&mut m, &inp(3, Power::Ac, true, false));
+            assert_eq!(late.actions, []);
+            assert_eq!(m.conflicts, 0);
+        }
+    }
+
+    #[test]
+    fn repeated_unconfirmed_writes_are_not_new_conflicts() {
+        let mut m = Memory::default();
+        for t in 0..=8 {
+            step(&mut m, &inp(t, Power::Ac, true, false));
+        }
+        assert_eq!(m.conflicts, 0);
+        step(&mut m, &inp(9, Power::Ac, true, true));
+        for t in 10..=20 {
+            step(&mut m, &inp(t, Power::Ac, true, false));
+        }
+        assert_eq!(m.conflicts, 1);
+    }
+
+    #[test]
+    fn external_clear_then_new_hold_during_settle_belongs_to_the_other_app() {
+        for power in [Power::Ac, Power::Unknown] {
+            let mut m = Memory::default();
+            step(&mut m, &inp(0, Power::Ac, true, false));
+            step(&mut m, &inp(1, Power::Ac, true, true));
+            let gap = step(&mut m, &inp(2, power, true, false));
+            assert_eq!(gap.actions, []);
+            step(&mut m, &inp(3, Power::Ac, true, true));
+            let off = inp(4, Power::Battery, true, true);
+            assert!(step(&mut m, &off).actions.is_empty() && !m.owned);
+        }
+    }
+
+    #[test]
+    fn ac_with_flag_cleared_sets_it_and_owns_it() {
+        let mut m = Memory::default();
+        let s = step(&mut m, &inp(0, Power::Ac, true, false));
+        assert_eq!(s.actions, vec![Action::SetSleepDisabled(true)]);
+        assert_eq!(s.events, vec![Event::Holding]);
+        assert!(m.owned);
+        assert_eq!(s.phase, Phase::Holding);
+        assert_eq!(s.display_hold, Some(true));
+    }
+
+    #[test]
+    fn failed_flag_start_never_claims_a_later_foreign_hold() {
+        let mut m = Memory::default();
+        let mut i = inp(0, Power::Ac, true, false);
+        step(&mut m, &i);
+        m.flag_rejected(None, Some(false));
+        assert!(!m.owned && m.pending.is_none());
+        i.sleep_disabled = Some(true);
+        step(&mut m, &i);
+        i.power = Power::Battery;
+        assert_eq!(step(&mut m, &i).actions, []);
+        // If the rejected command was a cancellation, the older ON still counts.
+        m.flag_rejected(Some(true), Some(false));
+        assert!(m.owned && m.pending == Some(true));
+    }
+
+    #[test]
+    fn never_clears_a_preexisting_flag_after_unplug() {
+        let mut m = Memory::default();
+        for power in [Power::Ac, Power::Battery] {
+            let s = step(&mut m, &inp(0, power, true, true));
+            assert!(s.actions.is_empty() && !m.owned);
+        }
+    }
+    #[test]
+    fn closing_during_release_uses_the_confirmed_lid_reading() {
+        for closed in [false, true] {
+            let mut m = owned();
+            step(&mut m, &inp(0, Power::Ac, !closed, true));
+            step(&mut m, &inp(1, Power::Battery, !closed, true));
+            let ack = step(&mut m, &inp(2, Power::Battery, closed, false));
+            assert_eq!(ack.actions.contains(&Action::SleepNow), closed);
+        }
+    }
+
+    #[test]
+    fn startup_without_a_live_trigger_never_renews_a_cleared_hold() {
+        for sd in [false, true] {
+            let mut m = owned();
+            let i = inp(1, Power::Battery, true, sd);
+            let s = step(&mut m, &i);
+            assert_eq!(s.phase, Phase::Released);
+            assert_eq!(m.conflicts, 0);
+            assert_eq!(
+                s.actions,
+                if sd {
+                    vec![Action::SetSleepDisabled(false)]
+                } else {
+                    vec![]
+                }
+            );
+            assert_eq!(m.owned, sd);
+        }
+    }
+
+    #[test]
+    fn a_restart_without_a_live_hold_only_finishes_cleanup() {
+        for pending in [None, Some(false)] {
+            for battery in [Some(10), Some(80), None] {
+                let mut m = Memory { pending, ..owned() };
+                let mut i = inp(0, Power::Battery, true, true);
+                i.battery.percent = battery;
+
+                let s = release_with_ack(&mut m, &i);
+                assert_eq!(s.actions, [Action::SetSleepDisabled(false)]);
+                assert!(m.bag_due.is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn only_a_short_power_gap_keeps_the_remaining_sleep_budget() {
+        for (gap, fault) in [
+            (1, ""),
+            (3, ""),
+            (4, ""),
+            (1, "veto"),
+            (1, "lid"),
+            (1, "wake"),
+            (1, "external"),
+        ] {
+            let mut m = owned();
+            step(&mut m, &inp(0, Power::Ac, true, true));
+            let first = release_with_ack(&mut m, &inp(1, Power::Battery, true, true));
+            assert!(first.actions.contains(&Action::SleepNow));
+            let mut unknown = inp(62, Power::Unknown, true, false);
+            assert!(step(&mut m, &unknown).actions.is_empty());
+            unknown.now_ms += 50;
+            match fault {
+                "veto" => unknown.clamshell_sleeps = Some(false),
+                "lid" => unknown.lid_closed = None,
+                "wake" => unknown.slept = true,
+                "external" => unknown.sleep_disabled = Some(true),
+                _ => {}
+            }
+            assert!(step(&mut m, &unknown).actions.is_empty());
+            let next = step(&mut m, &inp(62 + gap, Power::Battery, true, false));
+            let retry = gap <= 3 && fault.is_empty();
+            assert_eq!(next.events.contains(&Event::SleepRetried(2)), retry);
+            assert_eq!(next.actions.contains(&Action::SleepNow), retry);
+            let last = step(&mut m, &inp(130, Power::Battery, true, false));
+            assert_eq!(last.events.contains(&Event::SleepRetried(3)), retry);
+            assert!(step(&mut m, &inp(200, Power::Battery, true, false))
+                .actions
+                .is_empty());
+        }
+    }
+
+    #[test]
+    fn low_battery_with_unknown_supply_can_release_but_cannot_request_sleep() {
+        let mut m = owned();
+        step(&mut m, &inp(0, Power::Ac, true, true));
+        let mut i = inp(31, Power::Unknown, true, true);
+        i.battery = Battery {
+            percent: Some(7),
+            discharging: true,
+        };
+        let release = release_with_ack(&mut m, &i);
+        assert_eq!(release.actions, [Action::SetSleepDisabled(false)]);
+        assert!(m.low);
+        i.sleep_disabled = Some(false);
+        i.battery.percent = Some(80);
+        assert!(step(&mut m, &i).actions.is_empty());
+        assert!(m.low);
+    }
+
+    #[test]
+    fn uncertain_lid_or_system_veto_cancels_bag_retries() {
+        for (lid, clamshell) in [
+            (None, Some(true)),
+            (Some(true), None),
+            (Some(true), Some(false)),
+        ] {
+            let mut m = owned();
+            step(&mut m, &inp(0, Power::Ac, true, true));
+            let mut i = inp(1, Power::Battery, true, true);
+            let s = release_with_ack(&mut m, &i);
+            assert!(s.actions.contains(&Action::SleepNow));
+            i.now_ms += BAG_RETRY_MS + 100;
+            i.sleep_disabled = Some(false);
+            i.lid_closed = lid;
+            i.clamshell_sleeps = clamshell;
+            assert_eq!(step(&mut m, &i).actions, []);
+            assert_eq!(
+                step(&mut m, &inp(180, Power::Battery, true, false)).actions,
+                []
+            );
+        }
+    }
+
+    #[test]
+    fn waits_for_the_kernel_before_writing_again() {
+        let mut m = Memory::default();
+        step(&mut m, &inp(0, Power::Ac, true, false));
+        for t in 1..3 {
+            let s = step(&mut m, &inp(t, Power::Ac, true, false));
+            assert_eq!(s.actions, [], "wrote again at {t}s");
+        }
+        assert_eq!(m.conflicts, 0);
+    }
+
+    #[test]
+    fn restores_when_another_tool_clears_the_flag() {
+        let mut m = owned();
+        step(&mut m, &inp(0, Power::Ac, true, true));
+        let s = step(&mut m, &inp(10, Power::Ac, true, false));
+        assert_eq!(s.actions, vec![Action::SetSleepDisabled(true)]);
+        assert_eq!(s.events, vec![Event::Conflict]);
+        assert_eq!(m.conflicts, 1);
+    }
+
+    #[test]
+    fn safety_survives_slow_clear_or_one_missing_reading_but_not_a_veto() {
+        for fault in ["late", "power", "lid", "policy", "veto", "slept"] {
+            let mut m = owned();
+            step(&mut m, &inp(0, Power::Ac, true, true));
+            let mut i = inp(1, Power::Battery, true, true);
+            i.battery.percent = Some(10);
+            step(&mut m, &i);
+            let mut gap = i.clone();
+            gap.now_ms += 50;
+            match fault {
+                "power" => gap.power = Power::Unknown,
+                "lid" => gap.lid_closed = None,
+                "policy" => gap.clamshell_sleeps = None,
+                "veto" => gap.clamshell_sleeps = Some(false),
+
+                "slept" => gap.slept = true,
+                _ => gap.now_ms += 75_000,
+            }
+            assert!(!step(&mut m, &gap).actions.contains(&Action::SleepNow));
+            i.now_ms = gap.now_ms + 1000;
+            i.sleep_disabled = Some(false);
+            let s = step(&mut m, &i);
+            assert_eq!(
+                s.actions.contains(&Action::SleepNow),
+                matches!(fault, "late" | "power" | "lid" | "policy"),
+                "{fault}: {s:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn recovery_converges_to_the_latest_request_after_input_and_write_failures() {
+        // Fixed seeds make failures reproducible. One tick here is a partial
+        // sensor update, a power change or a write that may not take effect.
+        for seed in 1..=4096_u64 {
+            let mut r = seed;
+            let mut next = || {
+                r = r
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                r >> 31
+            };
+            let mut m = Memory::default();
+            let mut flag = false;
+            let mut now = 0;
+            for _ in 0..80 {
+                now += 50 + next() % 400;
+                let power =
+                    [Power::Ac, Power::Battery, Power::Ac, Power::Unknown][(next() % 4) as usize];
+                let mut i = inp(0, power, true, flag);
+                i.now_ms = now;
+                i.sleep_disabled = (next() % 6 != 0).then_some(flag);
+                i.lid_closed = (next() % 6 != 0).then_some(true);
+                i.clamshell_sleeps = (next() % 7 != 0).then_some(true);
+                i.battery.percent = Some(if next() % 5 == 0 { 10 } else { 85 });
+                i.hot = next() % 6 == 0;
+                i.slept = next() % 9 == 0;
+                for action in step(&mut m, &i).actions {
+                    match action {
+                        Action::SetSleepDisabled(on) if next() % 4 != 0 => flag = on,
+                        Action::SleepNow => assert!(
+                            (power == Power::Battery || (power == Power::Ac && m.hot))
+                                && !i.slept
+                                && i.sleep_disabled == Some(false)
+                                && i.lid_closed == Some(true)
+                                && i.clamshell_sleeps == Some(true),
+                            "seed {seed}"
+                        ),
+
+                        _ => {}
+                    }
+                }
+            }
+            // Once the errors stop, allow a full rate-limit window and an
+            // acknowledgement. Neither old writes nor sleep requests may recur.
+            let want = seed % 2 == 0;
+            for tick in 1..=20 {
+                let mut i = inp(
+                    0,
+                    if want { Power::Ac } else { Power::Battery },
+                    false,
+                    flag,
+                );
+                i.now_ms = now + tick * 1000;
+
+                let s = step(&mut m, &i);
+                assert_eq!(s.display_hold, Some(want), "seed {seed}");
+                for a in s.actions {
+                    if a == Action::PromoteWake {
+                        continue;
+                    }
+                    assert_eq!(a, Action::SetSleepDisabled(want), "seed {seed}");
+                    flag = want;
+                }
+                if tick * 1000 > WRITE_WINDOW_MS + 1000 {
+                    assert_eq!(
+                        (flag, m.owned, m.pending),
+                        (want, want, None),
+                        "seed {seed}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn tug_of_war_is_rate_limited() {
+        let mut m = owned();
+        step(&mut m, &inp(0, Power::Ac, true, true));
+        let mut writes = 0;
+        for t in 1..=60 {
+            let s = step(&mut m, &inp(t, Power::Ac, true, false));
+            writes += s
+                .actions
+                .iter()
+                .filter(|a| **a == Action::SetSleepDisabled(true))
+                .count();
+        }
+        assert!(writes <= 30, "{writes} writes in 60 s");
+        assert!(writes >= 15, "gave up too easily: {writes}");
+    }
+
+    #[test]
+    fn release_with_lid_open_does_not_request_sleep() {
+        let mut m = owned();
+        step(&mut m, &inp(0, Power::Ac, false, true));
+        let s = release_with_ack(&mut m, &inp(1, Power::Battery, false, true));
+        assert_eq!(s.actions, vec![Action::SetSleepDisabled(false)]);
+        assert_eq!(
+            s.events,
+            vec![Event::PowerChanged(Power::Battery), Event::Released]
+        );
+    }
+
+    #[test]
+    fn bag_check_retries_sleep_up_to_three_times() {
+        let mut m = owned();
+        step(&mut m, &inp(0, Power::Ac, true, true));
+        step(&mut m, &inp(1, Power::Battery, true, true));
+        step(&mut m, &inp(121, Power::Battery, true, false));
+        let mut retries = Vec::new();
+        for t in 122..=600 {
+            let s = step(&mut m, &inp(t, Power::Battery, true, false));
+            for e in s.events {
+                if let Event::SleepRetried(n) = e {
+                    retries.push((t, n));
+                }
+            }
+        }
+        assert_eq!(retries, vec![(181, 2), (241, 3)]);
+    }
+
+    #[test]
+    fn bag_check_leaves_wakes_after_a_real_sleep_alone() {
+        let mut m = owned();
+        step(&mut m, &inp(0, Power::Ac, true, true));
+        step(&mut m, &inp(1, Power::Battery, true, true));
+        let s = step(&mut m, &inp(121, Power::Battery, true, false));
+        assert!(s.events.contains(&Event::SleepRequested));
+        // It slept; an hour later a Power Nap dark wake runs with the lid closed.
+        let mut woke = inp(3721, Power::Battery, true, false);
+        woke.slept = true;
+        let mut events = step(&mut m, &woke).events;
+        for t in 3722..=4000 {
+            events.extend(step(&mut m, &inp(t, Power::Battery, true, false)).events);
+        }
+        assert!(
+            events.iter().all(|e| !matches!(e, Event::SleepRetried(_))),
+            "{events:?}"
+        );
+    }
+
+    #[test]
+    fn unplug_releases_and_sleeps_on_ack_without_a_grace_period() {
+        let mut m = owned();
+        step(&mut m, &inp(0, Power::Ac, true, true));
+        let s = release_with_ack(&mut m, &inp(1, Power::Battery, true, true));
+        assert!(s.actions.contains(&Action::SleepNow), "{:?}", s.actions);
+        assert!(s.events.contains(&Event::SleepRequested), "{:?}", s.events);
+    }
+
+    #[test]
+    fn power_back_after_release_reclaims() {
+        let mut m = owned();
+        step(&mut m, &inp(0, Power::Ac, true, true));
+        step(&mut m, &inp(1, Power::Battery, true, true));
+        step(&mut m, &inp(121, Power::Battery, true, true));
+        let s = step(&mut m, &inp(300, Power::Ac, true, false));
+        assert_eq!(
+            s.actions,
+            vec![Action::PromoteWake, Action::SetSleepDisabled(true)]
+        );
+        assert!(m.owned);
+    }
+
+    #[test]
+    fn never_claims_on_battery_without_a_reason() {
+        let mut m = Memory::default();
+        let s = step(&mut m, &inp(0, Power::Battery, true, false));
+        assert_eq!(s.actions, []);
+        let s = step(&mut m, &inp(500, Power::Battery, true, true));
+        assert_eq!(s.actions, [], "touched a flag it does not own");
+        assert!(!m.owned);
+    }
+
+    #[test]
+    fn unknown_power_changes_nothing_including_the_display() {
+        let mut m = owned();
+        step(&mut m, &inp(0, Power::Ac, true, true));
+        let s = step(&mut m, &inp(1, Power::Unknown, true, true));
+        assert_eq!(s.actions, []);
+        assert_eq!(s.phase, Phase::UnknownPower);
+        assert_eq!(s.display_hold, None);
+        assert!(m.owned);
+    }
+
+    #[test]
+    fn a_clear_during_unknown_power_ends_only_a_confirmed_hold() {
+        let mut m = owned();
+        step(&mut m, &inp(0, Power::Ac, true, true));
+        step(&mut m, &inp(1, Power::Unknown, true, false));
+        let foreign = step(&mut m, &inp(2, Power::Battery, true, true));
+        assert!(foreign.actions.is_empty() && !m.owned);
+        let mut m = Memory::default();
+        step(&mut m, &inp(0, Power::Ac, true, false));
+        step(&mut m, &inp(1, Power::Unknown, true, false));
+        assert!(m.owned && m.pending == Some(true));
+    }
+
+    #[test]
+    fn unreadable_flag_does_not_confer_ownership() {
+        let mut m = Memory::default();
+        let mut i = inp(0, Power::Ac, true, false);
+        i.sleep_disabled = None;
+        assert_eq!(step(&mut m, &i).actions, []);
+        assert!(!m.owned);
+        i.sleep_disabled = Some(false);
+        assert_eq!(step(&mut m, &i).actions, [Action::SetSleepDisabled(true)]);
+    }
+
+    #[test]
+    fn battery_floor_applies_on_ac_when_discharging() {
+        let mut m = owned();
+        let mut i = inp(0, Power::Ac, true, true);
+        step(&mut m, &i);
+        i.battery = Battery {
+            percent: Some(15),
+            discharging: true,
+        };
+        i.now_ms = 1000;
+        let s = release_with_ack(&mut m, &i);
+        assert_eq!(s.phase, Phase::BatteryLow);
+        assert_eq!(
+            s.actions,
+            vec![Action::SetSleepDisabled(false), Action::SleepNow]
+        );
+    }
+
+    #[test]
+    fn charging_again_clears_the_low_battery() {
+        let mut m = Memory::default();
+        let mut i = inp(0, Power::Battery, true, true);
+        i.battery.percent = Some(10);
+        step(&mut m, &i);
+        assert!(m.low);
+        let mut i = inp(10, Power::Ac, true, false);
+        i.battery.percent = Some(10);
+        let s = step(&mut m, &i);
+        assert!(s.events.contains(&Event::BatteryRecovered));
+        assert_eq!(s.phase, Phase::Holding);
+        assert!(s.actions.contains(&Action::SetSleepDisabled(true)));
+    }
+
+    #[test]
+    fn unreadable_battery_while_discharging_counts_as_low() {
+        let mut m = Memory::default();
+        let mut i = inp(0, Power::Battery, true, false);
+        i.battery.percent = None;
+        let s = step(&mut m, &i);
+        assert_eq!(s.phase, Phase::BatteryLow);
+        assert_eq!(s.actions, [], "nothing owned, nothing to release");
+    }
+
+    #[test]
+    fn final_check_rejects_changed_or_ambiguous_readings() {
+        let i = inp(0, Power::Ac, true, false);
+        let yes = Some(true);
+        let no = Some(false);
+        for (power, lid, causes, disabled, expected) in [
+            (Power::Ac, yes, yes, no, yes),
+            (Power::Ac, yes, no, no, no),
+            (Power::Ac, yes, None, no, None),
+            (Power::Ac, None, yes, no, None),
+            (Power::Ac, no, yes, no, no),
+            (Power::Ac, yes, yes, yes, no),
+            (Power::Ac, yes, yes, None, None),
+            (Power::Battery, yes, yes, no, no),
+            (Power::Unknown, yes, yes, no, None),
+            (Power::Unknown, yes, no, no, no),
+        ] {
+            assert_eq!(i.still_allows_sleep(power, lid, causes, disabled), expected);
+        }
+        let open = inp(0, Power::Ac, false, false);
+        assert_eq!(open.still_allows_sleep(Power::Ac, no, no, no), yes);
+    }
+
+    #[test]
+    fn transient_final_read_rechecks_only_the_first_safety_request() {
+        let mut m = owned();
+        let mut i = inp(0, Power::Ac, true, true);
+        step(&mut m, &i);
+        i = inp(1, Power::Battery, true, true);
+        i.battery.percent = Some(9);
+        let mut s = release_with_ack(&mut m, &i);
+        s.recheck_sleep(&mut m, || None);
+        assert!(!s.actions.contains(&Action::SleepNow));
+        assert!(!s.events.contains(&Event::SleepRequested));
+        i.sleep_disabled = Some(false);
+        i.now_ms += 1000;
+        let first = step(&mut m, &i);
+        assert_eq!(first.actions, [Action::SleepNow]);
+        assert!(first.events.contains(&Event::SleepRequested));
+        i.now_ms += BAG_RETRY_MS;
+        let mut retry = step(&mut m, &i);
+        assert!(retry.events.contains(&Event::SleepRetried(2)));
+        retry.recheck_sleep(&mut m, || None);
+        assert!(retry.actions.is_empty() && m.bag_due.is_none());
+    }
+
+    #[test]
+    fn a_real_lid_close_after_unplug_requests_sleep_once() {
+        let mut m = Memory::default();
+        step(&mut m, &inp(0, Power::Battery, false, false));
+        let next = inp(1, Power::Battery, true, false);
+        assert_eq!(step(&mut m, &next).actions, [Action::SleepNow]);
+        assert_eq!(step(&mut m, &next).actions, []);
+        let mut wake = inp(3, Power::Battery, true, false);
+        wake.slept = true;
+        assert_eq!(step(&mut m, &wake).actions, []);
+        assert_eq!(
+            step(&mut m, &inp(70, Power::Battery, true, false)).actions,
+            []
+        );
+    }
+
+    #[test]
+    fn battery_close_survives_missing_power_but_not_a_veto_or_wake() {
+        let mut m = Memory::default();
+        step(&mut m, &inp(0, Power::Battery, false, false));
+        let closed = inp(2, Power::Battery, true, false);
+        let missing = inp(1, Power::Unknown, true, false);
+        let mut dock = missing.clone();
+        dock.clamshell_sleeps = Some(false);
+        let mut foreign = missing.clone();
+        foreign.sleep_disabled = Some(true);
+        let mut wake = missing.clone();
+        wake.slept = true;
+        wake.lid_closed = None;
+        for sample in [dock, foreign, wake] {
+            let mut branch = m.clone();
+            assert!(step(&mut branch, &sample).actions.is_empty());
+            assert!(step(&mut branch, &closed).actions.is_empty());
+        }
+        assert!(step(&mut m, &missing).actions.is_empty());
+        assert_eq!(step(&mut m, &closed).actions, [Action::SleepNow]);
+    }
+
+    #[test]
+    fn thermal_stop_releases_during_a_power_gap_but_waits_to_request_sleep() {
+        for source in [Power::Ac, Power::Battery] {
+            let mut m = owned();
+            step(&mut m, &inp(0, Power::Ac, true, true));
+            let mut gap = inp(59, Power::Unknown, true, true);
+            assert_eq!(step(&mut m, &gap).display_hold, None);
+            gap.hot = true;
+            gap.now_ms = 60_000;
+            let stop = step(&mut m, &gap);
+            assert_eq!(stop.phase, Phase::Hot);
+            assert_eq!(stop.display_hold, Some(false));
+            assert_eq!(stop.actions, [Action::SetSleepDisabled(false)]);
+            assert!(stop.events.contains(&Event::ThermalStop));
+            gap.now_ms += SETTLE_MS;
+            assert_eq!(
+                step(&mut m, &gap).actions,
+                [Action::SetSleepDisabled(false)]
+            );
+            gap.sleep_disabled = Some(false);
+            for sec in 64..=400 {
+                gap.now_ms = sec * 1000;
+                let s = step(&mut m, &gap);
+                assert!(s.actions.is_empty() && !m.owned && m.sleep_requests == 0);
+                assert_eq!(s.display_hold, Some(false));
+            }
+            gap.power = source;
+            gap.now_ms += 1000;
+            assert_eq!(step(&mut m, &gap).actions, [Action::SleepNow]);
+            assert!(step(&mut m, &gap).actions.is_empty());
+        }
+    }
+
+    #[test]
+    fn rejected_thermal_clear_survives_cooling_but_not_a_new_hold_or_foreign_flag() {
+        for ac_returns in [false, true] {
+            let mut m = owned();
+            step(&mut m, &inp(0, Power::Ac, true, true));
+            let mut i = inp(60, Power::Unknown, true, true);
+            i.hot = true;
+            for _ in 0..2 {
+                assert_eq!(step(&mut m, &i).actions, [Action::SetSleepDisabled(false)]);
+                m.flag_rejected(None, Some(true));
+                assert!(m.releasing() && m.pending.is_none());
+                i.now_ms += SETTLE_MS;
+            }
+            i.hot = false;
+            if ac_returns {
+                i.power = Power::Ac;
+                assert!(step(&mut m, &i).actions.is_empty() && !m.releasing());
+                i.power = Power::Unknown;
+                i.slept = true;
+                assert!(step(&mut m, &i).actions.is_empty());
+                i.slept = false;
+                assert!(step(&mut m, &i).actions.is_empty() && m.owned);
+            } else {
+                assert_eq!(step(&mut m, &i).actions, [Action::SetSleepDisabled(false)]);
+                i.sleep_disabled = Some(false);
+                let ack = step(&mut m, &i);
+                assert!(ack.actions.is_empty() && !m.releasing() && !m.owned);
+                i.sleep_disabled = Some(true);
+                i.now_ms += SETTLE_MS;
+                assert!(step(&mut m, &i).actions.is_empty() && !m.owned);
+            }
+        }
+    }
+
+    #[test]
+    fn cooling_before_a_clear_is_confirmed_does_not_strand_the_flag() {
+        let mut m = owned();
+        step(&mut m, &inp(0, Power::Ac, true, true));
+        let mut i = inp(60, Power::Unknown, true, true);
+        i.hot = true;
+        assert_eq!(step(&mut m, &i).actions, [Action::SetSleepDisabled(false)]);
+        i.hot = false;
+        i.now_ms += SETTLE_MS;
+        let retry = step(&mut m, &i);
+        assert_eq!(retry.phase, Phase::UnknownPower);
+        assert_eq!(retry.actions, [Action::SetSleepDisabled(false)]);
+        i.sleep_disabled = Some(false);
+        assert!(step(&mut m, &i).actions.is_empty() && !m.owned);
+        i.sleep_disabled = Some(true);
+        i.now_ms += SETTLE_MS;
+        assert!(step(&mut m, &i).actions.is_empty() && !m.owned);
+    }
+
+    #[test]
+    fn heat_never_clears_an_external_hold_or_restarts_after_one_open_sample() {
+        for ours in [true, false] {
+            let mut m = Memory {
+                owned: ours,
+                ..Memory::default()
+            };
+            step(&mut m, &inp(0, Power::Ac, true, true));
+            let mut i = inp(60, Power::Unknown, true, true);
+            i.hot = true;
+            let stop = step(&mut m, &i);
+            assert_eq!(
+                stop.actions.contains(&Action::SetSleepDisabled(false)),
+                ours
+            );
+            i.sleep_disabled = Some(!ours);
+            i.power = Power::Ac;
+            for lid in [Some(false), Some(true), None] {
+                i.now_ms += 1000;
+                i.lid_closed = lid;
+                let s = step(&mut m, &i);
+                assert_eq!(s.phase, Phase::Hot);
+                assert_eq!(s.display_hold, Some(false));
+                assert!(s.actions.is_empty() && !m.owned);
+            }
+        }
+    }
+
+    #[test]
+    fn low_battery_defers_one_reconnect_wake_until_recovery() {
+        let mut m = Memory::default();
+        let mut i = inp(0, Power::Battery, true, false);
+        i.battery.percent = Some(10);
+        step(&mut m, &i);
+        for power in [Power::Ac, Power::Unknown, Power::Ac] {
+            i.power = power;
+            i.now_ms += 1000;
+            let s = step(&mut m, &i);
+            assert!(s.actions.is_empty() && m.low);
+        }
+        i.battery.discharging = false;
+        let recovery = step(&mut m, &i);
+        assert_eq!(
+            recovery.actions,
+            [Action::PromoteWake, Action::SetSleepDisabled(true)]
+        );
+        i.sleep_disabled = Some(true);
+        i.now_ms += 60_000;
+        assert!(step(&mut m, &i).actions.is_empty());
+    }
+
+    #[test]
+    fn hot_closed_mac_releases_on_either_supply() {
+        for power in [Power::Ac, Power::Battery] {
+            let mut m = owned();
+            step(&mut m, &inp(0, Power::Ac, true, true));
+            let mut i = inp(1, power, true, true);
+            i.hot = true;
+            let s = release_with_ack(&mut m, &i);
+            assert_eq!(s.phase, Phase::Hot);
+            assert_eq!(s.display_hold, Some(false));
+            assert_eq!(
+                s.actions,
+                [Action::SetSleepDisabled(false), Action::SleepNow]
+            );
+            assert!(s.events.contains(&Event::ThermalStop));
+            let normal = step(&mut m, &inp(3, power, true, false));
+            assert_eq!(normal.phase == Phase::Holding, power == Power::Ac);
+        }
+    }
+
+    #[test]
+    fn a_late_veto_stops_retries_without_undoing_release() {
+        let mut m = owned();
+        step(&mut m, &inp(0, Power::Ac, true, true));
+        let mut s = release_with_ack(&mut m, &inp(1, Power::Battery, true, true));
+        s.recheck_sleep(&mut m, || Some(false));
+        assert!(!s.actions.contains(&Action::SleepNow));
+        assert!(s.events.contains(&Event::Released));
+        assert!(!m.owned && m.bag_due.is_none());
+    }
+
+    #[test]
+    fn uncertain_wake_releases_the_old_flag_without_another_sleep() {
+        let mut m = owned();
+        step(&mut m, &inp(0, Power::Ac, true, true));
+        let mut wake = inp(1, Power::Unknown, true, true);
+        wake.slept = true;
+        assert!(step(&mut m, &wake).actions.is_empty());
+        let off = release_with_ack(&mut m, &inp(2, Power::Battery, true, true));
+        assert_eq!(off.actions, [Action::SetSleepDisabled(false)]);
+        assert!(m.bag_due.is_none());
+    }
+
+    #[test]
+    fn power_chatter_shares_a_wake_helper_until_expiry_or_real_sleep() {
+        let mut m = Memory::default();
+        let mut promotions = Vec::new();
+        for t in 0..=35 {
+            let power = if t % 2 == 0 {
+                Power::Battery
+            } else {
+                Power::Ac
+            };
+            let mut i = inp(t, power, false, false);
+            i.slept = t == 34;
+            if step(&mut m, &i).actions.contains(&Action::PromoteWake) {
+                promotions.push(t);
+            }
+        }
+        assert_eq!(promotions, [1, 31, 35]);
+    }
+
+    #[test]
+    fn cable_chatter_never_blocks_the_last_clear() {
+        let mut m = Memory::default();
+        for t in 0..6 {
+            let plugged = t % 2 == 0;
+            let power = if plugged { Power::Ac } else { Power::Battery };
+            let s = step(&mut m, &inp(t, power, true, !plugged));
+            assert!(s.actions.contains(&Action::SetSleepDisabled(plugged)));
+        }
+        assert_eq!(m.pending, Some(false));
+        let ack = step(&mut m, &inp(6, Power::Battery, true, false));
+        assert!(!m.owned && ack.actions.contains(&Action::SleepNow));
+    }
+
+    #[test]
+    fn low_battery_latches_until_five_points_above_the_floor() {
+        let mut m = Memory::default();
+        for (level, protected) in [(20, false), (19, true), (24, true), (25, false)] {
+            let mut i = inp(0, Power::Ac, true, false);
+            i.battery = Battery {
+                percent: Some(level),
+                discharging: true,
+            };
+            assert_eq!(step(&mut m, &i).phase == Phase::BatteryLow, protected);
+        }
+    }
+}

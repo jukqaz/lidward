@@ -1,0 +1,66 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - 'LICENSE-*'
+      - '.github/workflows/publish.yml'
+  # PRs use audit.yml. Only a full run on main can authorize publication.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  audit:
+    uses: ./.github/workflows/audit.yml
+
+  lidward-macos:
+    needs: audit
+    runs-on: macos-26
+    timeout-minutes: 6
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-bin: 'false'
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Test and build both app configurations
+        shell: bash
+        run: |
+          # Run the long power simulations as soon as the signed CLI is available.
+          sh app/build.sh &
+          product=$!
+          # The update signer is deliberately excluded. Keychain trusts its exact build.
+          swift format lint --strict -r app/Lidward app/tests \
+            app/tools/make-icon.swift app/tools/verify-update.swift
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          wait "$product"
+          python3 -B scripts/field-sim.py app/build/Lidward.app/Contents/MacOS/lidward-cli \
+            lid_close_unplug unplug_then_close legacy_settings release_retry foreign_flag close_during_release \
+            restart_during_release legacy_owner retired_controls rejected_commands missing_owner stale_owner \
+            stale_clear_record conflict battery_floor thermal_ac thermal_battery \
+            weak_reconnect thermal_unknown_power restart_thermal restart_drain &
+          simulation=$!
+          # The dev build scores both renders and native menu interactions.
+          sh app/build.sh --dev &
+          appearance=$!
+          sh app/tests/run.sh
+          wait "$simulation"
+          wait "$appearance"
+      - name: Summarize design checks
+        if: always() && hashFiles('app/build/dev/design-score.md') != ''
+        run: cat app/build/dev/design-score.md >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,23 @@
+---
+source: src/cli.rs
+expression: "plist_text(files::GUARD_LABEL, &[\"guard\"], false)"
+---
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>io.github.jukqaz.lidward.guard</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/local/libexec/lidward</string>
+    <string>guard</string>
+  </array>
+  <key>StartInterval</key>
+  <integer>60</integer>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>StandardErrorPath</key>
+  <string>/var/log/lidward/stderr.log</string>
+</dict>
+</plist>

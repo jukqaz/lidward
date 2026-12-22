@@ -1,0 +1,26 @@
+# Dependency policy for the root daemon, checked by `cargo deny check` in CI.
+
+[graph]
+# Lidward only ships for Apple Silicon Macs.
+targets = ["aarch64-apple-darwin"]
+
+[advisories]
+# RustSec: vulnerable and unsound crates always fail. Unmaintained and
+# yanked crates fail too, so a replacement is chosen before release.
+unmaintained = "all"
+yanked = "deny"
+ignore = []
+
+[licenses]
+# Compatible with shipping Lidward under MIT OR Apache-2.0.
+allow = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "Unicode-3.0"]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+# crates.io only: no git dependencies or other registries.
+unknown-registry = "deny"
+unknown-git = "deny"

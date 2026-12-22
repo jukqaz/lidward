@@ -1,0 +1,239 @@
+import Foundation
+
+var failed = 0
+func check(_ name: String, _ ok: Bool) {
+    if !ok { failed += 1 }
+    print("\(ok ? "PASS" : "FAIL")  \(name)")
+}
+
+let ready = DaemonStatus(
+    fresh: true, installed: true, phase: "holding", sleepDisabled: true, owned: true, power: "AC", battery: 80,
+    lidClosed: false, displayHeld: true, displayRequested: true, version: DaemonStatus.minimumServiceVersion,
+    thermalPressure: 0)
+
+func status(_ change: (inout DaemonStatus) -> Void) -> DaemonStatus {
+    var copy = ready
+    change(&copy)
+    return copy
+}
+
+check("confirmed hold", ready.holding && ready.title == "잠자기 방지 중" && ready.updateWaitReason == nil)
+check("service absent", DaemonStatus().serviceAction == "전원 서비스 설치…" && !DaemonStatus().holding)
+check("stale service hides old power", status { $0.fresh = false }.summary.contains("확인할 수 없습니다"))
+check("needs service update on 0.4.6", status { $0.version = "0.4.6" }.needsServiceUpdate)
+check("0.5.0 needs the power transition fixes", status { $0.version = "0.5.0" }.needsServiceUpdate)
+check("0.5.1 needs protection fixes", status { $0.version = "0.5.1" }.needsServiceUpdate)
+check("0.5.2 needs closed service replacement", status { $0.version = "0.5.2" }.needsServiceUpdate)
+check("0.5.3 still runs the old service", status { $0.version = "0.5.3" }.needsServiceUpdate)
+check("0.5.4 needs restart protection", status { $0.version = "0.5.4" }.needsServiceUpdate)
+check("do not downgrade a newer service", !status { $0.version = "0.6.0" }.needsServiceUpdate)
+check("ambiguous versions cannot force a reinstall", !status { $0.version = "0.5-beta" }.needsServiceUpdate)
+let current = DaemonStatus.minimumServiceVersion
+for version in [nil, "", "broken", "1.2", "0.01.2", "0.5.1\n"] {
+    let invalid = status { $0.version = version }
+    check(
+        "unreadable service version has a warning without a privileged action: \(String(describing: version))",
+        invalid.serviceVersionUnknown && invalid.title == "서비스 버전 미확인" && invalid.serviceAction == nil
+            && invalid.versionLabel(appVersion: current) == "앱 \(current) · 서비스 버전 미확인"
+            && invalid.updateWaitReason != nil && MenuBarIcon.glyph(for: invalid) == .alert)
+}
+check("one version label when equal", ready.versionLabel(appVersion: current) == "앱·서비스 \(current)")
+for invalid in ["", "1.1", "-1.0.0", "+1.0.0", "v0.4.0", "01.0.0", "0..4.6", "1.1.1.dev"] {
+    check("strict release version \(invalid)", LidwardVersion.isOlder(invalid, than: "2.0.0") == nil)
+}
+let pending = status {
+    $0.sleepDisabled = false
+    $0.pendingSleepDisabled = true
+}
+check("a request alone is not a confirmed hold", !pending.holding && pending.issue == "잠자기 방지 적용 중")
+let effective = status { $0.owned = false }
+check(
+    "effective external hold keeps display management without claiming ownership",
+    effective.holding && effective.externalHold && effective.title.contains("외부 설정")
+        && MenuBarIcon.glyph(for: effective) == .alert && effective.updateWaitReason == nil)
+let foreign = status {
+    $0.owned = false
+    $0.phase = "off"
+}
+check(
+    "external hold after release explains the conflict",
+    !foreign.holding && foreign.title.contains("외부 설정") && foreign.updateWaitReason?.contains("Lidward 이외") == true)
+let unknownOwner = status { $0.owned = nil }
+check(
+    "missing ownership is not a confirmed external hold",
+    !unknownOwner.externalHold && unknownOwner.title.contains("출처"))
+let overheated = status {
+    $0.phase = "thermal"
+    $0.power = "unknown"
+    $0.sleepDisabled = false
+    $0.displayRequested = false
+    $0.displayHeld = false
+}
+check("heat has priority even with missing power", overheated.title == "발열 보호" && overheated.summary.contains("전원 미확인"))
+let releasing = status {
+    $0.phase = "thermal"
+    $0.pendingSleepDisabled = false
+}
+check("unconfirmed release", releasing.title == "잠자기 방지 해제 중")
+let failedDisplay = status { $0.displayHeld = false }
+check("separate display failure", failedDisplay.holding && failedDisplay.title == "화면 유지 실패")
+let noPower = status { $0.power = "?" }
+check("unknown power is not battery", noPower.title == "전원 확인 불가" && noPower.summary.hasPrefix("전원 미확인"))
+let closed = status { $0.lidClosed = true }
+check("closed on AC with service and display holds", closed.updateWaitReason == nil && closed.serviceWaitReason == nil)
+for (thermal, percent, ok) in [
+    (0, 20, true), (2, 80, true), (3, 80, false), (4, 50, false),
+    (nil, 80, false), (0, nil, false), (0, 19, false),
+] as [(Int?, Int?, Bool)] {
+    var s = closed
+    s.thermalPressure = thermal
+    s.battery = percent
+    check(
+        "service change requires confirmed safe readings",
+        (s.serviceWaitReason == nil) == ok && s.updateWaitReason == nil)
+}
+var legacy = status {
+    $0.version = "0.5.3"
+    $0.settingsError = "bad settings"
+    $0.phase = "released"
+    $0.owned = false
+    $0.sleepDisabled = false
+    $0.displayRequested = false
+    $0.displayHeld = false
+}
+check(
+    "repair a legacy configuration without hiding its error",
+    legacy.serviceWaitReason == nil && legacy.updateWaitReason != nil && legacy.issue != nil)
+for change in [
+    { $0.lidClosed = true }, { $0.lidClosed = nil }, { $0.power = "battery" },
+    { $0.discharging = true }, { $0.pendingSleepDisabled = false },
+    { $0.version = "0.5.4" }, { $0.version = nil }, { $0.displayRequested = true },
+] as [(inout DaemonStatus) -> Void] {
+    var s = legacy
+    change(&s)
+    check("other conditions still prevent repair", s.serviceWaitReason != nil)
+}
+check(
+    "battery advice does not require opening the lid",
+    status {
+        $0.lidClosed = true
+        $0.power = "battery"
+    }.updateWaitReason == "전원을 연결해 주세요.")
+let blocked = [
+    DaemonStatus(), status { $0.fresh = false }, noPower, status { $0.lidClosed = nil },
+    status {
+        $0.lidClosed = true
+        $0.owned = false
+    },
+    status {
+        $0.lidClosed = true
+        $0.phase = "grace"
+    },
+    status {
+        $0.lidClosed = true
+        $0.displayHeld = false
+        $0.displayRequested = false
+    },
+    status { $0.power = "battery" }, status { $0.discharging = true },
+    status { $0.settingsError = "malformed" }, status { $0.sleepDisabled = nil }, status { $0.phase = "thermal" },
+    status { $0.pendingSleepDisabled = false }, pending, foreign, releasing, failedDisplay,
+]
+check("all \(blocked.count) unsettled states defer replacement", blocked.allSatisfy { $0.updateWaitReason != nil })
+
+func line(_ event: String, _ second: Int, message: String = "private raw data") -> String {
+    let time = String(format: "%02d", second)
+    return #"{"timestamp":"2026-12-01T01:00:\#(time).100Z","event":"\#(event)","message":"\#(message)"}"#
+}
+let many = (0..<50).map { line($0 % 2 == 0 ? "holding" : "released", $0) }.joined(separator: "\n")
+let logs = LogEvent.read(many)
+check("latest five, newest first", logs.complete && logs.events.count == 5 && logs.events.first?.title == "잠자기 방지 해제")
+check("no raw output in the menu", logs.events.allSatisfy { !$0.title.contains("private") })
+let folded = LogEvent.read([line("sleep", 7), line("sleep", 6), line("system_sleep", 8)].joined(separator: "\n"))
+check("sleep request differs from observed wake", folded.events.map(\.title) == ["Mac이 잠자기에서 깨어남", "Mac 잠자기 요청"])
+let tie = LogEvent.read([line("power", 2, message: "power: AC"), line("holding", 2)].joined(separator: "\n"))
+check("keep original sequence for equal timestamps", tie.events.map(\.title) == ["잠자기 방지 요청", "전원 연결됨"])
+check(
+    "empty logs are distinct from failure", LogEvent.read("").complete && !LogEvent.read("", commandOK: false).complete)
+let partial = LogEvent.read(line("start", 1) + "\nmalformed")
+check("partial output is visible and marked", !partial.complete && partial.events.count == 1)
+check(
+    "routine samples are hidden",
+    ["phase", "inputs", "snapshot"].allSatisfy { LogEvent.read(line($0, 0)).events.isEmpty })
+
+let oldNetworkEvents = LogEvent.read(
+    [line("wifi", 1, message: "power cycle starting"), line("network", 2, message: "network is back")].joined(
+        separator: "\n"))
+check("ignore retired network events", oldNetworkEvents.complete && oldNetworkEvents.events.isEmpty)
+
+check("FileVault unavailable", FileVault.read { _ in "permission denied" } == .unavailable)
+check("cannot confirm authenticated restart", FileVault.read { $0 == "isactive" ? "true" : "" } == .unavailable)
+check("FileVault off", FileVault.read { _ in "false" } == .off)
+check("FileVault supported", FileVault.read { _ in "true" } == .supported)
+check("FileVault unsupported", FileVault.read { $0 == "isactive" ? "true" : "false" } == .unsupported)
+
+let settingsFile = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+if mkfifo(settingsFile.path, 0o600) != 0 { fatalError("fixture") }
+check("never block the menu on a pipe", !DaemonStatus.load(path: settingsFile.path, cliPath: settingsFile.path).fresh)
+try FileManager.default.removeItem(at: settingsFile)
+try Data(repeating: 65, count: 128 * 1024 + 1).write(to: settingsFile)
+check("reject oversized data", !DaemonStatus.load(path: settingsFile.path, cliPath: settingsFile.path).fresh)
+try FileManager.default.removeItem(at: settingsFile)
+var report: [String: Any] = [
+    "pid": Int(getpid()), "dry_run": false, "updated_at": Date().timeIntervalSince1970,
+    "discharging": false, "power": "AC", "phase": "holding", "display_held": true, "lid_closed": false,
+    "sleep_disabled": true, "owned": true, "battery_percent": 800, "version": current,
+]
+func loadReport() throws -> DaemonStatus {
+    try JSONSerialization.data(withJSONObject: report).write(to: settingsFile, options: .atomic)
+    return DaemonStatus.load(path: settingsFile.path, cliPath: settingsFile.path)
+}
+check("valid live report", try (loadReport().updateWaitReason == nil))
+report["owned"] = false
+check("load external owner", try loadReport().externalHold)
+report.removeValue(forKey: "owned")
+check("missing owner cannot claim a hold", try loadReport().owned == nil)
+report["owned"] = 1
+check("numeric values cannot claim ownership", try loadReport().owned == nil)
+report["owned"] = true
+report["version"] = "0.5-invalid"
+check(
+    "a malformed version cannot be shown verbatim",
+    try loadReport().versionLabel(appVersion: current).hasSuffix("서비스 버전 미확인"))
+report["version"] = current
+check("invalid battery percentage is hidden", try loadReport().battery == nil)
+let link = settingsFile.appendingPathExtension("alias")
+try FileManager.default.createSymbolicLink(at: link, withDestinationURL: settingsFile)
+check("do not follow a status link", !DaemonStatus.load(path: link.path, cliPath: settingsFile.path).fresh)
+try FileManager.default.removeItem(at: link)
+report["updated_at"] = Date().timeIntervalSince1970 - 40
+check("stale report", try !loadReport().running)
+report["updated_at"] = Date().timeIntervalSince1970
+report["dry_run"] = true
+check("test report cannot authorize an update", try !loadReport().running)
+report.removeValue(forKey: "dry_run")
+check("incomplete report is not live", try !loadReport().running)
+report["dry_run"] = false
+report["pid"] = 0
+check("no live service without an identity", try !loadReport().running)
+let stopped = try Process.run(URL(fileURLWithPath: "/usr/bin/true"), arguments: [])
+stopped.waitUntilExit()
+report["pid"] = Int(stopped.processIdentifier)
+check("a recent report from a stopped service is not live", try !loadReport().running)
+report["pid"] = Int.max
+check("invalid pid cannot authorize replacement", try !(loadReport().updateWaitReason == nil))
+report["pid"] = Int(getpid())
+report.removeValue(forKey: "discharging")
+check("unknown discharge state cannot authorize an update", try !(loadReport().updateWaitReason == nil))
+try FileManager.default.removeItem(at: settingsFile)
+
+let invalid = LidwardCLI.exec("/usr/bin/printf", ["\\377"])
+check("malformed command output is not an empty success", !invalid.ok)
+let output = LidwardCLI.exec("/usr/bin/printf", ["%090000d", "1"], timeout: 5)
+check("read large CLI output before waiting", output.ok && output.output.count == 90000)
+let start = Date()
+let timeout = LidwardCLI.exec("/bin/sh", ["-c", "trap '' TERM; /bin/sleep 3; exit 0"], timeout: 0.25)
+check("time out even when TERM is ignored", !timeout.ok && Date().timeIntervalSince(start) < 2)
+let inherited = LidwardCLI.exec("/bin/sh", ["-c", "/bin/sleep 3 & exit 0"], timeout: 0.25)
+check("a grandchild holding the pipe cannot block the queue", !inherited.ok && Date().timeIntervalSince(start) < 2)
+check("next command still runs", LidwardCLI.exec("/usr/bin/true", []).ok)
+exit(failed == 0 ? 0 : 1)

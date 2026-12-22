@@ -1,0 +1,42 @@
+---
+source: src/files.rs
+expression: "serde_json::to_string_pretty(&s).unwrap()"
+---
+{
+  "version": "1.2.3",
+  "pid": 4242,
+  "updated_at": 1800000010,
+  "started_at": 1800000000,
+  "dry_run": false,
+  "power": "AC",
+  "battery_percent": 80,
+  "discharging": false,
+  "lid_closed": true,
+  "clamshell_sleeps": false,
+  "sleep_disabled": true,
+  "pending_sleep_disabled": null,
+  "owned": true,
+  "phase": "holding",
+  "reason": "ac",
+  "grace_remaining_s": null,
+  "grace_seconds": 0,
+  "mode": "auto",
+  "mode_until": null,
+  "display_held": true,
+  "display_requested": true,
+  "thermal_pressure": 0,
+  "triggers": [
+    "ac"
+  ],
+  "battery_floor": 20,
+  "display_hold": "always",
+  "end_action": "none",
+  "conflicts": 1,
+  "last_conflict_at": 1799999000,
+  "errors": 0,
+  "last_error": null,
+  "last_error_at": null,
+  "recent": [
+    "hold: ac"
+  ]
+}

@@ -1,0 +1,555 @@
+#!/usr/bin/env python3
+"""Field scenarios without touching the Mac.
+
+Each scenario runs its own `lidward daemon --dry-run` under a private
+LIDWARD_ROOT and drives it through `<run dir>/simulate` (power, lid,
+battery, thermal) and `<run dir>/simulate-once` (another tool
+clearing the flag, a wake from sleep). Dry runs change nothing on the
+system: actions are only logged as "would run".
+
+    python3 scripts/field-sim.py [path/to/lidward] [scenario ...]
+"""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+BIN = str(HERE.parent / "target/release/lidward")
+args = sys.argv[1:]
+if args and os.path.sep in args[0]:
+    BIN = args.pop(0)
+ONLY = set(args)
+BASE = Path(tempfile.mkdtemp(prefix="lidward-sim-"))
+
+
+class Sim:
+    def __init__(self, name):
+        self.name = name
+        self.root = BASE / name
+        self.run = self.root / "var/run/lidward"
+        self.log = self.root / "var/log/lidward/lidward.jsonl"
+        self.env = dict(os.environ, LIDWARD_ROOT=str(self.root))
+        self.checks = []
+        self.t0 = time.monotonic()
+        self.proc = None
+
+    # ---- driving ----
+    def start(self, simulate):
+        self.run.mkdir(parents=True, exist_ok=True)
+        self.set(simulate)
+        with (self.root / "daemon.out").open("w") as out:
+            self.proc = subprocess.Popen([BIN, "daemon", "--dry-run"], env=self.env, stdout=out, stderr=out)
+        self.wait("daemon started", lambda: (self.status() or {}).get("pid") == self.proc.pid, 10)
+
+    def stop(self):
+        if self.proc:
+            if self.proc.poll() is not None:
+                self.fail("daemon exited during scenario", f"exit {self.proc.returncode}")
+                return
+            self.proc.terminate()
+            try:
+                self.proc.wait(5)
+            except subprocess.TimeoutExpired:
+                self.fail("daemon did not stop within 5 seconds")
+                self.proc.kill()
+                self.proc.wait()
+            if self.proc.returncode != 0:
+                self.fail("unclean shutdown", f"exit {self.proc.returncode}")
+
+    def set(self, simulate):
+        # Never let the daemon see a partially written fixture.
+        tmp = self.run / "simulate.tmp"
+        tmp.write_text(simulate)
+        tmp.replace(self.run / "simulate")
+
+    def once(self, tokens):
+        tmp = self.run / "simulate-once.tmp"
+        tmp.write_text(tokens)
+        tmp.replace(self.run / "simulate-once")
+
+    def prior_owner(self, **fields):
+        path = self.root / "Library/Application Support/lidward/owner.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(dict(owned=True, boot_id="prior-boot",
+                                        changed_at=int(time.time()) - 3600, **fields)))
+
+    def cli(self, *a):
+        return subprocess.run([BIN, *a], env=self.env, capture_output=True, text=True, timeout=20)
+
+    # ---- reading ----
+    def status(self):
+        try:
+            return json.loads((self.run / "status.json").read_text())
+        except (OSError, ValueError):
+            return None
+
+    def events(self):
+        try:
+            lines = self.log.read_text().splitlines()
+        except OSError:
+            return []
+        out = []
+        for line in lines:
+            try:
+                out.append(json.loads(line))
+            except ValueError:
+                pass
+        return out
+
+    def has(self, event, text="", since=0, **fields):
+        return self.count(event, text, since, **fields) > 0
+
+    def count(self, event, text="", since=0, **fields):
+        n = 0
+        for i, e in enumerate(self.events()):
+            if i < since or e.get("event") != event or text not in e.get("message", ""):
+                continue
+            if all(str(e.get(k)) == str(v) for k, v in fields.items()):
+                n += 1
+        return n
+
+    def mark(self):
+        return len(self.events())
+
+    def phase(self):
+        s = self.status() or {}
+        return s.get("phase")
+
+    # ---- checking ----
+    def wait(self, what, pred, timeout):
+        start = time.monotonic()
+        while time.monotonic() - start < timeout:
+            if pred():
+                self.ok(what, f"{time.monotonic() - start:.1f}s")
+                return True
+            time.sleep(0.25)
+        self.fail(what, f"not within {timeout}s (phase={self.phase()})")
+        return False
+
+    def never(self, what, pred, duration):
+        start = time.monotonic()
+        while time.monotonic() - start < duration:
+            if pred():
+                self.fail(what, f"happened after {time.monotonic() - start:.1f}s")
+                return False
+            time.sleep(0.5)
+        self.ok(what, f"held for {duration}s")
+        return True
+
+    def ok(self, what, detail=""):
+        self.checks.append((True, what, detail))
+
+    def fail(self, what, detail=""):
+        self.checks.append((False, what, detail))
+
+
+def holding(s, reason):
+    st = s.status() or {}
+    return st.get("phase") == "holding" and st.get("reason") == reason and st.get("sleep_disabled") is True
+
+
+def released(s):
+    st = s.status() or {}
+    return st.get("phase") in ("released", "battery-low", "thermal") and st.get("sleep_disabled") is False
+
+
+WOULD_SLEEP = dict(action="pmset_sleepnow")
+
+
+# ---------- scenarios ----------
+
+def lid_close_unplug(s):
+    """Unplugging releases a closed Mac immediately. Plugging back in promotes wake."""
+    s.start("power=ac lid=open")
+    s.wait("awake on AC", lambda: holding(s, "ac") and s.status()["display_held"], 5)
+    s.set("power=ac lid=closed")
+    s.wait("closed on AC", lambda: holding(s, "ac") and s.status()["lid_closed"], 5)
+    m = s.mark()
+    s.set("power=battery lid=closed")
+    s.wait("immediate clear, no grace or input wait",
+           lambda: released(s) and not s.status()["display_held"] and s.has("action", since=m, **WOULD_SLEEP), 4)
+    if s.has("grace", since=m):
+        s.fail("unexpected grace", "")
+    m = s.mark()
+    s.set("power=ac lid=closed")
+    s.wait("reconnect and promote wake", lambda: holding(s, "ac") and
+           s.has("action", since=m, action="caffeinate_promote"), 5)
+
+
+def unplug_then_close(s):
+    """Battery use with the lid open is left to macOS. A later close still sleeps."""
+    s.start("power=ac lid=open")
+    s.wait("AC hold", lambda: holding(s, "ac"), 5)
+    s.set("power=battery lid=open")
+    s.wait("battery releases the Mac and display", lambda: released(s) and not s.status()["display_held"], 4)
+    s.never("no forced sleep while open", lambda: s.has("action", **WOULD_SLEEP), 2)
+    s.set("power=battery lid=closed")
+    s.wait("close without another power event", lambda: s.has("action", **WOULD_SLEEP), 4)
+
+
+def legacy_settings(s):
+    """Older always/manual/timed settings cannot re-arm the service on battery."""
+    control = s.root / "Library/Application Support/lidward/control"
+    control.mkdir(parents=True)
+    saved = ("triggers=always,process:Finder\ngrace_seconds=120\nbattery_floor=5\n"
+             "display_hold=off\nend_action=display-off\nwifi_watchdog=false\nlog_level=info\n")
+    (control / "settings").write_text(saved)
+    (control / "mode").write_text("on until=4102444800\n")
+    s.start("power=battery lid=closed")
+    s.wait("battery stays released", lambda: released(s) and s.status()["mode"] == "auto"
+           and s.status()["battery_floor"] == 20, 5)
+    s.never("no stale command", lambda: s.has("action"), 2)
+    (control / "mode").write_text("off\n")
+    s.set("power=ac lid=open")
+    s.wait("AC restores hold and display", lambda: holding(s, "ac") and s.status()["display_held"], 5)
+    if (control / "settings").read_text() != saved:
+        s.fail("overwrote previous settings", "")
+
+
+def battery_floor(s):
+    """Weak AC can keep discharging. Protect below 20%, recover only at 25% or on stable power."""
+    s.start("power=ac lid=closed battery=21 amperage=-150")
+    s.wait("initial AC hold", lambda: holding(s, "ac"), 5)
+    s.set("power=ac lid=closed battery=19 amperage=-150")
+    s.never("ignore brief drain", lambda: s.phase() == "battery-low", 24)
+    s.wait("draining for 30 s below floor", lambda: s.phase() == "battery-low"
+           and s.has("action", **WOULD_SLEEP), 12)
+    s.set("power=ac lid=closed battery=24 amperage=-150")
+    s.never("24% still protected", lambda: s.phase() != "battery-low", 4)
+    s.set("power=ac lid=closed battery=25 amperage=-150")
+    s.wait("25% recovery", lambda: holding(s, "ac"), 5)
+
+
+def weak_reconnect(s):
+    """Do not grant a new hold or a wake to a weak charger during a low-battery stop."""
+    s.start("power=battery lid=closed battery=10")
+    s.wait("low on battery", lambda: s.phase() == "battery-low", 4)
+    mark = s.mark()
+    for i in range(3):
+        s.set("power=ac lid=closed battery=10 amperage=-800")
+        s.wait(f"weak adapter {i + 1}", lambda: s.status()["power"] == "AC", 4)
+        s.never("still protected", lambda: s.phase() != "battery-low" or s.status()["display_held"]
+                or s.has("action", since=mark), 5)
+        s.set("power=battery lid=closed battery=10")
+        s.wait("back on battery", lambda: s.status()["power"] == "battery", 4)
+        time.sleep(4)
+    s.set("power=ac lid=closed battery=10")
+    s.wait("AC without a current reading", lambda: s.status()["power"] == "AC", 4)
+    s.never("no recovery on missing evidence", lambda: s.phase() != "battery-low" or s.has("action", since=mark), 4)
+    s.set("power=ac lid=closed battery=10 amperage=200")
+    s.wait("recover and promote once after stable charging", lambda: holding(s, "ac")
+           and s.count("action", since=mark, action="caffeinate_promote") == 1, 9)
+
+
+def restart_thermal(s):
+    """A restart must not recreate a hold or request sleep again in a hot bag."""
+    hot = "power=ac lid=closed thermal=4"
+    s.start(hot)
+    s.wait("hold before pressure is sustained", lambda: holding(s, "ac"), 5)
+    s.wait("protected", lambda: s.phase() == "thermal" and released(s), 67)
+    s.stop()
+    mark = s.mark()
+    s.start(hot)
+    s.never("no new actions while hot", lambda: s.phase() != "thermal" or s.status()["display_held"]
+            or s.has("action", since=mark), 3)
+
+
+def restart_drain(s):
+    """Resume an incomplete low-charge measurement and retain the stop through a crash."""
+    weak = "power=ac lid=closed battery=10 amperage=-800"
+    s.start(weak)
+    s.wait("hold before sustained drain", lambda: holding(s, "ac"), 5)
+    time.sleep(20)
+    s.stop()
+    s.start(weak)
+    s.wait("drain before another full 30 seconds", lambda: s.phase() == "battery-low" and released(s), 18)
+    s.proc.kill()
+    s.proc.wait(timeout=5)
+    mark = s.mark()
+    s.start("power=ac lid=closed battery=10")
+    s.never("missing current cannot resume a hold", lambda: s.phase() != "battery-low" or s.status()["display_held"]
+            or s.has("action", since=mark), 6)
+    s.set("power=ac lid=closed battery=10 amperage=200")
+    s.wait("recovery after stable charging", lambda: holding(s, "ac"), 9)
+
+
+def thermal_unknown_power(s):
+    """Heat ends both holds with no power reading. Sleep still requires confirmation."""
+    s.start("power=ac lid=closed thermal=3")
+    s.wait("initial hold", lambda: holding(s, "ac"), 5)
+    s.set("power=unknown lid=closed thermal=3")
+    s.wait("unknown, preserve normal hold", lambda: s.phase() == "unknown-power"
+           and s.status()["sleep_disabled"] and s.status()["display_held"], 4)
+    mark = s.mark()
+    s.wait("thermal release during outage", lambda: s.phase() == "thermal" and released(s)
+           and not s.status()["display_held"] and not s.status()["owned"], 66)
+    s.never("no sleep on unknown power", lambda: s.has("action", since=mark, **WOULD_SLEEP), 2)
+    s.set("power=ac lid=closed thermal=3")
+    s.wait("first sleep once confirmed", lambda: s.count("action", since=mark, **WOULD_SLEEP) == 1, 4)
+    s.set("power=ac lid=open thermal=3")
+    s.wait("one open reading", lambda: s.status()["lid_closed"] is False, 4)
+    s.set("power=ac lid=closed thermal=3")
+    s.wait("reclosed", lambda: s.status()["lid_closed"] is True, 4)
+    s.never("no transient hold on lid bounce", lambda: s.has("action", since=mark, detail="SetSleepDisabled(true)")
+            or s.has("display_hold", since=mark, held=True) or s.count("action", since=mark, **WOULD_SLEEP) > 1, 2)
+    s.set("power=ac lid=open thermal=3")
+    s.wait("stable open lid clears protection", lambda: holding(s, "ac"), 9)
+
+
+def thermal_ac(s):
+    """Sustained pressure stops a closed AC hold."""
+    s.start("power=ac lid=closed thermal=0")
+    s.wait("initial AC hold", lambda: holding(s, "ac"), 5)
+    s.set("power=ac lid=closed thermal=3")
+    s.never("no false stop before one minute", lambda: s.phase() == "thermal", 55)
+    s.wait("stop and ask for sleep", lambda: s.phase() == "thermal" and released(s)
+           and s.has("action", **WOULD_SLEEP), 12)
+    s.set("power=ac lid=closed thermal=0")
+    s.wait("confirmed cooldown", lambda: holding(s, "ac"), 8)
+
+
+def thermal_battery(s):
+    """Battery remains released after recovery. No repeated sleep on a scheduled wake."""
+    s.start("power=battery lid=closed thermal=4")
+    s.wait("pressure confirmed", lambda: s.phase() == "thermal", 70)
+    s.set("power=battery lid=closed thermal=0")
+    s.wait("cooled on battery", lambda: s.phase() == "released", 8)
+    s.never("no hold on battery", lambda: s.has("action"), 2)
+
+
+def bag_check(s):
+    """Released in a bag but still awake: ask to sleep again, 3 times in all."""
+    s.start("power=ac lid=closed")
+    s.wait("holding (ac)", lambda: holding(s, "ac"), 10)
+    m = s.mark()
+    s.set("power=battery lid=closed")
+    s.wait("released, sleep requested", lambda: s.has("sleep", "asked macOS to sleep", m), 15)
+    s.once("power=unknown")
+    s.wait("temporary power gap", lambda: s.status()["power"] == "unknown", 4)
+    s.wait("power confirmed again", lambda: s.status()["power"] == "battery", 4)
+    s.wait("retry 2 after a minute", lambda: s.has("sleep", "(2/3)", m), 75)
+    s.wait("retry 3 after two minutes", lambda: s.has("sleep", "(3/3)", m), 75)
+    s.never("no 4th request", lambda: s.count("sleep", since=m) > 3, 70)
+
+
+def bag_after_sleep(s):
+    """It did sleep; a later Power Nap wake with the lid closed is left alone (0.3.1)."""
+    s.start("power=ac lid=closed")
+    s.wait("holding (ac)", lambda: holding(s, "ac"), 10)
+    m = s.mark()
+    s.set("power=battery lid=closed")
+    s.wait("released, sleep requested", lambda: s.has("sleep", "asked macOS to sleep", m), 15)
+    time.sleep(3)
+    s.once("slept")
+    s.never("dark wake after a real sleep: no more sleep requests",
+            lambda: s.has("sleep", "asked to sleep again", m), 130)
+
+
+def conflict(s):
+    """Another tool clears the flag: put it back, and keep doing so in a tug-of-war."""
+    s.start("power=ac lid=closed")
+    s.wait("holding (ac)", lambda: holding(s, "ac"), 10)
+    time.sleep(4)  # past the settle window after lidward's own write
+    m = s.mark()
+    s.once("sd=0")
+    s.wait("cleared by another tool: restored", lambda: s.has("conflict", since=m), 5)
+    # A tool that clears the flag every second for 20 s: lidward keeps putting
+    # it back, at most once every 3 s (it never gives up: remote access first).
+    m = s.mark()
+    for _ in range(20):
+        s.once("sd=0")
+        time.sleep(1)
+    restores = s.count("action", since=m, detail="SetSleepDisabled(true)")
+    (s.ok if 5 <= restores <= 8 else s.fail)("tug-of-war for 20 s: keeps restoring, once per 3 s at most",
+                                              f"{restores} restores")
+    s.wait("…and ends holding", lambda: holding(s, "ac"), 5)
+
+
+def release_retry(s):
+    """A stuck flag must not spend sleep requests or lose ownership."""
+    s.start("power=ac lid=closed")
+    s.wait("holding", lambda: holding(s, "ac"), 10)
+    m = s.mark()
+    s.set("power=battery lid=closed battery=15 sd=1")
+    s.wait("retry clear", lambda: s.count("action", since=m, detail="SetSleepDisabled(false)") >= 2, 12)
+    s.wait("one retry warning, no false recovery", lambda: s.count("flag_retry", since=m) == 1
+           and not s.has("recovered", since=m), 2)
+    if s.has("action", since=m, **WOULD_SLEEP) or not s.status()["owned"] or s.has("released", since=m):
+        s.fail("premature release", str(s.phase()))
+    s.set("power=battery lid=closed battery=15 sd=0")
+    s.wait("confirmed clear, then sleep", lambda: not s.status()["owned"] and s.has("action", since=m, **WOULD_SLEEP), 5)
+    s.wait("recovery logged after the clear", lambda: s.count("recovered", since=m) == 1, 2)
+    m = s.mark()
+    s.set("power=battery lid=closed battery=15 sd=1")
+    s.never("don't fight a later external hold", lambda: s.has("action", since=m), 5)
+
+
+def foreign_flag(s):
+    """A flag already set by somebody else stays theirs after unplugging."""
+    s.start("power=ac lid=open sd=1")
+    s.wait("effective without ownership", lambda: holding(s, "ac") and not s.status()["owned"], 5)
+    s.set("power=battery lid=closed sd=1")
+    s.wait("on battery, no grace on a foreign hold", lambda: s.phase() == "released", 5)
+    s.set("power=battery lid=closed sd=0")
+    s.wait("external release observed", lambda: released(s), 5)
+    s.never("no pmset or sleep throughout", lambda: s.has("action"), 2)
+
+
+def close_during_release(s):
+    """The Mac closes while the kernel is still acknowledging a release."""
+    s.start("power=ac lid=open")
+    s.wait("holding", lambda: holding(s, "ac"), 5)
+    m = s.mark()
+    s.set("power=battery lid=open sd=1")
+    s.wait("clear requested", lambda: s.has("action", since=m, detail="SetSleepDisabled(false)"), 5)
+    s.set("power=battery lid=closed sd=1")
+    s.wait("closed and pending", lambda: s.status()["lid_closed"] and s.status()["owned"], 5)
+    s.never("no premature sleep", lambda: s.has("action", since=m, **WOULD_SLEEP), 1)
+    s.set("power=battery lid=closed sd=0")
+    s.wait("one sleep after confirmation",
+           lambda: released(s) and s.count("action", since=m, **WOULD_SLEEP) == 1, 5)
+
+
+def restart_during_release(s):
+    """An old release after restart only clears our flag. It never replays sleep."""
+    s.prior_owner(releasing=True)
+    s.start("power=battery lid=closed sd=1")
+    s.wait("finish the pending release", lambda: s.has("action", detail="SetSleepDisabled(false)"), 5)
+    s.set("power=battery lid=closed sd=0")
+    s.wait("release confirmed", lambda: released(s) and not s.status()["owned"], 5)
+    s.never("no sleep from a stale record", lambda: s.has("action", **WOULD_SLEEP), 3)
+
+
+def legacy_owner(s):
+    """An old record must not take a new hold."""
+    s.prior_owner()
+    s.start("power=battery lid=closed sd=0")
+    s.wait("already released", lambda: released(s) and not s.status()["owned"], 4)
+    s.never("no new grace, conflict or write", lambda: s.has("grace") or s.has("conflict") or s.has("action"), 2)
+
+
+def missing_owner(s):
+    """Unreadable ownership is retried, not replaced by an unowned default."""
+    path = s.root / "Library/Application Support/lidward/owner.json"
+    path.parent.mkdir(parents=True)
+    path.write_text("{")
+    s.start("power=battery lid=closed battery=10 sd=1")
+    s.wait("ownership error is visible", lambda: "ownership" in (s.status()["last_error"] or ""), 4)
+    s.never("no unauthorised change", lambda: s.has("action"), 2)
+    s.prior_owner()
+    s.wait("read recovery enables cleanup", lambda: s.has("action", detail="SetSleepDisabled(false)"), 4)
+    s.set("power=battery lid=closed battery=10 sd=0")
+    s.wait("release confirmed", lambda: not s.status()["owned"], 4)
+    s.never("no stale sleep", lambda: s.has("action", **WOULD_SLEEP), 2)
+
+
+def stale_owner(s):
+    """A zero observed during an owner read error protects the next external one."""
+    path = s.root / "Library/Application Support/lidward/owner.json"
+    path.parent.mkdir(parents=True)
+    path.write_text("{")
+    s.start("power=battery lid=closed battery=10 sd=0")
+    s.wait("ownership unavailable", lambda: "ownership" in (s.status()["last_error"] or ""), 4)
+    s.set("power=battery lid=closed battery=10 sd=1")
+    s.wait("new external one", lambda: s.status()["sleep_disabled"] is True, 4)
+    s.prior_owner(releasing=True)
+    s.wait("older record readable again", lambda: s.has("recovered", action="owner_read"), 4)
+    s.never("old ownership stays invalid", lambda: s.status()["owned"] or s.has("action"), 3)
+
+
+def stale_clear_record(s):
+    """The last daemon confirmed release but could not remove its old marker."""
+    s.prior_owner(releasing=True)
+    s.run.mkdir(parents=True)
+    (s.run / "status.json").write_text(json.dumps(dict(
+        owned=False, sleep_disabled=False, pid=42, dry_run=False, updated_at=1)))
+    s.start("power=battery lid=closed battery=10 sd=1")
+    s.wait("new daemon reporting", lambda: s.status()["pid"] == s.proc.pid, 5)
+    s.never("later external hold survives restart", lambda: s.status()["owned"] or s.has("action"), 3)
+
+
+def retired_controls(s):
+    """Obsolete files must neither block an AC hold nor be rewritten during an upgrade."""
+    support = s.root / "Library/Application Support/lidward"
+    control = support / "control"
+    control.mkdir(parents=True)
+    files = {support / "config": "wifi_watchdog=true\n", control / "settings": "wifi_watchdog=maybe\nlog_level=invalid\n"}
+    for path, value in files.items():
+        path.write_text(value)
+    s.start("power=ac lid=closed")
+    s.wait("obsolete settings ignored", lambda: holding(s, "ac") and s.status()["display_held"], 4)
+    s.wait("power snapshot", lambda: s.has("snapshot", power="AC", lid="closed", pct=80), 4)
+    s.wait("no network controls", lambda: not any(k.startswith("wifi_") for k in s.status())
+           and not s.status().get("settings_error"), 4)
+    s.set("power=battery lid=closed")
+    s.wait("battery release preserved", lambda: released(s) and s.has("action", **WOULD_SLEEP), 4)
+    if not all(path.read_text() == value for path, value in files.items()):
+        s.fail("old settings changed", "")
+
+
+def rejected_commands(s):
+    """Old commands, malformed options and a duplicate daemon cannot change power."""
+    s.start("power=ac lid=closed")
+    s.wait("holding", lambda: holding(s, "ac"), 5)
+    pid = s.status()["pid"]
+    if (s.root / "Library/Application Support/lidward/control").exists():
+        s.fail("new install created a legacy control directory", "")
+    for args, code in [(("daemon", "--dry-run"), 1), (("off",), 2), (("on", "--for", "10s"), 2),
+                       (("set", "wifi_watchdog=true"), 2), (("set", "log_level=debug"), 2),
+                       (("logs", "--since", "9223372036854775807s"), 2)]:
+        r = s.cli(*args)
+        (s.ok if r.returncode == code else s.fail)("rejected " + " ".join(args), f"exit {r.returncode}")
+    s.never("same automatic session", lambda: s.status()["pid"] != pid or not holding(s, "ac"), 2)
+
+
+SCENARIOS = [lid_close_unplug, unplug_then_close, legacy_settings, battery_floor, thermal_ac, thermal_battery,
+             weak_reconnect, thermal_unknown_power, restart_thermal, restart_drain,
+             bag_check, bag_after_sleep, conflict, release_retry, foreign_flag, close_during_release,
+             restart_during_release, legacy_owner, missing_owner, stale_owner, stale_clear_record,
+             retired_controls, rejected_commands]
+
+
+def run(fn, results):
+    s = Sim(fn.__name__)
+    try:
+        fn(s)
+    except Exception as e:  # noqa: BLE001 - report, keep the others going
+        s.fail("crashed", repr(e))
+    finally:
+        s.stop()
+    results[fn.__name__] = (fn.__doc__.strip().splitlines()[0], s.checks, time.monotonic() - s.t0)
+
+
+def main():
+    todo = [f for f in SCENARIOS if not ONLY or f.__name__ in ONLY]
+    unknown = ONLY.difference(f.__name__ for f in todo)
+    if unknown:
+        sys.exit("unknown scenarios: " + ", ".join(sorted(unknown)))
+    print(f"lidward: {subprocess.run([BIN, '--version'], capture_output=True, text=True).stdout.strip()}")
+    print(f"roots:   {BASE}/<scenario>\n")
+    results = {}
+    threads = [threading.Thread(target=run, args=(f, results)) for f in todo]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    failed = 0
+    for f in todo:
+        doc, checks, took = results[f.__name__]
+        bad = [c for c in checks if not c[0]]
+        failed += len(bad)
+        print(f"{'PASS' if not bad else 'FAIL'}  {f.__name__} ({took:.0f}s) — {doc}")
+        for ok, what, detail in checks:
+            print(f"      {'ok  ' if ok else 'FAIL'} {what}  [{detail}]")
+    print(f"\n{len(todo)} scenarios, {sum(len(r[1]) for r in results.values())} checks, {failed} failed")
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()

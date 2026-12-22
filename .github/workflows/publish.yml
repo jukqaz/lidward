@@ -1,0 +1,65 @@
+name: Publish signed update
+
+on:
+  workflow_dispatch:
+    inputs:
+      draft:
+        description: Draft release ID prepared on the signing Mac
+        required: true
+        type: string
+      archive:
+        description: SHA-256 of the verified ZIP
+        required: true
+        type: string
+      signature:
+        description: SHA-256 of the detached signature
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency: publish-lidward
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main' && github.actor == github.repository_owner
+    runs-on: ubuntu-slim
+    timeout-minutes: 3
+    steps:
+      # No checkout, cache, signing credentials or untrusted build steps in the write job.
+      - name: Publish only the tested commit and the two approved assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRAFT: ${{ inputs.draft }}
+          ARCHIVE: ${{ inputs.archive }}
+          SIGNATURE: ${{ inputs.signature }}
+        run: |
+          set -eu -o pipefail
+          [[ "$DRAFT" =~ ^[1-9][0-9]*$ && "$ARCHIVE" =~ ^[a-f0-9]{64}$ && "$SIGNATURE" =~ ^[a-f0-9]{64}$ ]] ||
+            { echo '::error::Invalid draft ID or SHA-256.'; exit 1; }
+          repo="repos/$GITHUB_REPOSITORY"
+          tag=$(gh api "$repo/contents/Cargo.toml?ref=$GITHUB_SHA" -H 'Accept: application/vnd.github.raw+json' |
+            sed -nE 's/^version = "([0-9]+\.[0-9]+\.[0-9]+)"$/v\1/p')
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+            { echo '::error::Expected one numeric version in Cargo.toml.'; exit 1; }
+
+          echo "Checking CI and the target of $tag"
+          gh api "$repo/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&branch=main&per_page=1" |
+            jq -e --arg sha "$GITHUB_SHA" '.workflow_runs[0] | .head_sha == $sha and
+              (.event == "push" or .event == "workflow_dispatch") and .conclusion == "success"'
+          gh api "$repo/git/matching-refs/tags/$tag" |
+            jq -e --arg ref "refs/tags/$tag" 'all(.[]; .ref != $ref)'
+          [[ $(gh api "$repo/branches/main" --jq .commit.sha) == "$GITHUB_SHA" ]] ||
+            { echo '::error::The main branch moved. Start again from its new commit.'; exit 1; }
+
+          echo "Checking the signed Mac build against GitHub asset digests"
+          gh api "$repo/releases/$DRAFT" |
+            jq -e --arg sha "$GITHUB_SHA" --arg tag "$tag" --arg zip "sha256:$ARCHIVE" --arg sig "sha256:$SIGNATURE" '
+              .draft and (.prerelease | not) and .target_commitish == $sha and .tag_name == $tag and
+              (.assets | length == 2 and all(.[]; .state == "uploaded") and
+                any(.[]; .name == "Lidward-macOS-arm64.zip" and .digest == $zip and .size > 0 and .size <= 16777216) and
+                any(.[]; .name == "Lidward-macOS-arm64.zip.sig" and .digest == $sig and .size == 88))'
+          gh api --method PATCH "$repo/releases/$DRAFT" -F draft=false -f make_latest=true --jq .html_url

@@ -1,0 +1,323 @@
+import AppKit
+import ServiceManagement
+import System
+import os
+
+let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+
+final class AppModel {
+    private let defaults = UserDefaults.standard
+    private var status = DaemonStatus()
+    private var recent: LogEvent.ReadResult?
+    private var loadingActivity = false
+    private var working: MenuCommand?
+    private var manualCheck = false
+    private var idleMinutes: Int {
+        let minutes = defaults.object(forKey: "idleDimMinutes") as? Int ?? 5
+        return MenuSnapshot.delays.contains(minutes) || minutes == 30 ? minutes : 5
+    }
+    var changed: ((MenuSnapshot) -> Void)?
+    var busy: Bool { working != nil || updates.replacing }
+
+    private let brightness = Brightness()
+    private lazy var dimmer = BrightnessSession(panel: brightness) { [logger] message in
+        logger.notice("\(message, privacy: .public)")
+    }
+    private var live = false
+    private var menuVisible = false
+    private var loginEnabled = SMAppService.mainApp.status == .enabled
+    private let updates = UpdateController()
+    private var lastLoad = ContinuousClock.now
+    /// This login session is on the physical display. Fast user switching
+    /// posts a notification, so it isn't asked every second.
+    private var onConsole = AppModel.sessionOnConsole()
+    private static let operations = Logger(subsystem: "io.github.jukqaz.lidward.app", category: "operations")
+    private let logger = Logger(subsystem: "io.github.jukqaz.lidward.app", category: "brightness")
+    private var watcher: DispatchSourceFileSystemObject?
+    /// CLI calls run one at a time, in the order they were made.
+    private let cli = DispatchQueue(label: "io.github.jukqaz.lidward.cli")
+
+    private func publish(sample: Float? = nil) {
+        guard live, let changed else { return }
+        let level = menuVisible && onConsole ? (sample ?? brightness.read()) : nil
+        let available = dimmer.ownsPanel || (level != nil && brightness.supported) || brightness.available
+        changed(
+            MenuSnapshot(
+                status: status, panel: dimmer.state, brightnessAvailable: available, measuredBrightness: level,
+                idleMinutes: idleMinutes, login: loginEnabled, automatic: updates.automatic,
+                updateReady: updates.ready, updateBusy: updates.busy, updateTitle: updates.buttonTitle,
+                updateNote: updates.appExplanation,
+                adminReady: updates.canRunAdminTools, serviceAvailable: LidwardCLI.bundled != nil, busy: busy,
+                recent: recent))
+    }
+
+    func start(inheriting pending: BrightnessSession.Saved? = nil) {
+        guard !live else { return }
+        live = true
+        watchStatus()
+        status = DaemonStatus.load()
+        if onConsole, let pending { dimmer.inherit(pending, status: status) }
+        updates.changed = { [weak self] in
+            guard let self else { return }
+            self.publish()
+            if self.manualCheck && !self.updates.busy {
+                self.manualCheck = false
+                self.showUpdateResult()
+            }
+        }
+        updates.start { [weak self] recheck in
+            guard let self, self.onConsole, !self.busy, NSApp.modalWindow == nil
+            else { return "진행 중인 작업을 기다리고 있습니다." }
+            return self.updateWaitReason(recheck ? DaemonStatus.load() : self.status)
+        }
+        if !status.running || (status.lidClosed == false && pending == nil) {
+            restore(reason: "previous run left it dimmed")
+        }
+        manageBrightness()
+        let t = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in self?.tick() }
+        t.tolerance = 0.2
+        RunLoop.main.add(t, forMode: .common)
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            guard let self, !self.updates.handedOff else { return }
+            self.restore(reason: "quit")
+        }
+        let ws = NSWorkspace.shared.notificationCenter
+        ws.addObserver(forName: NSWorkspace.sessionDidBecomeActiveNotification, object: nil, queue: .main) {
+            [weak self] _ in
+            self?.onConsole = true
+            self?.refresh(force: true)
+        }
+        ws.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: .main) {
+            [weak self] _ in
+            // Hand the panel back before the next user's session owns it.
+            self?.restore(reason: "switched to another user")
+            self?.onConsole = false
+        }
+    }
+
+    private func tick() {
+        let reconnecting = watcher == nil
+        if reconnecting { watchStatus() }
+        let due = reconnecting || (!status.running && dimmer.ownsPanel) || lastLoad.duration(to: .now) >= .seconds(15)
+        let statusChanged = due && reloadStatus()
+        manageBrightness(publish: statusChanged || menuVisible)
+        if onConsole { updates.tick() }
+    }
+
+    private func reloadStatus() -> Bool {
+        lastLoad = .now
+        let current = DaemonStatus.load()
+        guard current != status else { return false }
+        status = current
+        return true
+    }
+
+    func refresh(force: Bool = false) {
+        // Heartbeats and temporary files do not imply a new panel state.
+        guard live, reloadStatus() || force else { return }
+        if force { loginEnabled = SMAppService.mainApp.status == .enabled }
+        manageBrightness()
+    }
+
+    func menuVisibilityChanged(_ visible: Bool) {
+        menuVisible = visible
+        if visible { publish() }
+    }
+
+    func loadActivity() {
+        guard live, !loadingActivity, !updates.replacing else { return }
+        loadingActivity = true
+        cli.async {
+            let r = LidwardCLI.logs()
+            let result = LogEvent.read(r.output, commandOK: r.ok)
+            DispatchQueue.main.async {
+                if !result.complete && result.events.isEmpty && self.recent?.events.isEmpty == false {
+                    self.recent?.refreshFailed = true
+                } else {
+                    self.recent = result
+                }
+                self.loadingActivity = false
+                self.publish()
+            }
+        }
+    }
+
+    /// Reload as soon as the daemon rewrites status.json (it replaces the
+    /// file, so watch the folder). Re-armed by tick() if the folder goes away.
+    private func watchStatus() {
+        let folder = FilePath((statusPath as NSString).deletingLastPathComponent)
+        guard let fd = try? FileDescriptor.open(folder, .readOnly, options: .eventOnly) else { return }
+        let src = DispatchSource.makeFileSystemObjectSource(
+            fileDescriptor: fd.rawValue, eventMask: [.write, .delete, .rename], queue: .main)
+        src.setEventHandler { [weak self, weak src] in
+            guard let self, let src else { return }
+            if !src.data.isDisjoint(with: [.delete, .rename]) {
+                src.cancel()
+                self.watcher = nil
+            }
+            self.refresh()
+        }
+        src.setCancelHandler { try? fd.close() }
+        src.resume()
+        watcher = src
+    }
+
+    // MARK: Brightness
+
+    /// kCGAnyInputEventType. Imported C enums accept any raw value, so the
+    /// fallback is never used.
+    private static let anyInput = CGEventType(rawValue: ~0) ?? .null
+
+    private func manageBrightness(publish always: Bool = true) {
+        guard onConsole, brightness.supported || dimmer.ownsPanel else {
+            if always { publish() }
+            return
+        }
+        let previous = dimmer.state
+        let sample = dimmer.tick(status: status, idleMinutes: idleMinutes, replacingService: working == .service) {
+            CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: Self.anyInput)
+        }
+        if always || previous != dimmer.state { publish(sample: sample) }
+    }
+
+    /// This login session is the one on the physical display.
+    static func sessionOnConsole() -> Bool {
+        let d = CGSessionCopyCurrentDictionary() as? [String: Any]
+        return d?[kCGSessionOnConsoleKey] as? Bool == true
+    }
+
+    private func restore(reason: String) {
+        guard onConsole else { return }
+        dimmer.restore(reason: reason) {
+            CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: Self.anyInput)
+        }
+    }
+
+    func perform(_ command: MenuCommand) {
+        guard live, !busy else { return }
+        switch command {
+        case .service: installService()
+        case .checkServiceVersion:
+            refresh(force: true)
+            let versions = status.versionLabel(appVersion: appVersion)
+            let note = status.serviceVersionUnknown ? DaemonStatus.versionHelp : status.serviceAction
+            Self.alert("전원 서비스 버전", [versions, note].compactMap { $0 }.joined(separator: "\n\n"))
+        case .idle(let minutes):
+            guard status.canSetIdleDimming, MenuSnapshot.delays.contains(minutes) || minutes == idleMinutes else {
+                return
+            }
+            defaults.set(minutes, forKey: "idleDimMinutes")
+            manageBrightness()
+            return
+        case .login:
+            toggleLogin()
+            loginEnabled = SMAppService.mainApp.status == .enabled
+        case .automatic:
+            guard updates.ready, !updates.busy else { return }
+            updates.automatic.toggle()
+        case .update:
+            guard updates.ready, !updates.busy else { return }
+            manualCheck = true
+            updates.action()
+            if !updates.busy {
+                manualCheck = false
+                showUpdateResult()
+            }
+        case .logs:
+            if !NSWorkspace.shared.open(URL(fileURLWithPath: logDir, isDirectory: true)) {
+                Self.alert("로그 폴더를 열지 못했습니다", "서비스 설치와 폴더 접근 권한을 확인하세요.")
+            }
+        case .restart: restart()
+        case .quit: NSApp.terminate(nil)
+        }
+        publish()
+    }
+
+    private func showUpdateResult() {
+        Self.alert("Lidward 업데이트", "\(updates.message)\n\n\(status.versionLabel(appVersion: appVersion))")
+    }
+
+    private func toggleLogin() {
+        let item = SMAppService.mainApp
+        do {
+            if item.status == .enabled {
+                try item.unregister()
+            } else {
+                if item.status != .requiresApproval { try item.register() }
+                if item.status == .requiresApproval {
+                    Self.alert("로그인 시 실행 승인 필요", "시스템 설정의 ‘로그인 항목 및 확장 프로그램’에서 Lidward를 허용하세요.")
+                }
+            }
+        } catch {
+            Self.alert("로그인 시 실행을 바꾸지 못했습니다", "시스템 설정에서 로그인 항목을 확인하세요.", log: error.localizedDescription)
+        }
+    }
+
+    private func updateWaitReason(_ current: DaemonStatus, service: Bool = false) -> String? {
+        if let reason = service ? current.serviceWaitReason : current.updateWaitReason { return reason }
+        return dimmer.canHandOff(lidClosed: current.lidClosed) ? nil : "화면 밝기 조절을 마칠 때까지 기다리고 있습니다."
+    }
+
+    private func installService() {
+        guard onConsole, updates.canRunAdminTools, LidwardCLI.bundled != nil else { return }
+        refresh(force: true)
+        guard let action = status.serviceAction else { return }
+        if status.running, let reason = updateWaitReason(status, service: true) {
+            Self.alert(action, reason)
+            return
+        }
+        working = .service
+        cli.async {
+            let r = LidwardCLI.install()
+            DispatchQueue.main.async {
+                self.working = nil
+                self.refresh(force: true)
+                guard !r.cancelled else { return }
+                if !r.ok {
+                    Self.alert("서비스를 설치하지 못했습니다", "전원 연결과 잠자기 방지 상태를 확인한 뒤 관리자 권한으로 다시 시도하세요.", log: r.output)
+                } else if !self.status.running || self.status.needsServiceUpdate || self.status.serviceVersionUnknown {
+                    Self.alert("서비스 응답을 확인하고 있습니다", "잠시 후 메뉴 막대에서 상태를 확인하세요.")
+                }
+            }
+        }
+    }
+
+    private func restart() {
+        guard onConsole, updates.canRunAdminTools else { return }
+        working = .restart
+        Task { @MainActor in
+            defer {
+                working = nil
+                publish()
+            }
+            let state = await Task.detached { FileVault.read() }.value
+            guard onConsole else { return }
+            switch state {
+            case .supported:
+                do {
+                    guard let process = try FileVaultRestart.request() else { return }
+                    let accepted = await Task.detached { FileVaultRestart.run(process) }.value
+                    if !accepted && onConsole {
+                        Self.alert("재시동을 확인할 수 없습니다", "현재 계정의 관리자 권한과 FileVault 잠금 해제 권한, 로그인 암호를 확인하세요.")
+                    }
+                } catch {
+                    Self.alert("재시동하지 않았습니다", "로그인 암호를 전달할 수 없습니다.")
+                }
+            case .off: Self.alert("FileVault가 꺼져 있습니다", "Apple 메뉴에서 일반 재시동을 사용할 수 있습니다.")
+            case .unsupported: Self.alert("이 Mac은 인증 재시동을 지원하지 않습니다", "Apple 메뉴에서 일반 재시동을 사용하세요.")
+            case .unavailable: Self.alert("FileVault 상태 확인 실패", "잠시 후 다시 시도하세요.")
+            }
+        }
+    }
+
+    static func alert(_ title: String, _ text: String, log: String? = nil) {
+        if let log { operations.error("\(title, privacy: .public): \(log, privacy: .private)") }
+        NSApp.activate(ignoringOtherApps: true)
+        let a = NSAlert()
+        a.messageText = title
+        a.informativeText = String(text.prefix(4000))
+        a.runModal()
+    }
+}
