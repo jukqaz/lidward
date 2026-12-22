@@ -568,7 +568,8 @@ def change_conditions(s):
     s.wait("released on AC without sleep", lambda: released(s) and s.status()["triggers"] == []
            and s.status()["battery_floor"] == 50, 4)
     s.cli("set", "--timer", "1h")
-    s.wait("timer holds on AC", lambda: holding(s, "timer") and s.status()["battery_floor"] == 50, 4)
+    s.wait("timer chosen", lambda: s.status()["triggers"] == ["timer"] and s.status()["battery_floor"] == 50, 4)
+    s.never("a battery timer does not hold on AC", lambda: not released(s), 4)
     s.set("power=battery lid=open battery=49")
     s.wait("chosen floor", lambda: s.phase() == "battery-low" and released(s), 4)
     s.set("power=battery lid=open battery=80")
