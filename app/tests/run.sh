@@ -19,6 +19,8 @@ if [ "${1-}" = --panel ]; then
   exit 0
 fi
 python3 -B tests/test_design.py
+(cd .. && sh app/tools/release.sh compile)
+echo "PASS  release verifier compiles"
 # Only two app files may contain unsafe code: DisplayServices has no public
 # API (Brightness.swift), and renamex_np has no safe wrapper (FileSwap.swift).
 # The build makes every use explicit.

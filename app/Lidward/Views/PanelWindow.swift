@@ -4,6 +4,7 @@ import SwiftUI
 /// The panel under the menu bar icon. A click elsewhere or Esc closes it.
 final class PanelWindow: NSPanel {
     private let host: NSHostingView<PanelView>
+    private let model: PanelModel
     private var monitors: [Any] = []
     private weak var button: NSStatusBarButton?
     /// The icon and its screen, in screen coordinates.
@@ -11,6 +12,7 @@ final class PanelWindow: NSPanel {
     var onVisibilityChange: ((Bool) -> Void)?
 
     init(model: PanelModel) {
+        self.model = model
         host = NSHostingView(rootView: PanelView(model: model))
         super.init(
             contentRect: NSRect(x: 0, y: 0, width: PanelView.width, height: 1),
@@ -33,11 +35,15 @@ final class PanelWindow: NSPanel {
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         // There is no main menu to route Command-Q through.
-        if event.modifierFlags.contains(.command), event.charactersIgnoringModifiers == "q" {
-            NSApp.terminate(nil)
-            return true
-        }
-        return super.performKeyEquivalent(with: event)
+        guard Self.quits(event) else { return super.performKeyEquivalent(with: event) }
+        model.perform(.quit)
+        return true
+    }
+
+    /// Korean layouts report "ㅂ" without the Command key and "q" with it.
+    static func quits(_ event: NSEvent) -> Bool {
+        event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command
+            && [event.characters, event.charactersIgnoringModifiers].contains { $0?.lowercased() == "q" }
     }
 
     /// Below the icon, moved inward when it would leave the screen.
@@ -52,7 +58,8 @@ final class PanelWindow: NSPanel {
     }
 
     private func present(from button: NSStatusBarButton) {
-        guard let click = NSApp.currentEvent, let bar = NSApp.window(withWindowNumber: click.windowNumber),
+        // VoiceOver presses the icon without a mouse event to take a window from.
+        guard let bar = NSApp.windows.first(where: { $0.contentView.map(button.isDescendant) ?? false }),
             let screen = bar.screen ?? NSScreen.main
         else { return }
         self.button = button

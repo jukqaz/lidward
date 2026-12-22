@@ -2,7 +2,7 @@
 # Run from the repository root on the signing Mac. Only 'publish' writes to GitHub.
 set -eu
 case "$#:${1-}" in
-  1:verify|1:check) ;;
+  1:compile|1:verify|1:check) ;;
   2:publish) test -s "$2" || { echo "Supply a nonempty release notes file." >&2; exit 1; } ;;
   *) echo "Usage: sh app/tools/release.sh verify | check | publish NOTES_FILE" >&2; exit 64 ;;
 esac
@@ -11,6 +11,11 @@ version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 tag=v$version
 archive=Lidward-macOS-arm64.zip
 source_dir=app/build/releases/$version
+verifier="app/Lidward/Services/LidwardCLI.swift app/Lidward/Services/AppUpdate.swift
+  app/Lidward/Services/FileSwap.swift app/Lidward/Support/Language.swift app/tools/verify-update.swift"
+# The app tests use this to notice a source file missing from the list above.
+# shellcheck disable=SC2086
+[ "$1" != compile ] || exec swiftc -typecheck -swift-version 5 -parse-as-library $verifier
 if [ "$1" != check ]; then
   python3 -B app/tools/check-service.py
 fi
@@ -18,9 +23,8 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/lidward-release.XXXXXXXX")
 if [ "$1" != check ]; then
   cp "$source_dir/$archive" "$source_dir/$archive.sig" "$work/"
 fi
-swiftc -swift-version 5 -parse-as-library app/Lidward/Services/LidwardCLI.swift \
-  app/Lidward/Services/AppUpdate.swift app/Lidward/Services/FileSwap.swift app/tools/verify-update.swift \
-  -o "$work/verify"
+# shellcheck disable=SC2086
+swiftc -swift-version 5 -parse-as-library $verifier -o "$work/verify"
 "$work/verify" "$1" "$version" "$work"
 if [ "$1" = check ] && [ -f "$source_dir/$archive" ]; then
   cmp "$source_dir/$archive" "$work/$archive"

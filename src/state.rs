@@ -26,6 +26,8 @@ pub const FLOOR_HYSTERESIS: u8 = 5;
 /// A task or timer may keep a closed Mac awake on battery for this long in
 /// total. Opening the lid or connecting power starts over.
 pub const CLOSED_BATTERY_MS: u64 = 4 * 3_600_000;
+/// One stray reading in a bag must not start that count over.
+pub const CLOSED_RESET_MS: u64 = 5_000;
 /// Longer steps between samples are a stall or a sleep, not time spent awake.
 const SAMPLE_MAX_MS: u64 = 10_000;
 
@@ -107,6 +109,8 @@ pub struct Memory {
     /// Time held on battery with the lid closed, and the last sample of it.
     pub closed_ms: u64,
     pub closed_at: Option<u64>,
+    /// Since when the lid has been open or power connected.
+    pub relief_at: Option<u64>,
     pub limit: bool,
     pub last_write: Option<(bool, u64)>,
     pub writes: VecDeque<u64>,
@@ -263,11 +267,15 @@ impl Memory {
     /// Returns true when the limit is reached.
     fn closed_limit(&mut self, i: &Inputs) -> bool {
         if i.power == Power::Ac || i.lid_closed == Some(false) {
-            self.closed_ms = 0;
             self.closed_at = None;
-            self.limit = false;
+            let since = *self.relief_at.get_or_insert(i.now_ms);
+            if i.now_ms.saturating_sub(since) >= CLOSED_RESET_MS {
+                self.closed_ms = 0;
+                self.limit = false;
+            }
             return false;
         }
+        self.relief_at = None;
         let counting = self.holding && i.power == Power::Battery && !i.slept;
         let last = std::mem::replace(&mut self.closed_at, counting.then_some(i.now_ms));
         if let Some(last) = last.filter(|_| counting) {
@@ -414,7 +422,7 @@ pub fn step(m: &mut Memory, i: &Inputs) -> Step {
         Some(Phase::Hot)
     } else if m.low {
         Some(Phase::BatteryLow)
-    } else if m.limit {
+    } else if m.limit && i.power != Power::Ac {
         Some(Phase::ClosedLimit)
     } else {
         None
@@ -1560,8 +1568,33 @@ mod tests {
             let supply = if reopen { Power::Battery } else { Power::Ac };
             let mut i = inp(limit * 4, supply, !reopen, false);
             i.reasons = on(true, false);
+            // Power allows a hold at once. An open lid has to stay open.
+            let first = step(&mut m, &i).phase;
+            assert_eq!(first == Phase::Holding, !reopen, "{first:?}");
+            assert!(m.limit);
+            i.now_ms += CLOSED_RESET_MS;
             assert_eq!(step(&mut m, &i).phase, Phase::Holding);
             assert_eq!((m.closed_ms, m.limit), (0, false));
+        }
+    }
+
+    #[test]
+    fn a_stray_reading_does_not_restart_the_closed_count() {
+        for (power, closed) in [(Power::Battery, false), (Power::Ac, true)] {
+            for spent in [CLOSED_BATTERY_MS / 2, CLOSED_BATTERY_MS] {
+                let mut m = owned();
+                closed_for(&mut m, 0, 10);
+                m.closed_ms = spent;
+                closed_for(&mut m, 10, 10);
+                let limit = m.limit;
+                assert_eq!(limit, spent == CLOSED_BATTERY_MS);
+                let mut i = inp(20, power, closed, m.owned);
+                i.reasons = on(true, false);
+                step(&mut m, &i);
+                closed_for(&mut m, 21, 10);
+                assert!(m.closed_ms >= spent && m.limit == limit);
+                assert_eq!(m.holding, !limit);
+            }
         }
     }
 

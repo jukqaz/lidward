@@ -589,7 +589,8 @@ def closed_limit(s):
     s.wait("and asks for sleep", lambda: s.has("action", since=m, **WOULD_SLEEP), 4)
     s.never("stays released", lambda: s.phase() != "closed-limit", 6)
     s.set("power=battery lid=open task=ffmpeg")
-    s.wait("opening the lid starts over", lambda: holding(s, "task"), 5)
+    s.never("one open reading is not enough", lambda: s.phase() != "closed-limit", 3)
+    s.wait("opening the lid starts over", lambda: holding(s, "task"), 7)
 
 
 def heat_in_a_bag(s):

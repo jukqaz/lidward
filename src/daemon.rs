@@ -807,15 +807,7 @@ pub fn run(dry_run: bool) -> i32 {
             // Preserve a real hold across upgrades. An unconfirmed clear
             // remains ours so the next daemon or guard can finish the job.
             owner.owned = mem.owned;
-            owner.releasing = mem.owned
-                && (power == Power::Battery
-                    || hot
-                    || low
-                    || matches!(
-                        last_phase,
-                        Phase::Released | Phase::BatteryLow | Phase::Hot | Phase::ClosedLimit
-                    )
-                    || mem.releasing());
+            owner.releasing = releases_on_stop(&mem, &inputs, last_phase);
             owner.changed_at = files::now_s();
             if !dry_run && owner_loaded {
                 if owner.releasing {
@@ -1180,6 +1172,20 @@ struct GuardState {
     last_warn: i64,
 }
 
+/// A restart must not end a task or timer on battery. If no daemon comes
+/// back, the guard releases the flag within a minute.
+fn releases_on_stop(mem: &Memory, i: &Inputs, last: Phase) -> bool {
+    mem.owned
+        && ((i.power == Power::Battery && i.reasons.on(i.power).is_none())
+            || i.hot
+            || mem.battery_stop(i)
+            || matches!(
+                last,
+                Phase::Released | Phase::BatteryLow | Phase::Hot | Phase::ClosedLimit
+            )
+            || mem.releasing())
+}
+
 fn guard_due(now: i64, last: i64, interval: i64) -> bool {
     // A future timestamp after a clock correction must not suppress recovery.
     !(0..interval).contains(&now.saturating_sub(last))
@@ -1363,6 +1369,53 @@ mod tests {
         assert!(guard_due(400, 100, 300));
         assert!(guard_due(100, i64::MIN, 1800));
         assert!(guard_due(100, i64::MAX, 1800));
+    }
+
+    #[test]
+    fn a_restart_keeps_only_a_hold_that_is_still_wanted() {
+        let mem = Memory {
+            owned: true,
+            ..Memory::default()
+        };
+        let task = Reasons {
+            task: true,
+            ..Reasons::default()
+        };
+        let i = Inputs {
+            now_ms: 0,
+            power: Power::Battery,
+            lid_closed: Some(true),
+            clamshell_sleeps: Some(true),
+            sleep_disabled: Some(true),
+            battery: Battery {
+                percent: Some(60),
+                discharging: true,
+            },
+            battery_floor: FLOOR,
+            reasons: task,
+            hot: false,
+            slept: false,
+        };
+        let releases = |i: &Inputs, last| releases_on_stop(&mem, i, last);
+        assert!(!releases(&i, Phase::Holding));
+        assert!(releases(&i, Phase::ClosedLimit));
+        assert!(releases(&Inputs { hot: true, ..i }, Phase::Holding));
+        assert!(releases(
+            &Inputs {
+                battery_floor: 61,
+                ..i
+            },
+            Phase::Holding
+        ));
+        // Unplugged in this very tick, with only the power condition on.
+        assert!(releases(
+            &Inputs {
+                reasons: PLUGGED_IN,
+                ..i
+            },
+            Phase::Holding
+        ));
+        assert!(!releases_on_stop(&Memory::default(), &i, Phase::Released));
     }
 
     #[test]

@@ -251,6 +251,13 @@ var timed = choice
 timed.toggle("timer", true)
 timed.until = Date()
 check("a timer keeps it awake on any supply", timed.keepsAwake)
+timed.power = "battery"
+timed.discharging = true
+timed.battery = 35
+timed.floor = 35
+check("a cutoff at the battery level still holds", timed.keepsAwake)
+timed.floor = 40
+check("raising the cutoff above the battery level ends the hold", !timed.keepsAwake)
 timed.toggle("timer", false)
 check("ending the timer drops its time", timed.conditions.isEmpty && timed.until == nil)
 

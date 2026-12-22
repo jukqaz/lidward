@@ -100,9 +100,10 @@ struct DaemonStatus: Equatable {
     var protecting: Bool { ["thermal", "battery-low", "closed-limit"].contains(phase) }
     /// Older services ignore the conditions file.
     var canChoose: Bool { running && !needsServiceUpdate && !serviceVersionUnknown }
-    /// Whether a condition that is on still applies to the current supply.
+    /// Whether the service would still hold with these choices.
     var keepsAwake: Bool {
-        (conditions.contains("ac") && power == "AC") || (conditions.contains("task") && task != nil)
+        if discharging, let battery, battery < floor { return false }
+        return (conditions.contains("ac") && power == "AC") || (conditions.contains("task") && task != nil)
             || conditions.contains("timer")
     }
     mutating func toggle(_ condition: String, _ on: Bool) {

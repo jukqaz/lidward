@@ -388,6 +388,18 @@ enum PanelTests {
             return f.minX == expected && f.maxY == 870 && screen.contains(f)
         }
         check("placement", placed, "왼쪽 끝·가운데·오른쪽 끝에서 화면 안에 표시")
+        func quits(_ typed: String, _ plain: String, _ flags: NSEvent.ModifierFlags) -> Bool {
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,
+                characters: typed, charactersIgnoringModifiers: plain, isARepeat: false, keyCode: 12
+            ).map(PanelWindow.quits) ?? false
+        }
+        if !quits("q", "q", .command) || !quits("q", "ㅂ", .command) || !quits("Q", "Q", [.command, .capsLock])
+            || quits("q", "q", []) || quits("q", "q", [.command, .control])
+        {
+            print("FAIL  Command-Q")
+            failed = true
+        }
 
         let menus = PanelMenus { commands.append($0) }
         menus.render(named["busy"]!)

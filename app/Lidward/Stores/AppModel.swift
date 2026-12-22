@@ -308,12 +308,12 @@ final class AppModel {
     private static func confirmSleep() -> Bool {
         NSApp.activate(ignoringOtherApps: true)
         let a = NSAlert()
-        a.messageText = tr("지금 끄면 Mac이 바로 잠듭니다", "Your Mac will sleep right away")
+        a.messageText = tr("이대로 바꾸면 Mac이 바로 잠듭니다", "Your Mac will sleep right away")
         a.informativeText = tr(
-            "덮개가 닫혀 있고 켜 둘 다른 조건이 없습니다. 원격으로 접속 중이면 연결이 끊깁니다.",
-            "The lid is closed and no other condition keeps it on. A remote session will disconnect.")
+            "덮개가 닫혀 있고 Mac을 켜 둘 조건이 남지 않습니다. 원격으로 접속 중이면 연결이 끊깁니다.",
+            "The lid is closed and nothing else will keep it on. A remote session will disconnect.")
         a.addButton(withTitle: tr("계속 켜 두기", "Keep On"))
-        a.addButton(withTitle: tr("끄고 잠자기", "Turn Off and Sleep")).hasDestructiveAction = true
+        a.addButton(withTitle: tr("바꾸고 잠자기", "Change and Sleep")).hasDestructiveAction = true
         return a.runModal() == .alertSecondButtonReturn
     }
 
