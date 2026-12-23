@@ -429,6 +429,11 @@ pub fn status_is_fresh(status: &Status, now_s: i64) -> bool {
         && matches!(kill(Pid::from_raw(pid), None), Ok(()) | Err(Errno::EPERM))
 }
 
+/// The report of a daemon that is running now.
+pub fn fresh_status() -> Option<Status> {
+    read_status().filter(|s| status_is_fresh(s, now_s()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

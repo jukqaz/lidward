@@ -1,5 +1,5 @@
 ---
-source: src/cli.rs
+source: src/install.rs
 expression: "plist_text(files::LABEL, &[\"daemon\"], true)"
 ---
 <?xml version="1.0" encoding="UTF-8"?>

@@ -1,5 +1,5 @@
 ---
-source: src/cli.rs
+source: src/install.rs
 expression: "plist_text(files::GUARD_LABEL, &[\"guard\"], false)"
 ---
 <?xml version="1.0" encoding="UTF-8"?>

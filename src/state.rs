@@ -211,6 +211,11 @@ pub struct Step {
 }
 
 impl Step {
+    pub fn writes_flag(&self) -> bool {
+        let writes = |a: &Action| matches!(a, Action::SetSleepDisabled(_));
+        self.actions.iter().any(writes)
+    }
+
     /// Saving ownership can take time. Recheck only for disruptive commands,
     /// keeping a confirmed release even if new readings veto the command.
     pub fn recheck_sleep(&mut self, m: &mut Memory, valid: impl FnOnce() -> Option<bool>) {
@@ -401,6 +406,22 @@ impl Memory {
         self.linger_at.filter(|_| self.holding)?;
         let left = i.reasons.linger_ms.saturating_sub(self.linger_ms);
         Some(left.div_ceil(1000))
+    }
+
+    /// A restart must not end a hold the user chose for battery. If no daemon
+    /// comes back, the guard releases the flag within a minute.
+    pub fn releases_on_stop(&self, i: &Inputs, last: Phase) -> bool {
+        self.owned
+            && ((i.power == Power::Battery
+                && i.reasons.on(i.power).is_none()
+                && self.linger_left(i).is_none())
+                || i.hot
+                || self.battery_stop(i)
+                || matches!(
+                    last,
+                    Phase::Released | Phase::BatteryLow | Phase::Hot | Phase::ClosedLimit
+                )
+                || self.releasing())
     }
 
     fn missing_reading(&mut self) {
@@ -2265,5 +2286,36 @@ mod tests {
             assert_eq!(m.reason, Some(Reason::On));
         }
         assert_eq!(m.closed_ms, spent);
+    }
+
+    #[test]
+    fn a_restart_keeps_only_a_hold_that_is_still_wanted() {
+        let i = Inputs {
+            reasons: Reasons {
+                unlimited: true,
+                ..NONE
+            },
+            battery: Battery {
+                percent: Some(60),
+                discharging: true,
+            },
+            ..inp(0, Power::Battery, true, true)
+        };
+        let releases = |i: &Inputs, last| owned().releases_on_stop(i, last);
+        assert!(!releases(&i, Phase::Holding));
+        assert!(releases(&i, Phase::ClosedLimit));
+        assert!(releases(&Inputs { hot: true, ..i }, Phase::Holding));
+        let low = Inputs {
+            battery_floor: 61,
+            ..i
+        };
+        assert!(releases(&low, Phase::Holding));
+        // Unplugged in this very tick, turned on by that power alone.
+        let unplugged = Inputs {
+            reasons: PLUGGED,
+            ..i
+        };
+        assert!(releases(&unplugged, Phase::Holding));
+        assert!(!Memory::default().releases_on_stop(&i, Phase::Released));
     }
 }

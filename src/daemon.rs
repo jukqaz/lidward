@@ -5,15 +5,18 @@ use crate::conditions::{Conditions, Heat, Reason};
 use crate::files::{self, Owner, Protection, RunState, Status};
 use crate::logging::{self, Limits, Throttle};
 use crate::macos::{self, DisplayAssertion, Readings};
-use crate::state::{self, Action, Battery, Event, Inputs, Memory, Phase, Power};
-use serde_json::{Map, Value};
+use crate::sense::{
+    confirm_power, discharging, overheated, Debounce, Drain, LastGood, PowerProbe, CELSIUS_MS,
+    TICK_MS,
+};
+use crate::sim::Sim;
+use crate::state::{self, Action, Battery, Event, Inputs, Memory, Phase, Power, Step};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tracing::{error, info, warn};
 
-const TICK_MS: u64 = 1_000;
 const VERIFY_WRITE_MS: u64 = 50;
 /// How often to look for an opening lid while the screen must lock then.
 const LID_WATCH_MS: u64 = 200;
@@ -21,17 +24,8 @@ const STATUS_REFRESH_MS: u64 = 10_000;
 const RECENT_EVENTS: usize = 20;
 const SNAPSHOT_MS: u64 = 15 * 60_000;
 const WATCHDOG_STALL_MS: u64 = 30_000;
-/// Losing this much of the closed-lid total in a crash is acceptable.
-const CLOSED_CHECKPOINT_MS: u64 = 60_000;
-const RECOVERY_MS: u64 = 5 * TICK_MS;
-const CHECKPOINT_MS: u64 = 5 * TICK_MS;
-/// At normal charge levels, ignore small fluctuations in current.
-const DISCHARGE_MA: i64 = -150;
-const DISCHARGE_SUSTAIN_MS: u64 = 30_000;
 /// Report sleeps and wall-clock steps larger than this.
 const GAP_REPORT_MS: u64 = 5_000;
-/// How long the last readable choice stands in for a file that can't be read.
-const UNREADABLE_MS: u64 = 3_000;
 /// How long a sleep request waits for a just-cleared `SleepDisabled` to
 /// reach the kernel.
 const SLEEP_ALLOWED_WAIT: Duration = Duration::from_secs(3);
@@ -40,301 +34,971 @@ const STDERR_MAX_BYTES: u64 = 1024 * 1024;
 
 static LAST_TICK: AtomicU64 = AtomicU64::new(0);
 
-/// Dry-run inputs that can change while the loop runs, so scenario tests can
-/// close the lid, pull the cable or drain the battery on a Mac nobody
-/// touches. `<run dir>/simulate` holds the lasting state, for example
-/// `power=battery lid=closed battery=15 thermal=3`;
-/// `<run dir>/simulate-once` is read once and deleted: `sd=0` (another tool
-/// clears the flag) or `slept` (the Mac just woke from sleep).
-#[derive(Default)]
-struct Sim {
-    power: Option<Power>,
-    lid_closed: Option<bool>,
-    battery: Option<u8>,
-    thermal: Option<u64>,
-    celsius: Option<i64>,
-    amperage: Option<i64>,
-    sd: Option<bool>,
+/// One moment on the three clocks.
+#[derive(Clone, Copy)]
+struct Now {
+    /// Monotonic, also while the Mac sleeps.
+    ms: u64,
+    /// Monotonic, only while it is awake.
+    up: u64,
+    /// Seconds on the wall clock.
+    wall: i64,
+}
+
+impl Now {
+    fn read() -> Self {
+        Now {
+            ms: macos::monotonic_ms(),
+            up: macos::uptime_ms(),
+            wall: files::now_s(),
+        }
+    }
+}
+
+/// What one tick read from the machine.
+struct Reading {
+    sim: Sim,
     slept: bool,
-}
-
-impl Sim {
-    fn read() -> Sim {
-        let mut sim = Sim::default();
-        let lasting =
-            std::fs::read_to_string(files::run_dir().join("simulate")).unwrap_or_default();
-        let once_path = files::run_dir().join("simulate-once");
-        let once = std::fs::read_to_string(&once_path).unwrap_or_default();
-        if !once.is_empty() {
-            let _ = std::fs::remove_file(&once_path);
-        }
-        for token in lasting.split_whitespace().chain(once.split_whitespace()) {
-            let (k, v) = token.split_once('=').unwrap_or((token, ""));
-            match (k, v) {
-                ("power", "ac") => sim.power = Some(Power::Ac),
-                ("power", "battery") => sim.power = Some(Power::Battery),
-                ("power", "unknown") => sim.power = Some(Power::Unknown),
-                ("lid", "closed") => sim.lid_closed = Some(true),
-                ("lid", "open") => sim.lid_closed = Some(false),
-                ("battery", n) => sim.battery = n.parse().ok(),
-                ("amperage", n) => sim.amperage = n.parse().ok(),
-                ("thermal", n) => sim.thermal = n.parse().ok(),
-                ("celsius", n) => sim.celsius = n.parse().ok(),
-                ("sd", "0") => sim.sd = Some(false),
-                ("sd", "1") => sim.sd = Some(true),
-                ("slept", _) => sim.slept = true,
-                _ => {}
-            }
-        }
-        // A field scenario supplies its own power source. Do not let the
-        // host's battery, display or heat decide its outcome.
-        if sim.power.is_some() {
-            sim.battery.get_or_insert(80);
-            sim.thermal.get_or_insert(0);
-        }
-        sim
-    }
-}
-
-/// Pause entry across brief dropouts or an isolated contrary reading.
-/// Recovery requires continuous positive evidence, even across a restart.
-#[derive(Default)]
-struct Debounce {
-    since: Option<u64>,
-    paused: Option<(u64, u64)>,
-    active: bool,
-}
-
-impl Debounce {
-    fn update(&mut self, sample: Option<bool>, now: u64, need_ms: u64, slept: bool) -> bool {
-        if slept || (self.active && sample != Some(false)) {
-            self.since = None;
-            self.paused = None;
-        }
-        if !self.active && self.since.is_some() && sample != Some(true) {
-            let (start, grace) = self.paused.get_or_insert((now, 5 * TICK_MS));
-            if sample == Some(false) {
-                *grace = 2 * TICK_MS;
-            }
-            if now.saturating_sub(*start) < *grace {
-                return false;
-            }
-            self.since = None;
-        }
-        if let Some((start, grace)) = self.paused.take() {
-            let gap = now.saturating_sub(start);
-            self.since = self
-                .since
-                .filter(|_| gap <= grace)
-                .map(|t| t.saturating_add(gap));
-        }
-        if sample == Some(!self.active) {
-            let since = *self.since.get_or_insert(now);
-            let threshold = if self.active { RECOVERY_MS } else { need_ms };
-            if now.saturating_sub(since) >= threshold {
-                self.active = !self.active;
-                self.since = None;
-            }
-        }
-        self.active
-    }
-
-    fn elapsed(&self, now: u64) -> u64 {
-        if self.active {
-            return 0;
-        }
-        self.since
-            .map_or(0, |t| self.paused.map_or(now, |p| p.0).saturating_sub(t))
-    }
-
-    fn resume(&mut self, active: bool, elapsed: u64, now: u64) {
-        if active {
-            *self = Self {
-                active: true,
-                ..Self::default()
-            };
-        } else if !self.active && elapsed > 0 {
-            self.since = Some(now.saturating_sub(elapsed));
-        }
-    }
-}
-
-/// A temperature nobody could read again counts for this long.
-const CELSIUS_MS: u64 = 5 * 60_000;
-
-/// Whether heat with the lid closed has lasted long enough. With the lid open
-/// macOS looks after it alone.
-fn overheated(
-    signal: &mut Debounce,
-    heat: Heat,
+    battery: macos::BatteryInfo,
     power: Power,
     lid: Option<bool>,
-    chosen: &Conditions,
-    now: u64,
-    slept: bool,
-) -> bool {
-    let sample = match lid {
-        Some(true) => chosen.too_hot(heat, power, signal.active),
-        open => open,
-    };
-    signal.update(sample, now, u64::from(chosen.heat_secs) * 1000, slept)
+    clamshell: Option<bool>,
+    /// The live `SleepDisabled`.
+    flag: Option<bool>,
+    thermal: Option<u64>,
 }
 
+impl Reading {
+    fn percent(&self) -> Option<u8> {
+        self.sim.battery.or(self.battery.percent)
+    }
+}
+
+/// A dry run keeps its own `SleepDisabled` and display hold, so scenarios
+/// don't depend on what the installed daemon holds.
+struct Dry {
+    flag: Option<bool>,
+    display: bool,
+}
+
+/// Failures since the start, for the status.
 #[derive(Default)]
-struct Drain {
-    signal: Debounce,
-    baseline: Option<u8>,
+struct Failures {
+    total: u64,
+    last: Option<(String, i64)>,
 }
 
-/// At low charge, persistent negative current outranks a stale charging
-/// bit. Without current, require a measured drop before starting the timer.
-fn discharging(
-    drain: &mut Drain,
-    power: Power,
-    bat: macos::BatteryInfo,
-    floor: u8,
-    low: bool,
-    now: u64,
-    slept: bool,
-) -> bool {
-    if power == Power::Battery {
-        *drain = Drain::default();
-        return true;
+impl Failures {
+    fn add(&mut self, text: String, wall: i64) {
+        self.total += 1;
+        self.last = Some((text, wall));
     }
-    if low && !drain.signal.active {
-        drain.signal.resume(true, 0, now);
+}
+
+/// How long to rest until the next tick.
+enum Rest {
+    /// Until the flag just written can be read back.
+    Verify,
+    /// A tick that ends early when the lid opens.
+    UntilOpen,
+    Tick,
+}
+
+/// What the loop remembers from tick to tick.
+struct Daemon {
+    /// Set in a dry run, which changes nothing on the Mac.
+    dry: Option<Dry>,
+    /// Only isolated dry runs should inherit their own recovery history.
+    record_run: bool,
+    started_at: i64,
+    shutdown: Arc<AtomicBool>,
+    wake: macos::Wake,
+
+    runstate: RunState,
+    record_dirty: bool,
+    /// Unreadable ownership stays distinct from "no file" until a valid read.
+    owner: Option<Owner>,
+    saw_clear: bool,
+
+    mem: Memory,
+    last_phase: Phase,
+    supply: PowerProbe,
+    discharge: Drain,
+    heat: Debounce,
+    /// The battery's temperature and the uptime at which it was read.
+    celsius: Option<(i64, u64)>,
+    conditions: Result<Conditions, String>,
+    last_good: LastGood,
+    last_tick: Option<Now>,
+
+    assertion: DisplayAssertion,
+    next_display_check: u64,
+
+    throttle: Throttle,
+    failures: Failures,
+    recent: VecDeque<String>,
+    /// (monotonic ms, wall s) of the last conflict.
+    conflict: Option<(u64, i64)>,
+    readings: Readings,
+    last_status: Option<Status>,
+    last_status_write: u64,
+    last_snapshot: u64,
+}
+
+pub fn run(dry_run: bool) -> i32 {
+    let record_run = !dry_run || files::root_overridden();
+    if !record_run {
+        std::env::set_var("LIDWARD_ROOT", "/tmp/lidward-dry-run");
     }
-    if slept || bat.amperage_ma.is_some() || bat.charging == Some(true) {
-        drain.baseline = None;
+    if !dry_run && !nix::unistd::geteuid().is_root() {
+        eprintln!("lidward: the daemon runs as root under launchd. Install it with `sudo lidward install`.");
+        return 1;
     }
-    let below = bat.percent.is_some_and(|p| p < floor);
-    let sample = match bat.amperage_ma {
-        Some(a) if a < 0 && (low || below) => Some(true),
-        _ if power == Power::Unknown => None,
-        _ if bat.charging == Some(true) => Some(false),
-        Some(a) => Some(a <= DISCHARGE_MA),
-        None => bat.percent.and_then(|p| {
-            let peak = drain.baseline.get_or_insert(p);
-            *peak = (*peak).max(p);
-            (below && p < *peak).then_some(true)
-        }),
+    for dir in [files::support_dir(), files::log_dir()] {
+        let _ = std::fs::create_dir_all(dir);
+    }
+
+    // One daemon at a time: two would fight over the same flag.
+    let _lock = match files::daemon_lock() {
+        Ok(lock) => lock,
+        Err(e) => {
+            eprintln!("lidward: another daemon or guard holds the lock, or lock failed: {e}");
+            return 1;
+        }
     };
-    let active = drain
-        .signal
-        .update(sample, now, DISCHARGE_SUSTAIN_MS, slept);
-    active && (low || sample == Some(true))
+
+    trim_stderr_log();
+    if let Err(e) = logging::init(&files::log_dir(), Limits::default(), dry_run) {
+        eprintln!("lidward: logging unavailable, continuing without it: {e}");
+    }
+    logging::install_panic_hook();
+
+    let mut daemon = Daemon::new(dry_run, record_run);
+    info!(
+        event = "start",
+        version = env!("CARGO_PKG_VERSION"),
+        pid = std::process::id(),
+        macos = %macos::os_version(),
+        model = %macos::model(),
+        dry_run = dry_run,
+        "started"
+    );
+    LAST_TICK.store(macos::uptime_ms(), Ordering::Relaxed);
+    start_watchdog(Arc::clone(&daemon.shutdown));
+    while let Some(rest) = daemon.tick() {
+        daemon.rest(&rest);
+    }
+    0
 }
 
-impl Protection {
-    fn restore(self, mem: &mut Memory, heat: &mut Debounce, drain: &mut Drain, now: u64, up: u64) {
-        // Use continuous time for freshness, awake time for sampling. Neither
-        // the service outage nor a system sleep contributes to entry.
-        let fresh = now
-            .checked_sub(self.sampled_ms)
-            .is_some_and(|age| age <= 2 * CHECKPOINT_MS);
-        if fresh && self.drain_ms > 0 {
-            drain.baseline = self.drain_baseline;
+impl Daemon {
+    fn new(dry_run: bool, record_run: bool) -> Self {
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let signals = [signal_hook::consts::SIGTERM, signal_hook::consts::SIGINT];
+        for sig in signals {
+            let _ = signal_hook::flag::register(sig, Arc::clone(&shutdown));
         }
-        mem.low |= self.low;
-        mem.hot |= self.hot;
-        mem.closed_ms = mem.closed_ms.max(self.closed_ms);
-        mem.closed_awake |= self.closed_awake;
-        mem.power_muted |= self.power_muted;
-        // A change since then happened while nobody was looking.
-        mem.off_at = self.off_at.or(mem.off_at);
-        if let Some(reason) = self.held {
-            // Also so that the end of this hold lets a closed Mac sleep.
-            mem.holding = true;
-            mem.reason = Some(reason);
-            mem.linger_ms = self.linger_ms;
-            mem.linger_at = (self.linger_ms > 0).then_some(now);
+        let started_at = files::now_s();
+        Daemon {
+            dry: dry_run.then_some(Dry {
+                flag: Some(false),
+                display: false,
+            }),
+            record_run,
+            started_at,
+            shutdown,
+            wake: macos::Wake::new(&signals),
+            runstate: RunState {
+                pid: std::process::id(),
+                version: env!("CARGO_PKG_VERSION").into(),
+                started_at,
+                ..RunState::default()
+            },
+            record_dirty: false,
+            owner: None,
+            saw_clear: files::reported_clear(),
+            mem: Memory::default(),
+            last_phase: Phase::UnknownPower,
+            supply: PowerProbe::default(),
+            discharge: Drain::default(),
+            heat: Debounce::default(),
+            celsius: None,
+            conditions: Ok(Conditions::default()),
+            last_good: LastGood::default(),
+            last_tick: None,
+            assertion: DisplayAssertion::new(),
+            next_display_check: 0,
+            throttle: Throttle::new(ERROR_WINDOW_MS),
+            failures: Failures::default(),
+            recent: VecDeque::new(),
+            conflict: None,
+            readings: Readings::default(),
+            last_status: None,
+            last_status_write: 0,
+            last_snapshot: 0,
         }
-        heat.resume(mem.hot, if fresh { self.heat_ms } else { 0 }, up);
-        drain
-            .signal
-            .resume(mem.low, if fresh { self.drain_ms } else { 0 }, up);
     }
 
-    fn checkpoint(&mut self, next: Self, stopping: bool) -> bool {
-        let pending = next.heat_ms != 0 || next.drain_ms != 0;
-        let close = |a: u64, b: u64| {
-            a == b || (!stopping && a != 0 && b != 0 && a.abs_diff(b) < CLOSED_CHECKPOINT_MS)
-        };
-        if self.hot == next.hot
-            && self.low == next.low
-            && self.closed_awake == next.closed_awake
-            && self.power_muted == next.power_muted
-            && self.off_at == next.off_at
-            && self.held == next.held
-            && close(self.closed_ms, next.closed_ms)
-            && close(self.linger_ms, next.linger_ms)
-            && (self.heat_ms == 0) == (next.heat_ms == 0)
-            && (self.drain_ms == 0) == (next.drain_ms == 0)
-            && (next.drain_ms == 0 || self.drain_baseline == next.drain_baseline)
-            && (!pending
-                || (!stopping && next.sampled_ms.saturating_sub(self.sampled_ms) < CHECKPOINT_MS))
-        {
-            return false;
+    /// Reads, decides, acts and reports once. `None` after a stop signal.
+    fn tick(&mut self) -> Option<Rest> {
+        let now = Now::read();
+        LAST_TICK.store(now.up, Ordering::Relaxed);
+        let slept = self.compare_clocks(now);
+        let wanted = self.read_choice(now);
+        let seen = self.read_machine(slept);
+        if self.record_run && self.runstate.boot_id.is_empty() {
+            self.resume(now);
         }
-        *self = next;
-        true
-    }
-}
+        if self.owner.is_none() {
+            self.read_owner(now, seen.flag);
+        }
+        let inputs = self.judge(now, &wanted, &seen);
 
-/// A read that fails once is no new choice. Letting go for a moment would put
-/// a closed Mac to sleep.
-#[derive(Default)]
-struct LastGood(Option<(Conditions, u64)>);
+        let stopping = self.shutdown.load(Ordering::Relaxed);
+        self.checkpoint(now, &inputs, stopping);
+        if stopping {
+            self.stop(&inputs);
+            return None;
+        }
 
-impl LastGood {
-    fn or(&mut self, read: Result<Conditions, String>, now: u64) -> Result<Conditions, String> {
-        match (read, self.0) {
-            (Ok(c), _) => {
-                self.0 = Some((c, now));
-                Ok(c)
+        let pending = self.mem.pending;
+        let mut step = state::step(&mut self.mem, &inputs);
+        self.claim(now, &mut step);
+        self.recheck_sleep(&mut step, &inputs, &seen);
+        if let Some(target) = pending.filter(|v| seen.flag == Some(*v)) {
+            if let Some(n) = self.throttle.clear("pmset_disablesleep") {
+                info!(
+                    event = "recovered",
+                    action = "pmset_disablesleep",
+                    target,
+                    suppressed = n,
+                    "SleepDisabled confirmed"
+                );
             }
-            (Err(_), Some((c, at))) if now.saturating_sub(at) < UNREADABLE_MS => Ok(c),
-            (Err(e), _) => Err(e),
+        }
+        let ctx = Ctx {
+            phase: step.phase.label(),
+            power: seen.power.label(),
+            lid: yes_no(seen.lid, "closed", "open"),
+            sd: yes_no(seen.flag, "1", "0"),
+            pct: seen.percent().map_or(-1, i64::from),
+            reason: self.held().map_or("-", Reason::label),
+        };
+        self.announce(&step.events, &wanted, &ctx);
+        let writes = step.writes_flag();
+        self.act(now, &mut step, pending, seen.flag, &ctx);
+        if let Some(want) = step.display_hold {
+            self.hold_display(now, want, seen.slept, &ctx);
+        }
+        self.last_phase = step.phase;
+        self.report(now, wanted, &inputs, &seen, &step);
+        self.snapshot(now, &inputs, &seen, &ctx);
+
+        // A slow write can outlast the retry interval. The status above shows
+        // it as pending even when every single tick has a write.
+        Some(if writes {
+            Rest::Verify
+        } else if seen.lid == Some(true) && wanted.lock_on_open && seen.sim.lid_closed.is_none() {
+            Rest::UntilOpen
+        } else {
+            Rest::Tick
+        })
+    }
+
+    fn rest(&self, rest: &Rest) {
+        match rest {
+            Rest::Verify => self.wake.wait(VERIFY_WRITE_MS, &self.shutdown),
+            Rest::Tick => self.wake.wait(TICK_MS, &self.shutdown),
+            Rest::UntilOpen => {
+                // Until the lock, the desktop is open to whoever opened the lid.
+                for _ in 0..TICK_MS / LID_WATCH_MS {
+                    self.wake.wait(LID_WATCH_MS, &self.shutdown);
+                    if self.shutdown.load(Ordering::Relaxed) || macos::lid_closed() == Some(false) {
+                        break;
+                    }
+                }
+            }
         }
     }
-}
 
-/// An adapter edge can precede powerd's answer. Retry a disagreement on
-/// the next tick without treating the adapter alone as a power source.
-#[derive(Default)]
-struct PowerProbe {
-    last_external: Option<bool>,
-    retry: bool,
-}
+    /// Why it holds, while it does.
+    fn held(&self) -> Option<Reason> {
+        self.mem.reason.filter(|_| self.mem.holding)
+    }
 
-impl PowerProbe {
-    fn read(
-        &mut self,
-        external: Option<bool>,
-        slept: bool,
-        source: impl FnOnce(bool) -> Power,
-    ) -> Power {
-        let changed = external.is_some_and(|now| self.last_external.replace(now) != Some(now));
-        let power = source(slept || changed || self.retry);
-        self.retry = matches!(
-            (power, external),
-            (Power::Ac, Some(false)) | (Power::Battery, Some(true))
+    fn display_held(&self) -> bool {
+        match &self.dry {
+            Some(dry) => dry.display,
+            None => self.assertion.held(),
+        }
+    }
+
+    // ---------- read ----------
+
+    /// Notes sleeps and clock steps. True if the Mac slept since the last tick.
+    fn compare_clocks(&mut self, now: Now) -> bool {
+        let Some(last) = self.last_tick.replace(now) else {
+            return false;
+        };
+        let passed = now.ms.saturating_sub(last.ms);
+        let awake = now.up.saturating_sub(last.up);
+        let slept = passed.saturating_sub(awake) > GAP_REPORT_MS;
+        if slept {
+            info!(
+                event = "system_sleep",
+                slept_s = (passed - awake) / 1000,
+                "the Mac was asleep"
+            );
+        }
+        let step = (now.wall - last.wall) * 1000 - passed.cast_signed();
+        if step.unsigned_abs() > GAP_REPORT_MS {
+            warn!(
+                event = "clock_jump",
+                delta_s = step / 1000,
+                "the wall clock changed"
+            );
+        }
+        slept
+    }
+
+    /// What the user asked for.
+    fn read_choice(&mut self, now: Now) -> Conditions {
+        let loaded = self.last_good.or(Conditions::load(), now.ms);
+        if loaded != self.conditions {
+            match &loaded {
+                Ok(c) => info!(event = "conditions", chosen = ?c, "conditions changed"),
+                Err(e) => {
+                    warn!(event = "settings_invalid", error = %e, "conditions unreadable; staying awake on external power only");
+                }
+            }
+        }
+        self.conditions = loaded;
+        self.conditions.clone().unwrap_or_else(|_| Conditions {
+            // Reading the file again later must not repeat an old request.
+            off_at: self.mem.off_at.filter(|t| *t != 0),
+            ..Conditions::unreadable()
+        })
+    }
+
+    fn read_machine(&mut self, slept: bool) -> Reading {
+        let sim = if self.dry.is_some() {
+            Sim::read()
+        } else {
+            Sim::default()
+        };
+        let slept = slept || sim.slept;
+        let battery = if sim.power.is_some() {
+            macos::BatteryInfo {
+                percent: sim.battery,
+                amperage_ma: sim.amperage,
+                ..macos::BatteryInfo::default()
+            }
+        } else {
+            macos::battery()
+        };
+        let power = sim.power.unwrap_or_else(|| {
+            self.supply
+                .read(battery.external, slept, macos::power_source)
+        });
+        Reading {
+            slept,
+            battery,
+            power: confirm_power(power, battery),
+            lid: sim.lid_closed.or_else(macos::lid_closed),
+            clamshell: if sim.power.is_some() {
+                Some(true)
+            } else {
+                macos::clamshell_causes_sleep()
+            },
+            flag: match &mut self.dry {
+                Some(dry) => {
+                    dry.flag = sim.sd.or(dry.flag);
+                    dry.flag
+                }
+                None => macos::sleep_disabled(),
+            },
+            thermal: sim.thermal.or_else(macos::thermal_pressure),
+            sim,
+        }
+    }
+
+    /// Goes on where the last daemon of this boot stopped.
+    fn resume(&mut self, now: Now) {
+        let boot = macos::boot_id();
+        match files::load_runstate() {
+            Ok(previous) if !boot.is_empty() => {
+                if let Some(p) = previous.as_ref().filter(|p| !p.clean_exit) {
+                    warn!(event = "unclean_exit", prev_pid = p.pid, prev_version = %p.version,
+                        prev_started = %files::local_time(p.started_at), same_boot = p.same_boot(&boot),
+                        "the previous daemon did not stop cleanly");
+                }
+                self.runstate.resume(boot, previous);
+                self.runstate.protection.restore(
+                    &mut self.mem,
+                    &mut self.heat,
+                    &mut self.discharge,
+                    now.ms,
+                    now.up,
+                );
+                self.record_dirty = true;
+            }
+            _ if self.throttle.check("runstate", now.ms).is_some() => {
+                warn!(
+                    event = "io",
+                    "boot or recovery record unavailable; retrying"
+                );
+            }
+            _ => {}
+        }
+    }
+
+    fn read_owner(&mut self, now: Now, flag: Option<bool>) {
+        // A later 1 cannot belong to a daemon that already released it.
+        self.saw_clear |= flag == Some(false);
+        match files::load_owner() {
+            Ok(mut saved) => {
+                saved.boot_id.clone_from(&self.runstate.boot_id);
+                self.mem.owned = saved.owned && !self.saw_clear;
+                self.mem.pending = (self.mem.owned && saved.releasing).then_some(false);
+                self.owner = Some(saved);
+                if self.throttle.clear("owner_read").is_some() {
+                    info!(
+                        event = "recovered",
+                        action = "owner_read",
+                        "ownership readable again"
+                    );
+                }
+            }
+            Err(e) => {
+                if self.throttle.check("owner_read", now.ms).is_some() {
+                    self.failures
+                        .add(format!("ownership unreadable: {e}"), now.wall);
+                    error!(event = "io", error = %e, "can't read ownership; flag unchanged; retrying");
+                }
+            }
+        }
+    }
+
+    // ---------- decide ----------
+
+    /// The facts for the policy, without what flickers.
+    fn judge(&mut self, now: Now, wanted: &Conditions, seen: &Reading) -> Inputs {
+        let discharging = discharging(
+            &mut self.discharge,
+            seen.power,
+            seen.battery,
+            wanted.battery_floor,
+            self.mem.low,
+            now.up,
+            seen.slept,
         );
-        power
+        let warmth = Heat {
+            pressure: seen.thermal,
+            celsius: self
+                .celsius
+                .filter(|(_, at)| now.up.saturating_sub(*at) < CELSIUS_MS)
+                .map(|(c, _)| c)
+                .or(seen.sim.celsius),
+        };
+        let hot = overheated(
+            &mut self.heat,
+            warmth,
+            seen.power,
+            seen.lid,
+            wanted,
+            now.up,
+            seen.slept,
+        );
+        Inputs {
+            now_ms: now.ms,
+            power: seen.power,
+            lid_closed: seen.lid,
+            clamshell_sleeps: seen.clamshell,
+            sleep_disabled: self.owner.as_ref().and(seen.flag),
+            battery: Battery {
+                percent: seen.percent(),
+                discharging,
+            },
+            battery_floor: wanted.battery_floor,
+            closed_hours: wanted.closed_hours,
+            reasons: self.mem.mute(wanted.reasons(now.wall), seen.power),
+            awake_closed: wanted.awake_closed,
+            display: wanted.display,
+            lock_on_open: wanted.lock_on_open,
+            hot,
+            slept: seen.slept,
+        }
+    }
+
+    /// Records what a restart must not forget.
+    fn checkpoint(&mut self, now: Now, inputs: &Inputs, stopping: bool) {
+        if !self.runstate.boot_id.is_empty() {
+            let mem = &self.mem;
+            let next = Protection {
+                hot: inputs.hot,
+                low: mem.battery_stop(inputs),
+                heat_ms: self.heat.elapsed(now.up),
+                drain_ms: if inputs
+                    .battery
+                    .percent
+                    .is_none_or(|p| p < inputs.battery_floor)
+                {
+                    self.discharge.signal.elapsed(now.up)
+                } else {
+                    0
+                },
+                drain_baseline: self.discharge.baseline,
+                sampled_ms: now.ms,
+                closed_ms: mem.closed_ms,
+                closed_awake: mem.closed_awake,
+                power_muted: mem.power_muted,
+                off_at: mem.off_at,
+                held: self.held(),
+                linger_ms: mem.linger_at.map_or(0, |_| mem.linger_ms.max(1)),
+            };
+            self.record_dirty |= self.runstate.protection.checkpoint(next, stopping);
+        }
+        if self.record_dirty && !stopping {
+            // Retry a failed write without counting the same previous exit again.
+            match files::save_runstate(&self.runstate) {
+                Ok(()) => self.record_dirty = false,
+                Err(e) if self.throttle.check("runstate", now.ms).is_some() => {
+                    error!(event = "io", error = %e, "could not record protection; retrying");
+                }
+                Err(_) => {}
+            }
+        }
+    }
+
+    fn stop(&mut self, inputs: &Inputs) {
+        // Preserve a real hold across upgrades. An unconfirmed clear
+        // remains ours so the next daemon or guard can finish the job.
+        let loaded = self.owner.is_some();
+        let mut owner = self.owner.take().unwrap_or_default();
+        owner.owned = self.mem.owned;
+        owner.releasing = self.mem.releases_on_stop(inputs, self.last_phase);
+        owner.changed_at = files::now_s();
+        if self.dry.is_none() && loaded {
+            if owner.releasing {
+                if let Err(e) = finish_release(&mut owner, self.mem.pending == Some(true)) {
+                    error!(event = "action_failed", error = %e, "release on stop failed");
+                }
+            }
+            if let Err(e) = files::save_owner(&owner) {
+                error!(event = "io", error = %e, "can't save ownership on stop");
+            }
+        }
+        if !self.runstate.boot_id.is_empty() {
+            self.runstate.clean_exit = true;
+            self.runstate.stopped_at = Some(files::now_s());
+            if let Err(e) = files::save_runstate(&self.runstate) {
+                error!(event = "io", error = %e, "could not record protection on stop");
+            }
+        }
+        let _ = self.assertion.set(false);
+        info!(
+            event = "stop",
+            owned = owner.owned,
+            power = inputs.power.label(),
+            phase = self.last_phase.label(),
+            "stopping; SleepDisabled {}",
+            if owner.owned {
+                "left as it is"
+            } else {
+                "not held"
+            }
+        );
+    }
+
+    // ---------- act ----------
+
+    /// Records the responsibility before the write that needs it.
+    fn claim(&mut self, now: Now, step: &mut Step) {
+        let Some(owner) = self.owner.as_mut().filter(|_| self.dry.is_none()) else {
+            return;
+        };
+        if let Err(e) = sync_owner(owner, &mut self.mem, step, now.wall, files::save_owner) {
+            if self.throttle.check("owner_file", now.ms).is_some() {
+                self.failures
+                    .add(format!("can't save ownership: {e}"), now.wall);
+                error!(event = "io", error = %e, "can't save ownership");
+            }
+        }
+    }
+
+    fn recheck_sleep(&mut self, step: &mut Step, inputs: &Inputs, seen: &Reading) {
+        let dry_run = self.dry.is_some();
+        step.recheck_sleep(&mut self.mem, || {
+            if dry_run {
+                return inputs.still_allows_sleep(seen.power, seen.lid, seen.clamshell, seen.flag);
+            }
+            let mut power = macos::power_source(true);
+            if power == Power::Unknown {
+                power = confirm_power(power, macos::battery());
+            }
+            inputs.still_allows_sleep(
+                power,
+                macos::lid_closed(),
+                macos::clamshell_causes_sleep(),
+                macos::sleep_disabled(),
+            )
+        });
+    }
+
+    fn announce(&mut self, events: &[Event], wanted: &Conditions, ctx: &Ctx) {
+        for event in events {
+            let (lv, name, msg) = describe(event, wanted);
+            emit(lv, name, &msg, ctx);
+            self.recent
+                .push_back(format!("{} {}", files::local_time(files::now_s()), msg));
+            while self.recent.len() > RECENT_EVENTS {
+                self.recent.pop_front();
+            }
+        }
+    }
+
+    /// Runs what was decided. `pending` and `flag` are from before the decision.
+    fn act(
+        &mut self,
+        now: Now,
+        step: &mut Step,
+        pending: Option<bool>,
+        flag: Option<bool>,
+        ctx: &Ctx,
+    ) {
+        let mut rejected = false;
+        for &action in &step.actions {
+            let key = command(action);
+            if let Action::SetSleepDisabled(on) = action {
+                if pending == Some(on) && flag != pending {
+                    if let Some(suppressed) = self.throttle.check(key, now.ms) {
+                        warn!(
+                            event = "flag_retry",
+                            target = on,
+                            sd = ctx.sd,
+                            suppressed,
+                            "SleepDisabled unconfirmed; retrying"
+                        );
+                    }
+                }
+            }
+            if let Some(dry) = &mut self.dry {
+                if let Action::SetSleepDisabled(on) = action {
+                    dry.flag = Some(on);
+                }
+                if action == Action::LockScreen {
+                    self.mem.lock_tries = 0;
+                }
+                info!(event = "action", action = key, detail = ?action, "[dry-run] would run");
+                continue;
+            }
+            if action == Action::PromoteWake {
+                info!(
+                    event = "action",
+                    action = key,
+                    "power is back: waking the Mac fully for 30 s so the network reconnects"
+                );
+            }
+            match perform(action) {
+                Ok(()) => self.succeeded(action),
+                Err(e) => rejected |= self.failed(now, action, &e, ctx),
+            }
+        }
+        if rejected {
+            self.mem.flag_rejected(pending, flag);
+            let Some(owner) = &mut self.owner else {
+                return;
+            };
+            if let Err(e) = sync_owner(owner, &mut self.mem, step, now.wall, files::save_owner) {
+                error!(event = "io", error = %e, "could not roll back ownership; retrying");
+            }
+        }
+    }
+
+    fn succeeded(&mut self, action: Action) {
+        match action {
+            // A command exit alone doesn't confirm the kernel value.
+            Action::SetSleepDisabled(_) => return,
+            Action::LockScreen => self.mem.lock_tries = 0,
+            Action::SleepNow | Action::PromoteWake => {}
+        }
+        let key = command(action);
+        if let Some(n) = self.throttle.clear(key) {
+            info!(
+                event = "recovered",
+                action = key,
+                suppressed = n,
+                "{key} works again"
+            );
+        }
+    }
+
+    /// True if macOS certainly didn't take a new `SleepDisabled`.
+    fn failed(&mut self, now: Now, action: Action, e: &macos::CmdError, ctx: &Ctx) -> bool {
+        let rejected = match action {
+            // A timeout can still apply. Roll back only a failure
+            // to start or a rejected command with contrary readback.
+            Action::SetSleepDisabled(on) => match e {
+                macos::CmdError::Spawn { .. } => true,
+                macos::CmdError::Failed { .. } => macos::sleep_disabled() == Some(!on),
+                macos::CmdError::Timeout { .. } | macos::CmdError::NotLocked => false,
+            },
+            Action::PromoteWake => {
+                self.mem.last_promotion_at = None;
+                false
+            }
+            Action::LockScreen => {
+                self.mem.lock_tries -= 1;
+                false
+            }
+            Action::SleepNow => false,
+        };
+        self.failures.add(e.to_string(), files::now_s());
+        let key = command(action);
+        if let Some(suppressed) = self.throttle.check(key, now.ms) {
+            error!(event = "action_failed", action = key, error = %e, suppressed, phase = ctx.phase, power = ctx.power, "action failed");
+        }
+        rejected
+    }
+
+    /// Takes or releases the display assertion, and restores a lost one.
+    fn hold_display(&mut self, now: Now, want: bool, slept: bool, ctx: &Ctx) {
+        if let Some(dry) = &mut self.dry {
+            if want != dry.display {
+                dry.display = want;
+                info!(
+                    event = "display_hold",
+                    held = want,
+                    "[dry-run] would {} the display assertion",
+                    if want { "take" } else { "release" }
+                );
+            }
+            return;
+        }
+        let mut verified = false;
+        if self.assertion.held() && (slept || now.ms >= self.next_display_check) {
+            self.next_display_check = now.ms + STATUS_REFRESH_MS;
+            let active = macos::display_active(self.runstate.pid);
+            verified = active.is_some();
+            if self.assertion.forget_if_lost(active) && want {
+                warn!(
+                    event = "display_lost",
+                    "display assertion disappeared; restoring"
+                );
+            } else if active.is_none() && self.throttle.check("display_check", now.ms).is_some() {
+                warn!(
+                    event = "display_check",
+                    "cannot verify display assertion; keeping its ID"
+                );
+            }
+        }
+        if want != self.assertion.held() {
+            match self.assertion.set(want) {
+                Ok(()) => {
+                    verified = true;
+                    self.next_display_check = now.ms + STATUS_REFRESH_MS;
+                    info!(
+                        event = "display_hold",
+                        held = want,
+                        lid = ctx.lid,
+                        "{}",
+                        if want {
+                            "holding the display awake so the screen doesn't lock"
+                        } else {
+                            "released the display assertion"
+                        }
+                    );
+                }
+                Err(e) => {
+                    // A failed release may already have taken effect.
+                    self.next_display_check = 0;
+                    self.failures.add(e.clone(), files::now_s());
+                    if self.throttle.check("display_assertion", now.ms).is_some() {
+                        error!(event = "action_failed", action = "display_assertion", error = %e, "display assertion failed");
+                    }
+                }
+            }
+        }
+        if verified && self.assertion.held() == want {
+            if let Some(n) = self.throttle.clear("display_assertion") {
+                info!(
+                    event = "recovered",
+                    action = "display_assertion",
+                    held = want,
+                    suppressed = n,
+                    "display assertion matches policy"
+                );
+            }
+        }
+    }
+
+    // ---------- report ----------
+
+    /// Writes the status file when something changed, and as a heartbeat.
+    fn report(
+        &mut self,
+        now: Now,
+        wanted: Conditions,
+        inputs: &Inputs,
+        seen: &Reading,
+        step: &Step,
+    ) {
+        // Convert the conflict time to wall time once; recomputing it every
+        // tick would wobble by a second and rewrite the status for nothing.
+        if let Some(t) = self.mem.last_conflict_at {
+            if self.conflict.map(|(m, _)| m) != Some(t) {
+                let ago = (now.ms.saturating_sub(t) / 1000).cast_signed();
+                self.conflict = Some((t, now.wall - ago));
+            }
+        }
+        let due = now.ms.saturating_sub(self.last_status_write) >= STATUS_REFRESH_MS;
+        if due && seen.sim.power.is_none() {
+            self.readings = macos::readings();
+            self.celsius = self.readings.celsius.map(|c| (c, now.up)).or(self.celsius);
+        }
+        let status = Status {
+            version: env!("CARGO_PKG_VERSION").into(),
+            pid: std::process::id(),
+            updated_at: 0,
+            started_at: self.started_at,
+            dry_run: self.dry.is_some(),
+            power: seen.power.label().into(),
+            battery_percent: seen.percent(),
+            discharging: inputs.battery.discharging,
+            lid_closed: seen.lid,
+            clamshell_sleeps: seen.clamshell,
+            sleep_disabled: seen.flag,
+            pending_sleep_disabled: self.mem.pending,
+            owned: self.mem.owned,
+            phase: step.phase.label().into(),
+            reason: self.held().map(|r| r.label().into()),
+            grace_remaining_s: self.mem.linger_left(inputs),
+            power_muted: self.mem.power_muted,
+            closed_min: self.mem.closed_ms / 60_000,
+            conditions: Conditions {
+                until: wanted.until.filter(|_| inputs.reasons.timer),
+                ..wanted
+            },
+            display_requested: step.display_hold,
+            display_held: self.display_held(),
+            thermal_pressure: seen.thermal,
+            readings: self.readings,
+            settings_error: self.conditions.as_ref().err().cloned(),
+            conflicts: self.mem.conflicts,
+            last_conflict_at: self.mem.last_conflict_at.and(self.conflict.map(|(_, w)| w)),
+            errors: self.failures.total,
+            last_error: self.failures.last.as_ref().map(|(e, _)| e.clone()),
+            last_error_at: self.failures.last.as_ref().map(|(_, t)| *t),
+            recent: self.recent.iter().cloned().collect(),
+        };
+        if !due && self.last_status.as_ref() == Some(&status) {
+            return;
+        }
+        let mut stamped = status.clone();
+        stamped.updated_at = files::now_s();
+        match files::write_status(&stamped) {
+            Ok(()) => {
+                self.last_status_write = now.ms;
+                self.last_status = Some(status);
+            }
+            Err(e) => {
+                if self.throttle.check("status_file", now.ms).is_some() {
+                    error!(event = "io", error = %e, "can't write the status file");
+                }
+            }
+        }
+    }
+
+    fn snapshot(&mut self, now: Now, inputs: &Inputs, seen: &Reading, ctx: &Ctx) {
+        if self.last_snapshot != 0 && now.ms.saturating_sub(self.last_snapshot) < SNAPSHOT_MS {
+            return;
+        }
+        self.last_snapshot = now.ms;
+        info!(
+            event = "snapshot",
+            phase = ctx.phase,
+            reason = ctx.reason,
+            power = ctx.power,
+            lid = ctx.lid,
+            clamshell_sleeps = seen.clamshell,
+            sd = ctx.sd,
+            pct = seen.percent(),
+            amperage = seen.battery.amperage_ma,
+            discharging = inputs.battery.discharging,
+            thermal = seen.thermal,
+            owned = self.mem.owned,
+            display_held = self.display_held(),
+            conflicts = self.mem.conflicts,
+            errors = self.failures.total,
+            "periodic snapshot"
+        );
     }
 }
 
-/// Only substitute battery power when two independent battery properties agree.
-pub(crate) fn confirm_power(source: Power, bat: macos::BatteryInfo) -> Power {
-    if source == Power::Unknown
-        && bat.external == Some(false)
-        && bat.charging != Some(true)
-        && bat.amperage_ma.is_some_and(|a| a < 0)
-    {
-        Power::Battery
-    } else {
-        source
+/// The command behind an action, as it is called in the log.
+fn command(action: Action) -> &'static str {
+    match action {
+        Action::SetSleepDisabled(_) => "pmset_disablesleep",
+        Action::SleepNow => "pmset_sleepnow",
+        Action::LockScreen => "pmset_displaysleepnow",
+        Action::PromoteWake => "caffeinate_promote",
     }
+}
+
+fn perform(action: Action) -> Result<(), macos::CmdError> {
+    match action {
+        Action::SetSleepDisabled(on) => macos::set_sleep_disabled(on),
+        Action::SleepNow => macos::sleep_now(),
+        Action::LockScreen => macos::lock_screen(),
+        Action::PromoteWake => macos::promote_wake(state::PROMOTE_SECONDS),
+    }
+}
+
+// Record responsibility before the first write so a crash cannot strand a
+// new hold. A storage failure must never prevent releasing an existing one.
+fn sync_owner(
+    owner: &mut Owner,
+    mem: &mut Memory,
+    step: &mut state::Step,
+    wall: i64,
+    save: impl FnOnce(&Owner) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let releasing = mem.releasing();
+    if mem.owned == owner.owned && releasing == owner.releasing {
+        return Ok(());
+    }
+    let next = Owner {
+        owned: mem.owned,
+        releasing,
+        changed_at: wall,
+        boot_id: owner.boot_id.clone(),
+    };
+    if let Err(e) = save(&next) {
+        if !owner.owned && mem.owned {
+            step.actions
+                .retain(|a| *a != Action::SetSleepDisabled(true));
+            mem.owned = false;
+            mem.pending = None;
+        }
+        return Err(e);
+    }
+    *owner = next;
+    Ok(())
+}
+
+/// Shutdown and guard only restore our own setting. A stale owner record
+/// never authorizes a fresh sleep request.
+pub(crate) fn finish_release(owner: &mut Owner, pending_on: bool) -> Result<(), String> {
+    owner.releasing = true;
+    if pending_on || macos::sleep_disabled() != Some(false) {
+        macos::set_sleep_disabled(false).map_err(|e| e.to_string())?;
+        if !macos::wait_sleep_allowed(SLEEP_ALLOWED_WAIT) {
+            return Err("release not confirmed by the kernel".into());
+        }
+    }
+    owner.owned = false;
+    owner.releasing = false;
+    Ok(())
 }
 
 /// Context attached to every event line.
@@ -485,1028 +1149,10 @@ fn start_watchdog(stop: Arc<AtomicBool>) {
         });
 }
 
-// Record responsibility before the first write so a crash cannot strand a
-// new hold. A storage failure must never prevent releasing an existing one.
-fn sync_owner(
-    owner: &mut Owner,
-    mem: &mut Memory,
-    step: &mut state::Step,
-    wall: i64,
-    save: impl FnOnce(&Owner) -> std::io::Result<()>,
-) -> std::io::Result<()> {
-    let releasing = mem.releasing();
-    if mem.owned == owner.owned && releasing == owner.releasing {
-        return Ok(());
-    }
-    let next = Owner {
-        owned: mem.owned,
-        releasing,
-        changed_at: wall,
-        boot_id: owner.boot_id.clone(),
-    };
-    if let Err(e) = save(&next) {
-        if !owner.owned && mem.owned {
-            step.actions
-                .retain(|a| *a != Action::SetSleepDisabled(true));
-            mem.owned = false;
-            mem.pending = None;
-        }
-        return Err(e);
-    }
-    *owner = next;
-    Ok(())
-}
-
-#[expect(
-    clippy::too_many_lines,
-    reason = "the main loop keeps every recovery step in the order it runs"
-)]
-pub fn run(dry_run: bool) -> i32 {
-    // Only isolated dry runs should inherit their own recovery history.
-    let record_run = !dry_run || files::root_overridden();
-    if !record_run {
-        std::env::set_var("LIDWARD_ROOT", "/tmp/lidward-dry-run");
-    }
-    if !dry_run && !nix::unistd::geteuid().is_root() {
-        eprintln!("lidward: the daemon runs as root under launchd. Install it with `sudo lidward install`.");
-        return 1;
-    }
-    for dir in [files::support_dir(), files::log_dir()] {
-        let _ = std::fs::create_dir_all(dir);
-    }
-
-    // One daemon at a time: two would fight over the same flag.
-    let _lock = match files::daemon_lock() {
-        Ok(lock) => lock,
-        Err(e) => {
-            eprintln!("lidward: another daemon or guard holds the lock, or lock failed: {e}");
-            return 1;
-        }
-    };
-
-    trim_stderr_log();
-    if let Err(e) = logging::init(&files::log_dir(), Limits::default(), dry_run) {
-        eprintln!("lidward: logging unavailable, continuing without it: {e}");
-    }
-    logging::install_panic_hook();
-
-    let shutdown = Arc::new(AtomicBool::new(false));
-    let signals = [signal_hook::consts::SIGTERM, signal_hook::consts::SIGINT];
-    for sig in signals {
-        let _ = signal_hook::flag::register(sig, Arc::clone(&shutdown));
-    }
-    let wake = macos::Wake::new(&signals);
-
-    let started_at = files::now_s();
-    let mut runstate = RunState {
-        pid: std::process::id(),
-        version: env!("CARGO_PKG_VERSION").into(),
-        started_at,
-        ..RunState::default()
-    };
-
-    let mut record_dirty = false;
-
-    // Keep unreadable ownership distinct from "no file" until a valid read.
-    let mut owner = Owner::default();
-    let mut owner_loaded = false;
-    let mut saw_clear = files::reported_clear();
-
-    info!(
-        event = "start",
-        version = env!("CARGO_PKG_VERSION"),
-        pid = std::process::id(),
-        macos = %macos::os_version(),
-        model = %macos::model(),
-        dry_run = dry_run,
-        "started"
-    );
-    LAST_TICK.store(macos::uptime_ms(), Ordering::Relaxed);
-    start_watchdog(Arc::clone(&shutdown));
-
-    let mut mem = Memory::default();
-    let mut assertion = DisplayAssertion::new();
-    let mut next_display_check = 0;
-    let mut throttle = Throttle::new(ERROR_WINDOW_MS);
-    let mut errors_total = 0u64;
-    let mut last_error: Option<(String, i64)> = None;
-    let mut recent: VecDeque<String> = VecDeque::new();
-    let mut last_status: Option<Status> = None;
-    let mut last_status_write = 0u64;
-    let mut readings = Readings::default();
-    let mut last_snapshot = 0u64;
-    let mut prev_clocks: Option<(u64, u64, i64)> = None;
-    let mut supply = PowerProbe::default();
-    let mut discharge = Drain::default();
-    let mut heat = Debounce::default();
-    let mut celsius: Option<(i64, u64)> = None;
-    let mut conditions: Result<Conditions, String> = Ok(Conditions::default());
-    let mut last_good = LastGood::default();
-    let mut last_phase = Phase::UnknownPower;
-    let mut dry_display = false;
-    // A dry run keeps its own SleepDisabled, so scenarios don't depend on
-    // what the installed daemon holds.
-    let mut dry_sd = Some(false);
-    // (monotonic ms, wall s) of the last conflict.
-    let mut conflict_wall: Option<(u64, i64)> = None;
-
-    loop {
-        let now = macos::monotonic_ms();
-        let up = macos::uptime_ms();
-        let wall = files::now_s();
-        LAST_TICK.store(up, Ordering::Relaxed);
-
-        // ---- sleeps and clock steps ----
-        let mut slept = false;
-        if let Some((pm, pu, pw)) = prev_clocks {
-            let dm = now.saturating_sub(pm);
-            let du = up.saturating_sub(pu);
-            if dm.saturating_sub(du) > GAP_REPORT_MS {
-                slept = true;
-                info!(
-                    event = "system_sleep",
-                    slept_s = (dm - du) / 1000,
-                    "the Mac was asleep"
-                );
-            }
-            let dw = (wall - pw) * 1000;
-            if (dw - dm.cast_signed()).unsigned_abs() > GAP_REPORT_MS {
-                warn!(
-                    event = "clock_jump",
-                    delta_s = (dw - dm.cast_signed()) / 1000,
-                    "the wall clock changed"
-                );
-            }
-        }
-        prev_clocks = Some((now, up, wall));
-
-        // ---- what the user asked for ----
-        let loaded = last_good.or(Conditions::load(), now);
-        if loaded != conditions {
-            match &loaded {
-                Ok(c) => info!(event = "conditions", chosen = ?c, "conditions changed"),
-                Err(e) => {
-                    warn!(event = "settings_invalid", error = %e, "conditions unreadable; staying awake on external power only");
-                }
-            }
-        }
-        conditions = loaded;
-        let wanted = conditions.clone().unwrap_or_else(|_| Conditions {
-            // Reading the file again later must not repeat an old request.
-            off_at: mem.off_at.filter(|t| *t != 0),
-            ..Conditions::unreadable()
-        });
-        let floor = wanted.battery_floor;
-
-        // ---- read the machine ----
-        let sim = if dry_run { Sim::read() } else { Sim::default() };
-        let slept = slept || sim.slept;
-        let bat = if sim.power.is_some() {
-            macos::BatteryInfo {
-                percent: sim.battery,
-                amperage_ma: sim.amperage,
-                ..macos::BatteryInfo::default()
-            }
-        } else {
-            macos::battery()
-        };
-        let power = sim
-            .power
-            .unwrap_or_else(|| supply.read(bat.external, slept, macos::power_source));
-        let power = confirm_power(power, bat);
-        let lid = sim.lid_closed.or_else(macos::lid_closed);
-        let clamshell = if sim.power.is_some() {
-            Some(true)
-        } else {
-            macos::clamshell_causes_sleep()
-        };
-        if sim.sd.is_some() {
-            dry_sd = sim.sd;
-        }
-        let sd = if dry_run {
-            dry_sd
-        } else {
-            macos::sleep_disabled()
-        };
-        if record_run && runstate.boot_id.is_empty() {
-            let boot = macos::boot_id();
-            match files::load_runstate() {
-                Ok(previous) if !boot.is_empty() => {
-                    if let Some(p) = previous.as_ref().filter(|p| !p.clean_exit) {
-                        warn!(event = "unclean_exit", prev_pid = p.pid, prev_version = %p.version,
-                            prev_started = %files::local_time(p.started_at), same_boot = p.same_boot(&boot),
-                            "the previous daemon did not stop cleanly");
-                    }
-                    runstate.resume(boot, previous);
-                    runstate
-                        .protection
-                        .restore(&mut mem, &mut heat, &mut discharge, now, up);
-                    record_dirty = true;
-                }
-                _ if throttle.check("runstate", now).is_some() => {
-                    warn!(
-                        event = "io",
-                        "boot or recovery record unavailable; retrying"
-                    );
-                }
-                _ => {}
-            }
-        }
-        if !owner_loaded {
-            // A later 1 cannot belong to a daemon that already released it.
-            saw_clear |= sd == Some(false);
-            match files::load_owner() {
-                Ok(mut saved) => {
-                    saved.boot_id.clone_from(&runstate.boot_id);
-                    mem.owned = saved.owned && !saw_clear;
-                    mem.pending = (mem.owned && saved.releasing).then_some(false);
-                    owner = saved;
-                    owner_loaded = true;
-                    if throttle.clear("owner_read").is_some() {
-                        info!(
-                            event = "recovered",
-                            action = "owner_read",
-                            "ownership readable again"
-                        );
-                    }
-                }
-                Err(e) => {
-                    if throttle.check("owner_read", now).is_some() {
-                        errors_total += 1;
-                        last_error = Some((format!("ownership unreadable: {e}"), wall));
-                        error!(event = "io", error = %e, "can't read ownership; flag unchanged; retrying");
-                    }
-                }
-            }
-        }
-        let pct = sim.battery.or(bat.percent);
-        let discharging = discharging(&mut discharge, power, bat, floor, mem.low, up, slept);
-        let thermal = sim.thermal.or_else(macos::thermal_pressure);
-        let warmth = Heat {
-            pressure: thermal,
-            celsius: celsius
-                .filter(|(_, at)| up.saturating_sub(*at) < CELSIUS_MS)
-                .map(|(c, _)| c)
-                .or(sim.celsius),
-        };
-        let hot = overheated(&mut heat, warmth, power, lid, &wanted, up, slept);
-        let reasons = mem.mute(wanted.reasons(wall), power);
-        let inputs = Inputs {
-            now_ms: now,
-            power,
-            lid_closed: lid,
-            clamshell_sleeps: clamshell,
-            sleep_disabled: owner_loaded.then_some(sd).flatten(),
-            battery: Battery {
-                percent: pct,
-                discharging,
-            },
-            battery_floor: floor,
-            closed_hours: wanted.closed_hours,
-            reasons,
-            awake_closed: wanted.awake_closed,
-            display: wanted.display,
-            lock_on_open: wanted.lock_on_open,
-            hot,
-            slept,
-        };
-
-        let stopping = shutdown.load(Ordering::Relaxed);
-        let low = mem.battery_stop(&inputs);
-        if !runstate.boot_id.is_empty() {
-            record_dirty |= runstate.protection.checkpoint(
-                Protection {
-                    hot,
-                    low,
-                    heat_ms: heat.elapsed(up),
-                    drain_ms: if pct.is_none_or(|p| p < floor) {
-                        discharge.signal.elapsed(up)
-                    } else {
-                        0
-                    },
-                    drain_baseline: discharge.baseline,
-                    sampled_ms: now,
-                    closed_ms: mem.closed_ms,
-                    closed_awake: mem.closed_awake,
-                    power_muted: mem.power_muted,
-                    off_at: mem.off_at,
-                    held: mem.reason.filter(|_| mem.holding),
-                    linger_ms: mem.linger_at.map_or(0, |_| mem.linger_ms.max(1)),
-                },
-                stopping,
-            );
-        }
-        if record_dirty && !stopping {
-            // Retry a failed write without counting the same previous exit again.
-            match files::save_runstate(&runstate) {
-                Ok(()) => record_dirty = false,
-                Err(e) if throttle.check("runstate", now).is_some() => {
-                    error!(event = "io", error = %e, "could not record protection; retrying");
-                }
-                Err(_) => {}
-            }
-        }
-
-        // ---- stop ----
-        if stopping {
-            // Preserve a real hold across upgrades. An unconfirmed clear
-            // remains ours so the next daemon or guard can finish the job.
-            owner.owned = mem.owned;
-            owner.releasing = releases_on_stop(&mem, &inputs, last_phase);
-            owner.changed_at = files::now_s();
-            if !dry_run && owner_loaded {
-                if owner.releasing {
-                    if let Err(e) = finish_release(&mut owner, mem.pending == Some(true)) {
-                        error!(event = "action_failed", error = %e, "release on stop failed");
-                    }
-                }
-                if let Err(e) = files::save_owner(&owner) {
-                    error!(event = "io", error = %e, "can't save ownership on stop");
-                }
-            }
-            if !runstate.boot_id.is_empty() {
-                runstate.clean_exit = true;
-                runstate.stopped_at = Some(files::now_s());
-                if let Err(e) = files::save_runstate(&runstate) {
-                    error!(event = "io", error = %e, "could not record protection on stop");
-                }
-            }
-            let _ = assertion.set(false);
-            info!(
-                event = "stop",
-                owned = owner.owned,
-                power = power.label(),
-                phase = last_phase.label(),
-                "stopping; SleepDisabled {}",
-                if owner.owned {
-                    "left as it is"
-                } else {
-                    "not held"
-                }
-            );
-            break;
-        }
-
-        // ---- decide and act ----
-        let pending = mem.pending;
-        let mut step = state::step(&mut mem, &inputs);
-        if !dry_run && owner_loaded {
-            if let Err(e) = sync_owner(&mut owner, &mut mem, &mut step, wall, files::save_owner) {
-                if throttle.check("owner_file", now).is_some() {
-                    errors_total += 1;
-                    last_error = Some((format!("can't save ownership: {e}"), wall));
-                    error!(event = "io", error = %e, "can't save ownership");
-                }
-            }
-        }
-        step.recheck_sleep(&mut mem, || {
-            let (supply, lid_now, policy, disabled) = if dry_run {
-                (power, lid, clamshell, sd)
-            } else {
-                let mut p = macos::power_source(true);
-                if p == Power::Unknown {
-                    p = confirm_power(p, macos::battery());
-                }
-                (
-                    p,
-                    macos::lid_closed(),
-                    macos::clamshell_causes_sleep(),
-                    macos::sleep_disabled(),
-                )
-            };
-            inputs.still_allows_sleep(supply, lid_now, policy, disabled)
-        });
-        if let Some(target) = pending.filter(|v| sd == Some(*v)) {
-            if let Some(n) = throttle.clear("pmset_disablesleep") {
-                info!(
-                    event = "recovered",
-                    action = "pmset_disablesleep",
-                    target,
-                    suppressed = n,
-                    "SleepDisabled confirmed"
-                );
-            }
-        }
-        let held = mem.reason.filter(|_| mem.holding);
-        let ctx = Ctx {
-            phase: step.phase.label(),
-            power: power.label(),
-            lid: yes_no(lid, "closed", "open"),
-            sd: yes_no(sd, "1", "0"),
-            pct: pct.map_or(-1, i64::from),
-            reason: held.map_or("-", Reason::label),
-        };
-        for event in &step.events {
-            let (lv, name, msg) = describe(event, &wanted);
-            emit(lv, name, &msg, &ctx);
-            recent.push_back(format!("{} {}", files::local_time(files::now_s()), msg));
-            while recent.len() > RECENT_EVENTS {
-                recent.pop_front();
-            }
-        }
-        let mut wrote_flag = false;
-        let mut rejected = false;
-        for action in &step.actions {
-            let key = match action {
-                Action::SetSleepDisabled(_) => "pmset_disablesleep",
-                Action::SleepNow => "pmset_sleepnow",
-                Action::LockScreen => "pmset_displaysleepnow",
-                Action::PromoteWake => "caffeinate_promote",
-            };
-            if let Action::SetSleepDisabled(on) = action {
-                wrote_flag = true;
-                if pending == Some(*on) && sd != pending {
-                    if let Some(suppressed) = throttle.check(key, now) {
-                        warn!(
-                            event = "flag_retry",
-                            target = on,
-                            sd = ctx.sd,
-                            suppressed,
-                            "SleepDisabled unconfirmed; retrying"
-                        );
-                    }
-                }
-            }
-            if dry_run {
-                if let Action::SetSleepDisabled(on) = action {
-                    dry_sd = Some(*on);
-                }
-                if *action == Action::LockScreen {
-                    mem.lock_tries = 0;
-                }
-                info!(event = "action", action = key, detail = ?action, "[dry-run] would run");
-                continue;
-            }
-            if *action == Action::PromoteWake {
-                info!(
-                    event = "action",
-                    action = key,
-                    "power is back: waking the Mac fully for 30 s so the network reconnects"
-                );
-            }
-            let result = match action {
-                Action::SetSleepDisabled(on) => macos::set_sleep_disabled(*on),
-                Action::SleepNow => macos::sleep_now(),
-                Action::LockScreen => macos::lock_screen(),
-                Action::PromoteWake => macos::promote_wake(state::PROMOTE_SECONDS),
-            };
-            match result {
-                // A command exit alone doesn't confirm the kernel value.
-                Ok(()) if matches!(action, Action::SetSleepDisabled(_)) => {}
-                Ok(()) => {
-                    if *action == Action::LockScreen {
-                        mem.lock_tries = 0;
-                    }
-                    if let Some(n) = throttle.clear(key) {
-                        info!(
-                            event = "recovered",
-                            action = key,
-                            suppressed = n,
-                            "{key} works again"
-                        );
-                    }
-                }
-                Err(e) => {
-                    if *action == Action::PromoteWake {
-                        mem.last_promotion_at = None;
-                    }
-                    if *action == Action::LockScreen {
-                        mem.lock_tries -= 1;
-                    }
-                    if let Action::SetSleepDisabled(on) = action {
-                        // A timeout can still apply. Roll back only a failure
-                        // to start or a rejected command with contrary readback.
-                        rejected = match e {
-                            macos::CmdError::Spawn { .. } => true,
-                            macos::CmdError::Failed { .. } => macos::sleep_disabled() == Some(!on),
-                            macos::CmdError::Timeout { .. } | macos::CmdError::NotLocked => false,
-                        };
-                    }
-                    errors_total += 1;
-                    last_error = Some((e.to_string(), files::now_s()));
-                    if let Some(suppressed) = throttle.check(key, now) {
-                        error!(event = "action_failed", action = key, error = %e, suppressed, phase = ctx.phase, power = ctx.power, "action failed");
-                    }
-                }
-            }
-        }
-        if rejected {
-            mem.flag_rejected(pending, sd);
-            if let Err(e) = sync_owner(&mut owner, &mut mem, &mut step, wall, files::save_owner) {
-                error!(event = "io", error = %e, "could not roll back ownership; retrying");
-            }
-        }
-        if let Some(want) = step.display_hold {
-            let mut verified = false;
-            if !dry_run && assertion.held() && (slept || now >= next_display_check) {
-                next_display_check = now + STATUS_REFRESH_MS;
-                let active = macos::display_active(runstate.pid);
-                verified = active.is_some();
-                if assertion.forget_if_lost(active) && want {
-                    warn!(
-                        event = "display_lost",
-                        "display assertion disappeared; restoring"
-                    );
-                } else if active.is_none() && throttle.check("display_check", now).is_some() {
-                    warn!(
-                        event = "display_check",
-                        "cannot verify display assertion; keeping its ID"
-                    );
-                }
-            }
-            let held = if dry_run {
-                dry_display
-            } else {
-                assertion.held()
-            };
-            if want != held {
-                if dry_run {
-                    dry_display = want;
-                    info!(
-                        event = "display_hold",
-                        held = want,
-                        "[dry-run] would {} the display assertion",
-                        if want { "take" } else { "release" }
-                    );
-                } else {
-                    match assertion.set(want) {
-                        Ok(()) => {
-                            verified = true;
-                            next_display_check = now + STATUS_REFRESH_MS;
-                            info!(
-                                event = "display_hold",
-                                held = want,
-                                lid = ctx.lid,
-                                "{}",
-                                if want {
-                                    "holding the display awake so the screen doesn't lock"
-                                } else {
-                                    "released the display assertion"
-                                }
-                            );
-                        }
-                        Err(e) => {
-                            // A failed release may already have taken effect.
-                            next_display_check = 0;
-                            errors_total += 1;
-                            last_error = Some((e.clone(), files::now_s()));
-                            if throttle.check("display_assertion", now).is_some() {
-                                error!(event = "action_failed", action = "display_assertion", error = %e, "display assertion failed");
-                            }
-                        }
-                    }
-                }
-            }
-            if verified && assertion.held() == want {
-                if let Some(n) = throttle.clear("display_assertion") {
-                    info!(
-                        event = "recovered",
-                        action = "display_assertion",
-                        held = want,
-                        suppressed = n,
-                        "display assertion matches policy"
-                    );
-                }
-            }
-        }
-        last_phase = step.phase;
-
-        // ---- report ----
-        // Convert the conflict time to wall time once; recomputing it every
-        // tick would wobble by a second and rewrite the status for nothing.
-        if let Some(t) = mem.last_conflict_at {
-            if conflict_wall.map(|(m, _)| m) != Some(t) {
-                conflict_wall = Some((t, wall - (now.saturating_sub(t) / 1000).cast_signed()));
-            }
-        }
-        let due = now.saturating_sub(last_status_write) >= STATUS_REFRESH_MS;
-        if due && sim.power.is_none() {
-            readings = macos::readings();
-            celsius = readings.celsius.map(|c| (c, up)).or(celsius);
-        }
-        let status = Status {
-            version: env!("CARGO_PKG_VERSION").into(),
-            pid: std::process::id(),
-            updated_at: 0,
-            started_at,
-            dry_run,
-            power: power.label().into(),
-            battery_percent: pct,
-            discharging,
-            lid_closed: lid,
-            clamshell_sleeps: clamshell,
-            sleep_disabled: sd,
-            pending_sleep_disabled: mem.pending,
-            owned: mem.owned,
-            phase: step.phase.label().into(),
-            reason: held.map(|r| r.label().into()),
-            grace_remaining_s: mem.linger_left(&inputs),
-            power_muted: mem.power_muted,
-            closed_min: mem.closed_ms / 60_000,
-            conditions: Conditions {
-                until: wanted.until.filter(|_| inputs.reasons.timer),
-                ..wanted
-            },
-            display_requested: step.display_hold,
-            display_held: if dry_run {
-                dry_display
-            } else {
-                assertion.held()
-            },
-            thermal_pressure: thermal,
-            readings,
-            settings_error: conditions.as_ref().err().cloned(),
-            conflicts: mem.conflicts,
-            last_conflict_at: mem.last_conflict_at.and(conflict_wall.map(|(_, w)| w)),
-            errors: errors_total,
-            last_error: last_error.as_ref().map(|(e, _)| e.clone()),
-            last_error_at: last_error.as_ref().map(|(_, t)| *t),
-            recent: recent.iter().cloned().collect(),
-        };
-        if due || last_status.as_ref() != Some(&status) {
-            let mut stamped = status.clone();
-            stamped.updated_at = files::now_s();
-            if let Err(e) = files::write_status(&stamped) {
-                if throttle.check("status_file", now).is_some() {
-                    error!(event = "io", error = %e, "can't write the status file");
-                }
-            } else {
-                last_status_write = now;
-                last_status = Some(status);
-            }
-        }
-        if last_snapshot == 0 || now.saturating_sub(last_snapshot) >= SNAPSHOT_MS {
-            last_snapshot = now;
-            info!(
-                event = "snapshot",
-                phase = ctx.phase,
-                reason = ctx.reason,
-                power = ctx.power,
-                lid = ctx.lid,
-                clamshell_sleeps = clamshell,
-                sd = ctx.sd,
-                pct,
-                amperage = bat.amperage_ma,
-                discharging,
-                thermal,
-                owned = mem.owned,
-                display_held = assertion.held() || dry_display,
-                conflicts = mem.conflicts,
-                errors = errors_total,
-                "periodic snapshot"
-            );
-        }
-
-        // A slow write can outlast the retry interval. Publish pending
-        // state above even when every single tick has a write.
-        if wrote_flag {
-            wake.wait(VERIFY_WRITE_MS, &shutdown);
-        } else if lid == Some(true) && wanted.lock_on_open && sim.lid_closed.is_none() {
-            // Until the lock, the desktop is open to whoever opened the lid.
-            for _ in 0..TICK_MS / LID_WATCH_MS {
-                wake.wait(LID_WATCH_MS, &shutdown);
-                if shutdown.load(Ordering::Relaxed) || macos::lid_closed() == Some(false) {
-                    break;
-                }
-            }
-        } else {
-            wake.wait(TICK_MS, &shutdown);
-        }
-    }
-    0
-}
-
-/// Shutdown and guard only restore our own setting. A stale owner record
-/// never authorizes a fresh sleep request.
-pub(crate) fn finish_release(owner: &mut Owner, pending_on: bool) -> Result<(), String> {
-    owner.releasing = true;
-    if pending_on || macos::sleep_disabled() != Some(false) {
-        macos::set_sleep_disabled(false).map_err(|e| e.to_string())?;
-        if !macos::wait_sleep_allowed(SLEEP_ALLOWED_WAIT) {
-            return Err("release not confirmed by the kernel".into());
-        }
-    }
-    owner.owned = false;
-    owner.releasing = false;
-    Ok(())
-}
-
-// ---------- guard ----------
-
-#[derive(serde::Serialize, serde::Deserialize, Default)]
-struct GuardState {
-    last_kick: i64,
-    last_warn: i64,
-}
-
-/// A restart must not end a hold the user chose for battery. If no daemon comes
-/// back, the guard releases the flag within a minute.
-fn releases_on_stop(mem: &Memory, i: &Inputs, last: Phase) -> bool {
-    mem.owned
-        && ((i.power == Power::Battery
-            && i.reasons.on(i.power).is_none()
-            && mem.linger_left(i).is_none())
-            || i.hot
-            || mem.battery_stop(i)
-            || matches!(
-                last,
-                Phase::Released | Phase::BatteryLow | Phase::Hot | Phase::ClosedLimit
-            )
-            || mem.releasing())
-}
-
-fn guard_due(now: i64, last: i64, interval: i64) -> bool {
-    // A future timestamp after a clock correction must not suppress recovery.
-    !(0..interval).contains(&now.saturating_sub(last))
-}
-
-/// A separate launchd job, run every minute. If the daemon stopped reporting,
-/// ask launchd to restart it, and on battery release the flag lidward set so a
-/// dead daemon can never keep a Mac awake in a bag.
-#[expect(
-    clippy::too_many_lines,
-    reason = "each safety check runs in sequence with its own early exit"
-)]
-pub fn guard() -> i32 {
-    if !nix::unistd::geteuid().is_root() {
-        eprintln!("lidward guard runs as root under launchd");
-        return 1;
-    }
-    let reporting = || {
-        files::read_status()
-            .is_some_and(|s| files::status_is_fresh(&s, files::now_s()) && !s.dry_run)
-    };
-    if reporting() || !files::plist_path().exists() {
-        return 0;
-    }
-    // launchd can run the guard before the daemon's first tick on wake.
-    std::thread::sleep(Duration::from_millis(TICK_MS * 2));
-    if reporting() {
-        return 0;
-    }
-    let now = files::now_s();
-    let dir = files::log_dir();
-    let mut gs: GuardState = files::read_small(&files::guard_state_path())
-        .ok()
-        .flatten()
-        .and_then(|b| serde_json::from_str(&b).ok())
-        .unwrap_or_default();
-    let restart = |gs: &mut GuardState| {
-        gs.last_kick = now;
-        let target = format!("system/{}", files::LABEL);
-        let r = macos::run(
-            "/bin/launchctl",
-            &["kickstart", "-k", &target],
-            Duration::from_secs(10),
-        );
-        let mut f = Map::new();
-        f.insert(
-            "result".into(),
-            Value::String(r.map_or_else(|e| e.to_string(), |_| "ok".into())),
-        );
-        logging::append_line(
-            &dir,
-            "WARN",
-            "guard",
-            "the daemon stopped reporting; asked launchd to restart it",
-            f,
-        );
-    };
-    // A frozen daemon holds the lock even after its heartbeat expires.
-    // On battery, don't wait five minutes to restart it. Re-acquire or
-    // leave the write-ahead record to the replacement daemon.
-    let mut lock = files::daemon_lock();
-    if let Err(e) = &lock {
-        if e.kind() != std::io::ErrorKind::WouldBlock {
-            logging::append_line(
-                &dir,
-                "ERROR",
-                "guard",
-                &format!("daemon lock: {e}"),
-                Map::new(),
-            );
-        } else if files::load_runstate().ok().flatten().is_some_and(|r| {
-            !r.clean_exit
-                && (0..30).contains(&now.saturating_sub(r.started_at))
-                && r.same_boot(&macos::boot_id())
-        }) {
-            return 0;
-        } else if !reporting()
-            && (guard_due(now, gs.last_kick, 300)
-                || confirm_power(macos::power(), macos::battery()) == Power::Battery)
-        {
-            restart(&mut gs);
-            std::thread::sleep(Duration::from_millis(TICK_MS * 2));
-            lock = files::daemon_lock();
-        }
-    }
-    if reporting() {
-        return 0;
-    }
-    let bat = macos::battery();
-    let power = confirm_power(macos::power_source(true), bat);
-    let sd = macos::sleep_disabled();
-    let mut owner = files::load_owner().unwrap_or_else(|e| {
-        logging::append_line(
-            &dir,
-            "ERROR",
-            "guard",
-            &format!("ownership unreadable: {e}"),
-            Map::new(),
-        );
-        Owner::default()
-    });
-    let floor = Conditions::load()
-        .unwrap_or_else(|_| Conditions::unreadable())
-        .battery_floor;
-    let mut fields = Map::new();
-    fields.insert("power".into(), Value::String(power.label().into()));
-    fields.insert("sd".into(), Value::String(yes_no(sd, "1", "0").into()));
-    fields.insert("owned".into(), Value::Bool(owner.owned));
-    fields.insert("pct".into(), bat.percent.map_or(Value::Null, Value::from));
-
-    let ac_low = power == Power::Ac
-        && bat.charging != Some(true)
-        && bat.amperage_ma.is_some_and(|a| a <= DISCHARGE_MA)
-        && bat.percent.is_none_or(|p| p < floor);
-    let cleared = sd == Some(false) || files::reported_clear();
-    let stopped = lock.is_ok()
-        && owner.owned
-        && files::load_runstate().ok().flatten().is_some_and(|r| {
-            (r.protection.hot || r.protection.low) && r.same_boot(&macos::boot_id())
-        });
-    if lock.is_ok() && owner.owned && (cleared || power == Power::Battery || ac_low || stopped) {
-        let result = if cleared {
-            owner.owned = false;
-            owner.releasing = false;
-            Ok(())
-        } else {
-            finish_release(&mut owner, false)
-        };
-        owner.changed_at = files::now_s();
-        let saved = files::save_owner(&owner).map_err(|e| e.to_string());
-        let mut f = fields.clone();
-        f.insert(
-            "result".into(),
-            Value::String(result.and(saved).err().unwrap_or_else(|| "ok".into())),
-        );
-        logging::append_line(
-            &dir,
-            "ERROR",
-            "guard_release",
-            if owner.owned {
-                "daemon not reporting: release unconfirmed"
-            } else {
-                "daemon not reporting: ownership ended after confirmed clear"
-            },
-            f,
-        );
-    } else if guard_due(now, gs.last_warn, 1800) {
-        gs.last_warn = now;
-        logging::append_line(
-            &dir,
-            "WARN",
-            "guard",
-            "the daemon isn't reporting; nothing to release",
-            fields.clone(),
-        );
-    }
-    drop(lock);
-    if guard_due(now, gs.last_kick, 300) && !reporting() {
-        restart(&mut gs);
-    }
-
-    if let Ok(data) = serde_json::to_vec(&gs) {
-        let _ = files::write_atomic(&files::guard_state_path(), &data, 0o644, false);
-    }
-    0
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::conditions::Reasons;
-
-    const FLOOR: u8 = state::BATTERY_FLOOR;
-
-    #[derive(Default)]
-    struct Hot(Debounce, Conditions);
-
-    impl Hot {
-        fn stops(
-            &mut self,
-            power: Power,
-            lid: Option<bool>,
-            pressure: Option<u64>,
-            now: u64,
-            slept: bool,
-        ) -> bool {
-            let heat = Heat {
-                pressure,
-                celsius: None,
-            };
-            overheated(&mut self.0, heat, power, lid, &self.1, now, slept)
-        }
-
-        fn reaches(&mut self, lid: bool, celsius: i64, sec: u64) -> bool {
-            let heat = Heat {
-                pressure: Some(0),
-                celsius: Some(celsius),
-            };
-            let now = sec * 1000;
-            overheated(&mut self.0, heat, Power::Ac, Some(lid), &self.1, now, false)
-        }
-    }
-
-    #[test]
-    fn a_hot_battery_stops_after_the_chosen_time_and_goes_on_three_degrees_below() {
-        let mut t = Hot(
-            Debounce::default(),
-            Conditions {
-                heat_stop: 45,
-                heat_secs: 30,
-                ..Conditions::default()
-            },
-        );
-        for sec in 0..=100 {
-            assert!(!t.reaches(true, 44, sec));
-        }
-        assert!(!t.reaches(true, 45, 101));
-        assert!(!t.reaches(true, 45, 130));
-        assert!(t.reaches(true, 45, 131));
-        for sec in 132..=200 {
-            assert!(t.reaches(true, 42, sec), "still too warm to go on");
-        }
-        assert!(t.reaches(true, 41, 201));
-        assert!(!t.reaches(true, 41, 206));
-        // With the lid open macOS looks after the heat itself.
-        for sec in 207..=300 {
-            assert!(!t.reaches(false, 55, sec));
-        }
-    }
-
-    fn plugged_in() -> Reasons {
-        Conditions::plugged_in().reasons(0)
-    }
-
-    #[test]
-    fn guard_backoff_cannot_stall_after_a_clock_reset() {
-        assert!(guard_due(100, 3600, 300));
-        assert!(!guard_due(399, 100, 300));
-        assert!(guard_due(400, 100, 300));
-        assert!(guard_due(100, i64::MIN, 1800));
-        assert!(guard_due(100, i64::MAX, 1800));
-    }
-
-    #[test]
-    fn a_restart_keeps_only_a_hold_that_is_still_wanted() {
-        let mem = Memory {
-            owned: true,
-            ..Memory::default()
-        };
-        let i = Inputs {
-            now_ms: 0,
-            power: Power::Battery,
-            lid_closed: Some(true),
-            clamshell_sleeps: Some(true),
-            sleep_disabled: Some(true),
-            battery: Battery {
-                percent: Some(60),
-                discharging: true,
-            },
-            battery_floor: FLOOR,
-            closed_hours: state::CLOSED_HOURS,
-            awake_closed: true,
-            display: true,
-            lock_on_open: true,
-            reasons: Reasons {
-                unlimited: true,
-                ..Reasons::default()
-            },
-            hot: false,
-            slept: false,
-        };
-        let releases = |i: &Inputs, last| releases_on_stop(&mem, i, last);
-        assert!(!releases(&i, Phase::Holding));
-        assert!(releases(&i, Phase::ClosedLimit));
-        assert!(releases(&Inputs { hot: true, ..i }, Phase::Holding));
-        assert!(releases(
-            &Inputs {
-                battery_floor: 61,
-                ..i
-            },
-            Phase::Holding
-        ));
-        // Unplugged in this very tick, turned on by that power alone.
-        assert!(releases(
-            &Inputs {
-                reasons: plugged_in(),
-                ..i
-            },
-            Phase::Holding
-        ));
-        assert!(!releases_on_stop(&Memory::default(), &i, Phase::Released));
-    }
 
     #[test]
     fn owner_write_failure_blocks_only_new_holds_and_retries() {
@@ -1517,12 +1163,12 @@ mod tests {
             clamshell_sleeps: Some(true),
             sleep_disabled: Some(false),
             battery: Battery::default(),
-            battery_floor: FLOOR,
+            battery_floor: state::BATTERY_FLOOR,
             closed_hours: state::CLOSED_HOURS,
             awake_closed: true,
             display: true,
             lock_on_open: true,
-            reasons: plugged_in(),
+            reasons: Conditions::plugged_in().reasons(0),
             hot: false,
             slept: false,
         };
@@ -1555,333 +1201,6 @@ mod tests {
     }
 
     #[test]
-    fn protection_needs_continuous_entry_and_confirmed_recovery_even_after_wake() {
-        for limit in [60_000, DISCHARGE_SUSTAIN_MS] {
-            let mut d = Debounce::default();
-            assert!(!d.update(Some(true), 0, limit, false));
-            assert!(!d.update(Some(true), limit - 1, limit, false));
-            assert!(!d.update(Some(true), limit, limit, true));
-            assert!(d.update(Some(true), 2 * limit, limit, false));
-            assert!(d.update(Some(true), 3 * limit, limit, true));
-            assert!(d.update(None, 4 * limit, limit, false));
-            assert!(d.update(Some(false), 5 * limit, limit, false));
-            assert!(d.update(Some(true), 5 * limit + 1_000, limit, false));
-            assert!(d.update(Some(false), 6 * limit, limit, false));
-            assert!(!d.update(Some(false), 6 * limit + RECOVERY_MS, limit, false));
-        }
-    }
-
-    #[test]
-    fn brief_noise_pauses_entry_without_authorizing_recovery() {
-        for (lid, level, gap) in [
-            (None, Some(4), 1),
-            (Some(false), Some(4), 1),
-            (Some(true), None, 4),
-            (Some(true), Some(2), 1),
-        ] {
-            let mut t = Hot::default();
-            for sec in 0..=120 {
-                let (closed, pressure) = if (40..40 + gap).contains(&sec) || (75..79).contains(&sec)
-                {
-                    (lid, level)
-                } else {
-                    (Some(true), Some(4))
-                };
-                assert_eq!(
-                    t.stops(Power::Ac, closed, pressure, sec * TICK_MS, false),
-                    sec >= 60 + gap
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn negative_current_and_falling_capacity_protect_only_after_sustained_drain() {
-        for power in [Power::Unknown, Power::Ac] {
-            let mut drain = Drain::default();
-            for sec in 0..=90 {
-                let bat = macos::BatteryInfo {
-                    percent: Some(10),
-                    charging: Some(true),
-                    amperage_ma: Some(if sec % 19 == 0 { -120 } else { -800 }),
-                    ..Default::default()
-                };
-                assert_eq!(
-                    discharging(&mut drain, power, bat, FLOOR, false, sec * TICK_MS, false),
-                    sec >= 30
-                );
-            }
-        }
-        let mut drain = Drain::default();
-        for sec in 0..=90 {
-            let bat = macos::BatteryInfo {
-                percent: Some(if sec < 40 { 12 } else { 11 }),
-                ..Default::default()
-            };
-            assert_eq!(
-                discharging(
-                    &mut drain,
-                    Power::Ac,
-                    bat,
-                    FLOOR,
-                    false,
-                    sec * TICK_MS,
-                    false
-                ),
-                sec >= 70
-            );
-        }
-    }
-
-    #[test]
-    fn checkpoints_are_quiet_when_idle_and_never_count_service_downtime() {
-        let mut r = Protection::default();
-        for sec in 0..100 {
-            assert!(!r.checkpoint(
-                Protection {
-                    sampled_ms: sec * TICK_MS,
-                    ..Protection::default()
-                },
-                false
-            ));
-        }
-        let next = Protection {
-            heat_ms: 48_000,
-            drain_ms: 22_000,
-            drain_baseline: Some(12),
-            sampled_ms: 100_000,
-            ..Protection::default()
-        };
-        assert!(r.checkpoint(next, false));
-        assert!(!r.checkpoint(
-            Protection {
-                sampled_ms: 101_000,
-                ..next
-            },
-            false
-        ));
-        assert!(r.checkpoint(next, true));
-        for (now, fresh) in [(99_000, false), (106_000, true), (111_000, false)] {
-            let mut h = Debounce::default();
-            let mut d = Drain::default();
-            r.restore(&mut Memory::default(), &mut h, &mut d, now, now);
-            assert_eq!(h.elapsed(now), if fresh { 48_000 } else { 0 });
-            assert_eq!(d.signal.elapsed(now), if fresh { 22_000 } else { 0 });
-            let bat = macos::BatteryInfo {
-                percent: Some(11),
-                ..Default::default()
-            };
-            assert!(!discharging(
-                &mut d,
-                Power::Ac,
-                bat,
-                FLOOR,
-                false,
-                now,
-                false
-            ));
-            assert_eq!(
-                discharging(&mut d, Power::Ac, bat, FLOOR, false, now + 8_000, false),
-                fresh
-            );
-            let mut h = Hot(h, Conditions::default());
-            assert_eq!(
-                h.stops(Power::Ac, Some(true), Some(3), now + 12_000, false),
-                fresh
-            );
-        }
-    }
-
-    #[test]
-    fn adapter_edges_retry_a_stale_source_without_a_second_notification() {
-        for (old, new) in [(Power::Ac, Power::Battery), (Power::Battery, Power::Ac)] {
-            for first in [None, Some(old == Power::Ac)] {
-                let mut probe = PowerProbe::default();
-                let external = Some(new == Power::Ac);
-                probe.read(first, false, |_| old);
-                probe.read(None, false, |force| {
-                    assert!(!force);
-                    old
-                });
-                // The first forced read still sees the old supply. It is not
-                // safe to act on just the adapter, in either direction.
-                let stale = probe.read(external, false, |force| {
-                    assert!(force);
-                    old
-                });
-                assert_eq!(stale, old);
-                let retry = probe.read(external, false, |force| if force { new } else { stale });
-                assert_eq!(retry, new);
-                for _ in 0..60 {
-                    probe.read(external, false, |force| {
-                        assert!(!force);
-                        new
-                    });
-                }
-                probe.read(external, true, |force| {
-                    assert!(force);
-                    new
-                });
-            }
-        }
-    }
-
-    #[test]
-    fn heat_pauses_only_for_brief_missing_temperature_not_for_sleep_or_a_real_cooldown() {
-        let mut t = Hot::default();
-        let closed = Some(true);
-        for sec in 0..=600 {
-            let level = (sec % 60 != 59).then_some(3);
-            assert_eq!(
-                t.stops(Power::Ac, closed, level, sec * 1000, false),
-                sec >= 61
-            );
-        }
-        assert!(t.stops(Power::Ac, Some(false), Some(3), 601_000, false));
-        assert!(t.stops(Power::Ac, closed, Some(3), 602_000, false));
-        assert!(t.stops(Power::Ac, closed, Some(0), 603_000, false));
-        assert!(t.stops(Power::Ac, closed, None, 604_000, false));
-        assert!(t.stops(Power::Ac, closed, Some(0), 606_000, false));
-        assert!(!t.stops(Power::Ac, closed, Some(0), 611_000, false));
-
-        for (lid, level, slept, resumed) in [
-            (closed, None, false, 65_000),
-            (None, Some(3), false, 65_000),
-            (closed, Some(2), false, 65_000),
-            (closed, None, true, 60_000),
-        ] {
-            let mut t = Hot::default();
-            assert!(!t.stops(Power::Ac, closed, Some(3), 0, false));
-            assert!(!t.stops(Power::Ac, lid, level, 59_000, slept));
-            assert!(!t.stops(Power::Ac, closed, Some(3), resumed, false));
-            assert!(!t.stops(Power::Ac, closed, Some(3), resumed + 59_999, false));
-            assert!(t.stops(Power::Ac, closed, Some(3), resumed + 60_000, false));
-        }
-    }
-
-    #[test]
-    fn low_battery_needs_stable_recovery_across_weak_reconnects_and_unknown_current() {
-        let mut d = Drain::default();
-        let mut bat = macos::BatteryInfo {
-            amperage_ma: Some(-800),
-            charging: Some(false),
-            ..Default::default()
-        };
-        let mut m = Memory::default();
-        let mut tick = |now_ms, power, bat, slept| {
-            let input = Inputs {
-                now_ms,
-                power,
-                lid_closed: Some(true),
-                clamshell_sleeps: Some(true),
-                sleep_disabled: Some(false),
-                battery: Battery {
-                    percent: Some(10),
-                    discharging: discharging(&mut d, power, bat, FLOOR, m.low, now_ms, slept),
-                },
-                battery_floor: FLOOR,
-                closed_hours: state::CLOSED_HOURS,
-                awake_closed: true,
-                display: true,
-                lock_on_open: true,
-                reasons: plugged_in(),
-                hot: false,
-                slept,
-            };
-            state::step(&mut m, &input)
-        };
-        for t in 0..=360 {
-            let power = if t % 21 < 4 {
-                Power::Battery
-            } else {
-                Power::Ac
-            };
-            let s = tick(t * 1_000, power, bat, false);
-            assert_eq!(s.phase, Phase::BatteryLow);
-            assert_eq!(s.display_hold, Some(false));
-            assert!(s.actions.is_empty());
-        }
-        for (sec, current, slept) in [
-            (361, Some(-149), false),
-            (362, Some(200), false),
-            (364, None, false),
-            (365, Some(200), false),
-            (368, Some(200), true),
-            (370, Some(200), false),
-        ] {
-            bat.amperage_ma = current;
-            let s = tick(sec * 1_000, Power::Ac, bat, slept);
-            assert_eq!(s.phase, Phase::BatteryLow);
-            assert!(s.actions.is_empty());
-        }
-        let good = tick(373_000, Power::Ac, bat, false);
-        assert_eq!(good.phase, Phase::Holding);
-        assert_eq!(good.actions, [Action::SetSleepDisabled(true)]);
-    }
-
-    #[test]
-    fn a_good_charger_does_not_start_a_new_stop_during_drain_recovery() {
-        let mut d = Drain::default();
-        let mut bat = macos::BatteryInfo {
-            amperage_ma: Some(-150),
-            ..Default::default()
-        };
-        assert!(!discharging(&mut d, Power::Ac, bat, FLOOR, false, 0, false));
-        assert!(discharging(
-            &mut d,
-            Power::Ac,
-            bat,
-            FLOOR,
-            false,
-            30_000,
-            false
-        ));
-        bat.amperage_ma = None;
-        bat.charging = Some(true);
-        assert!(!discharging(
-            &mut d,
-            Power::Ac,
-            bat,
-            FLOOR,
-            false,
-            31_000,
-            false
-        ));
-        assert!(discharging(
-            &mut d,
-            Power::Ac,
-            bat,
-            FLOOR,
-            true,
-            32_000,
-            false
-        ));
-        assert!(!discharging(
-            &mut d,
-            Power::Ac,
-            bat,
-            FLOOR,
-            true,
-            36_000,
-            false
-        ));
-    }
-
-    #[test]
-    fn unknown_source_needs_corroborated_battery_drain() {
-        let mut b = macos::BatteryInfo {
-            external: Some(false),
-            ..Default::default()
-        };
-        assert_eq!(confirm_power(Power::Unknown, b), Power::Unknown);
-        b.amperage_ma = Some(-250);
-        assert_eq!(confirm_power(Power::Ac, b), Power::Ac);
-        assert_eq!(confirm_power(Power::Unknown, b), Power::Battery);
-        b.external = None;
-        assert_eq!(confirm_power(Power::Unknown, b), Power::Unknown);
-    }
-
-    #[test]
     fn every_event_has_a_description() {
         let events = [
             Event::PowerChanged(Power::Ac),
@@ -1906,155 +1225,5 @@ mod tests {
         assert!(describe(&Event::BatteryLow(None), &Conditions::default())
             .2
             .contains("unreadable"));
-    }
-
-    #[test]
-    fn heat_limit_is_one_level_lower_on_battery_with_the_lid_closed() {
-        for (power, lid, level, stops) in [
-            (Power::Ac, true, 2, false),
-            (Power::Ac, true, 3, true),
-            (Power::Battery, true, 1, false),
-            (Power::Battery, true, 2, true),
-            (Power::Battery, false, 4, false),
-            (Power::Unknown, true, 2, false),
-        ] {
-            let mut t = Hot::default();
-            let mut hot = false;
-            for sec in 0..=60 {
-                hot = t.stops(power, Some(lid), Some(level), sec * TICK_MS, false);
-            }
-            assert_eq!(hot, stops, "{power:?} {lid} {level}");
-        }
-    }
-
-    #[test]
-    fn closed_time_survives_a_restart_with_few_writes() {
-        let mut saved = Protection::default();
-        let at = |closed_ms| Protection {
-            closed_ms,
-            ..Protection::default()
-        };
-        assert!(saved.checkpoint(at(1_000), false));
-        let writes = (2..=600).filter(|s| saved.checkpoint(at(s * 1_000), false));
-        assert_eq!(writes.count(), 9);
-        assert!(saved.checkpoint(at(601_500), true));
-        let mut mem = Memory::default();
-        saved.restore(
-            &mut mem,
-            &mut Debounce::default(),
-            &mut Drain::default(),
-            0,
-            0,
-        );
-        assert_eq!((mem.closed_ms, mem.closed_awake), (601_500, false));
-        assert!(saved.checkpoint(at(0), false));
-    }
-
-    #[test]
-    fn a_wait_goes_on_after_a_restart_and_ends_with_sleep() {
-        let reasons = plugged_in();
-        let mut i = Inputs {
-            now_ms: 1_000_000,
-            power: Power::Ac,
-            lid_closed: Some(true),
-            clamshell_sleeps: Some(true),
-            sleep_disabled: Some(true),
-            battery: Battery {
-                percent: Some(80),
-                discharging: false,
-            },
-            battery_floor: state::BATTERY_FLOOR,
-            closed_hours: state::CLOSED_HOURS,
-            awake_closed: true,
-            reasons,
-            display: true,
-            lock_on_open: false,
-            hot: false,
-            slept: false,
-        };
-        let mut saved = Protection::default();
-        let waiting = Protection {
-            held: Some(Reason::Ac),
-            linger_ms: 4_000,
-            ..Protection::default()
-        };
-        assert!(saved.checkpoint(waiting, false), "written at once");
-        let later = |linger_ms| Protection {
-            linger_ms,
-            ..waiting
-        };
-        assert!(!saved.checkpoint(later(5_000), false), "but not each time");
-        assert!(saved.checkpoint(later(6_000), true));
-        let mut mem = Memory {
-            owned: true,
-            ..Memory::default()
-        };
-        let (mut heat, mut drain) = (Debounce::default(), Drain::default());
-        saved.restore(&mut mem, &mut heat, &mut drain, i.now_ms, 0);
-        for power in [Power::Ac, Power::Battery] {
-            i.power = power;
-            assert!(!releases_on_stop(&mem, &i, Phase::Holding), "{power:?}");
-        }
-        i.now_ms += 1_000;
-        assert_eq!(state::step(&mut mem, &i).phase, Phase::Holding);
-        assert_eq!(mem.linger_left(&i), Some(13));
-        i.now_ms += 13_000;
-        state::step(&mut mem, &i);
-        i.now_ms += 1_000;
-        i.sleep_disabled = Some(false);
-        let s = state::step(&mut mem, &i);
-        assert_eq!(s.actions, [Action::SleepNow]);
-    }
-
-    #[test]
-    fn one_failed_read_is_no_new_choice() {
-        let chosen = Conditions {
-            unlimited: true,
-            ..Conditions::default()
-        };
-        let bad = || Err("bad".to_owned());
-        let mut last = LastGood::default();
-        assert_eq!(last.or(bad(), 0), bad(), "nothing to go back to");
-        assert_eq!(last.or(Ok(chosen), 10_000), Ok(chosen));
-        for (t, read) in [(1_000, Ok(chosen)), (2_999, Ok(chosen)), (3_000, bad())] {
-            assert_eq!(last.or(bad(), 10_000 + t), read, "{t}");
-        }
-        let off = Conditions::default();
-        assert_eq!(last.or(Ok(off), 20_000), Ok(off));
-        assert_eq!(last.or(bad(), 20_001), Ok(off));
-    }
-
-    #[test]
-    fn turning_it_off_during_a_restart_counts() {
-        for (seen, counts) in [(Some(0), false), (Some(7), true), (None, true)] {
-            let saved = Protection {
-                off_at: seen,
-                ..Protection::default()
-            };
-            let mut mem = Memory::default();
-            let (mut heat, mut drain) = (Debounce::default(), Drain::default());
-            saved.restore(&mut mem, &mut heat, &mut drain, 0, 0);
-            let off = Conditions {
-                off_at: Some(7),
-                ..Conditions::plugged_in()
-            };
-            assert_eq!(mem.mute(off.reasons(0), Power::Ac).on_power, counts);
-        }
-    }
-
-    #[test]
-    fn opening_the_lid_during_a_restart_still_locks() {
-        let mut saved = Protection::default();
-        let closed = Protection {
-            closed_awake: true,
-            power_muted: true,
-            ..Protection::default()
-        };
-        assert!(saved.checkpoint(closed, false), "written at once");
-        let mut mem = Memory::default();
-        let (mut heat, mut drain) = (Debounce::default(), Drain::default());
-        saved.restore(&mut mem, &mut heat, &mut drain, 0, 0);
-        assert!(mem.closed_awake && mem.power_muted);
-        assert!(saved.checkpoint(Protection::default(), false));
     }
 }
