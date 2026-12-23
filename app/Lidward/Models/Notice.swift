@@ -13,8 +13,9 @@ struct Notice: Equatable {
 /// hear about.
 struct Notices {
     private var last: DaemonStatus?
-    /// The end of the timer that needs no warning any more.
-    private var warned: Date?
+    /// The end of the timer that needs no warning any more, unless the user
+    /// wants one later than those minutes before it.
+    private var warned: (until: Date, before: Int)?
     /// The user knows that a closed Mac is this hot.
     private var warm = false
 
@@ -23,9 +24,10 @@ struct Notices {
         guard s.running else { return [] }
         defer { last = s }
         let alerts = options.alerts
-        let soon = s.choice.until.map { $0.timeIntervalSince(now) <= Double(alerts.ending * 60) } ?? false
+        let left = s.choice.until.map { max(1, Int(($0.timeIntervalSince(now) / 60).rounded(.up))) }
+        let soon = left.map { $0 <= alerts.ending } ?? false
         // Nobody needs a warning for five minutes they just chose.
-        defer { if soon { warned = s.choice.until } }
+        defer { if soon, let until = s.choice.until { warned = (until, alerts.ending) } }
         let warmer = isWarmer(s, alerts.heat)
         guard let last else { return [] }
         var list: [Notice] = []
@@ -38,14 +40,13 @@ struct Notices {
                     kind: .heat, title: tr("닫은 Mac의 배터리 \(celsius)°C", "Battery at \(celsius)°C with the lid closed"),
                     body: tr("\(s.heatLimit)°C가 되면 중지합니다.", "It pauses at \(s.heatLimit)°C.")))
         }
-        if alerts.ending > 0, soon, last.choice.until == s.choice.until, warned != s.choice.until,
-            let next = s.next(options.ending)
-        {
+        let known = warned.map { $0.until == s.choice.until && $0.before <= alerts.ending } ?? false
+        if let left, soon, !known, last.choice.until == s.choice.until, let next = s.next(options.ending) {
             let title =
                 switch next {
-                case .nothing: tr("\(alerts.ending)분 뒤 꺼집니다", "Turns off in \(alerts.ending) min")
-                case .screen: tr("\(alerts.ending)분 뒤 화면이 꺼집니다", "The screen turns off in \(alerts.ending) min")
-                case .sleep: tr("\(alerts.ending)분 뒤 절전됩니다", "Your Mac sleeps in \(alerts.ending) min")
+                case .nothing: tr("\(left)분 뒤 꺼집니다", "Turns off in \(left) min")
+                case .screen: tr("\(left)분 뒤 화면이 꺼집니다", "The screen turns off in \(left) min")
+                case .sleep: tr("\(left)분 뒤 절전됩니다", "Your Mac sleeps in \(left) min")
                 }
             list.append(
                 Notice(
@@ -55,14 +56,16 @@ struct Notices {
         return list
     }
 
-    /// Once, until it has cooled down again.
+    /// Once, until it has cooled down again. A missing reading is no news, and
+    /// a service before 0.10 doesn’t stop at a temperature.
     private mutating func isWarmer(_ s: DaemonStatus, _ before: Int) -> Bool {
-        guard before > 0, s.holding, s.lidClosed == true, let celsius = s.celsius else {
+        guard before > 0, s.lidClosed != false, !s.needsServiceUpdate else {
             warm = false
             return false
         }
+        guard s.lidClosed == true, let celsius = s.celsius else { return false }
         let known = warm
-        warm = celsius >= s.heatLimit - before - (known ? Choice.cooled : 0)
+        warm = celsius >= s.heatLimit - before - (known ? Choice.cooled : 0) && (known || s.holding)
         return warm && !known
     }
 }

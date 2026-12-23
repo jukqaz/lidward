@@ -60,6 +60,9 @@ obey = false
 check("not on yet: the mark stays", !wifi.turnOn() && saved != nil)
 (refuse, obey) = (false, true)
 check("the next run turns it on", wifi.turnOn() && saved == nil && on == true)
+wifi.turnOff()
+check(
+    "even if the Mac slept for hours in between", wifi.turnOn(now: Date(timeIntervalSinceNow: 2 * 3600)) && on == true)
 (on, saved, turns) = (false, Date(timeIntervalSinceNow: -2 * 3600), [])
 check("an old mark is not a reason to turn it on", wifi.turnOn() && saved == nil && on == false && turns.isEmpty)
 

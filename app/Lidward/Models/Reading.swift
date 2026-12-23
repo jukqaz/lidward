@@ -16,6 +16,9 @@ extension DaemonStatus {
     private var charge: Reading? {
         guard let battery else { return nil }
         let level = "\(battery)%"
+        // Right after a power cut the last measurement may still be from charging.
+        let charging = power != "battery" && charging == true
+        let minutes = power == "battery" && self.charging != true ? minutes : nil
         let detail =
             if power == "battery" {
                 minutes.map { tr("\(Self.duration($0)) 남음", "\(Self.duration($0)) left") }
@@ -24,11 +27,11 @@ extension DaemonStatus {
             } else if discharging {
                 tr("줄어드는 중", "draining")
             } else {
-                charging == true ? tr("충전 중", "charging") : tr("전원 연결됨", "plugged in")
+                charging ? tr("충전 중", "charging") : tr("전원 연결됨", "plugged in")
             }
         let steps = [0, 25, 50, 75, 100].last { battery >= $0 } ?? 0
         return Reading(
-            symbol: charging == true ? "battery.100percent.bolt" : "battery.\(steps)percent",
+            symbol: charging ? "battery.100percent.bolt" : "battery.\(steps)percent",
             title: tr("배터리", "Battery"),
             short: power == "battery"
                 ? [level, minutes.map(Self.duration)].compactMap { $0 }.joined(separator: " · ") : level,
@@ -38,7 +41,7 @@ extension DaemonStatus {
 
     /// A number, and a word only once macOS itself warns.
     private var heat: Reading? {
-        let warning = (thermalPressure ?? 0) > 2
+        let warning = overheated
         guard celsius != nil || warning else { return nil }
         let degrees = celsius.map { "\($0)°C" }
         func line(_ word: String, _ separator: String) -> String {

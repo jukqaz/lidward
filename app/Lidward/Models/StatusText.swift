@@ -83,12 +83,14 @@ extension DaemonStatus {
         switch phase {
         case "thermal":
             let cool = heatLimit - Choice.cooled
+            // Below that, only macOS itself still calls the Mac too hot. Services
+            // before 0.10 know nothing else.
+            guard let celsius, celsius >= cool, !needsServiceUpdate else {
+                return (SafetyStop.heat.title, tr("macOS 과열 경고 · 끝나면 켜짐", "macOS heat warning · resumes after"))
+            }
             return (
                 SafetyStop.heat.title,
-                // Below that, only macOS itself still calls the Mac too hot.
-                celsius.map { $0 >= cool } == true
-                    ? tr("배터리 \(heatLimit)°C 이상 · \(cool)°C 미만이면 켜짐", "At \(heatLimit)°C · resumes below \(cool)°C")
-                    : tr("macOS 과열 경고 · 끝나면 켜짐", "macOS heat warning · resumes after")
+                tr("배터리 \(celsius)°C · \(cool)°C 미만이면 켜짐", "Battery \(celsius)°C · resumes below \(cool)°C")
             )
         case "battery-low":
             return (

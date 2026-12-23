@@ -108,7 +108,7 @@ struct MenuSnapshot: Equatable {
         if status.choice.unlimited { return .minutes(0) }
         if let secondsLeft {
             // The service may round the end up.
-            return .minutes(([lastTime] + Options.times).first { secondsLeft <= $0 * 60 + 5 } ?? 0)
+            return .minutes(([lastTime] + Options.times).first { $0 > 0 && secondsLeft <= $0 * 60 + 5 } ?? 0)
         }
         return isOn || plugged ? .power : .minutes(lastTime)
     }

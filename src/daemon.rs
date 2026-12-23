@@ -143,6 +143,7 @@ struct Daemon {
     readings: Readings,
     last_status: Option<Status>,
     last_status_write: u64,
+    last_readings: u64,
     last_snapshot: u64,
 }
 
@@ -240,6 +241,7 @@ impl Daemon {
             readings: Readings::default(),
             last_status: None,
             last_status_write: 0,
+            last_readings: 0,
             last_snapshot: 0,
         }
     }
@@ -383,6 +385,12 @@ impl Daemon {
                 }
             }
         }
+        // The margin above the floor is there against flicker, not against the user.
+        if let (Ok(old), Ok(new)) = (&self.conditions, &loaded) {
+            if new.battery_floor < old.battery_floor {
+                self.mem.low = false;
+            }
+        }
         self.conditions = loaded;
         self.conditions.clone().unwrap_or_else(|_| Conditions {
             // Reading the file again later must not repeat an old request.
@@ -497,8 +505,7 @@ impl Daemon {
             celsius: self
                 .celsius
                 .filter(|(_, at)| now.up.saturating_sub(*at) < CELSIUS_MS)
-                .map(|(c, _)| c)
-                .or(seen.sim.celsius),
+                .map(|(c, _)| c),
         }
     }
 
@@ -887,8 +894,20 @@ impl Daemon {
             }
         }
         let due = now.ms.saturating_sub(self.last_status_write) >= STATUS_REFRESH_MS;
-        if due && seen.sim.power.is_none() {
-            self.readings = macos::readings();
+        // On their own clock: a countdown rewrites the status every second.
+        let supply = self.last_status.as_ref().map(|s| s.power.as_str());
+        if supply != Some(seen.power.label())
+            || now.ms.saturating_sub(self.last_readings) >= STATUS_REFRESH_MS
+        {
+            self.last_readings = now.ms;
+            self.readings = if seen.sim.power.is_some() {
+                Readings {
+                    celsius: seen.sim.celsius,
+                    ..Readings::default()
+                }
+            } else {
+                macos::readings()
+            };
             self.celsius = self.readings.celsius.map(|c| (c, now.up)).or(self.celsius);
         }
         let status = Status {

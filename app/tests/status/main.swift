@@ -437,6 +437,32 @@ check(
         return c.lid == $0 && c.awakeClosed == ($0 != .sleep)
     })
 
+// Changing the wait after a power cut while it runs.
+let cut = status { ($0.power, $0.lidClosed, $0.graceSeconds, $0.choice.powerWait) = ("battery", true, 200, 300) }
+func waiting(_ seconds: Int) -> DaemonStatus {
+    var c = cut.choice
+    c.powerWait = seconds
+    return cut.after(c)
+}
+check("a longer wait goes on", waiting(600).graceSeconds == 500 && waiting(600).keepsAwake)
+check("one that is over already puts a closed Mac to sleep", waiting(60).graceSeconds == nil && !waiting(60).keepsAwake)
+check("turning it off ends the wait", !cut.after(cut.choice, now: ["--for", "off"]).keepsAwake)
+
+// What a stop for heat says has to be true whatever caused it.
+func stopped(_ celsius: Int, _ pressure: Int, on power: String) -> DaemonStatus {
+    status {
+        ($0.phase, $0.sleepDisabled, $0.owned, $0.lidClosed) = ("thermal", false, false, true)
+        ($0.celsius, $0.thermalPressure, $0.power, $0.choice.unlimited) = (celsius, pressure, power, true)
+    }
+}
+check("stopped by macOS just below the limit", stopped(48, 3, on: "AC").pause?.note == "배터리 48°C · 47°C 미만이면 켜짐")
+check(
+    "on battery macOS’s warning counts sooner, everywhere in the panel",
+    stopped(38, 2, on: "battery").pause?.note == "macOS 과열 경고 · 끝나면 켜짐"
+        && stopped(38, 2, on: "battery").vitals.contains { $0.short == "38°C 과열" })
+let justCut = status { ($0.power, $0.battery, $0.charging, $0.minutes) = ("battery", 64, true, 65) }
+check("the time to a full battery is not the time left", justCut.vitals.first?.full == "64%")
+
 // Notifications.
 func told(_ options: Options, _ states: DaemonStatus..., after: Double = 0) -> [Notice.Kind] {
     var notices = Notices()
@@ -462,6 +488,12 @@ func warm(_ celsius: Int?, on power: String = "AC") -> DaemonStatus {
     status { ($0.lidClosed, $0.celsius, $0.power) = (true, celsius, power) }
 }
 check("5° before the stop, once", told(every, warm(44), warm(45), warm(46), warm(43), warm(45)) == [.heat])
+check(
+    "a missing reading or a short stop is no reason to say it again",
+    told(every, warm(44), warm(46), warm(nil), warm(46), status { $0.lidClosed = nil }, warm(46)) == [.heat])
+check(
+    "a service that measures no temperature promises nothing about it",
+    told(every, warm(44), status { ($0.lidClosed, $0.celsius, $0.version) = (true, 46, "0.9.0") }).isEmpty)
 check("again after it cooled down", told(every, warm(44), warm(45), warm(41), warm(45)) == [.heat, .heat])
 check("not with the lid open or unread", told(every, ready, status { $0.celsius = 49 }, warm(nil)).isEmpty)
 check("nor if nothing is wanted", told(Options(), warm(30), warm(49)).isEmpty)
@@ -480,6 +512,18 @@ check("nothing ends if power keeps it on", told(every, powered, powered, powered
 let short = status { ($0.choice.until, $0.choice.onPower) = (now.addingTimeInterval(240), false) }
 check("nor when it is close at the first report", told(every, short, short, after: 1).isEmpty)
 check("not for five minutes just chosen", told(every, dark, short, short, after: 1).isEmpty)
+/// What it says about the end, for the minutes chosen for each report.
+func warnings(_ reports: (at: Double, before: Int)...) -> [String] {
+    var notices = Notices()
+    let s = status { ($0.choice.until, $0.choice.onPower) = (now.addingTimeInterval(900), false) }
+    return reports.flatMap { report in
+        notices.next(s, Options(alerts: Alerts(ending: report.before)), now: now.addingTimeInterval(report.at))
+    }.map(\.title)
+}
+check("the time that is really left", warnings((0, 1), (720, 1), (725, 10)) == ["3분 뒤 꺼집니다"])
+check(
+    "a later warning chosen after the first",
+    warnings((0, 10), (301, 10), (400, 1), (841, 1)) == ["10분 뒤 꺼집니다", "1분 뒤 꺼집니다"])
 check("a silent service is not a change", told(every, ready, status { $0.fresh = false }, ready).isEmpty)
 let endless = status { $0.choice.unlimited = true }
 check(

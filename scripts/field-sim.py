@@ -248,20 +248,21 @@ def manual_and_off(s):
 
 
 def heat_choice(s):
-    """The chosen temperature stops a closed Mac after a minute, and it goes on 3 degrees below."""
+    """The chosen temperature stops a closed Mac after a minute, and it goes on 3 degrees below.
+    It is measured every 10 seconds."""
     s.conditions(on_power=True, heat_stop=45)
     s.start("power=ac lid=closed celsius=44")
     s.wait("holding", lambda: holding(s, "ac"), 5)
     s.never("a degree less is fine", lambda: s.phase() == "thermal", 63)
     s.set("power=ac lid=closed celsius=45")
     s.never("not at once", lambda: s.phase() == "thermal", 55)
-    s.wait("then stops", lambda: s.phase() == "thermal" and released(s) and s.has("action", **WOULD_SLEEP), 10)
+    s.wait("then stops", lambda: s.phase() == "thermal" and released(s) and s.has("action", **WOULD_SLEEP), 20)
     s.set("power=ac lid=closed celsius=42")
-    s.never("still too warm", lambda: s.phase() != "thermal", 8)
+    s.never("still too warm", lambda: s.phase() != "thermal", 18)
     s.set("power=ac lid=closed celsius=41")
-    s.wait("cool enough", lambda: holding(s, "ac"), 9)
+    s.wait("cool enough", lambda: holding(s, "ac"), 19)
     s.set("power=ac lid=closed celsius=46")
-    s.wait("hot again", lambda: s.phase() == "thermal", 66)
+    s.wait("hot again", lambda: s.phase() == "thermal", 76)
     s.choose("--heat-stop", "55")
     s.wait("a higher temperature holds again", lambda: holding(s, "ac"), 9)
 
@@ -782,6 +783,28 @@ def closed_limit(s):
     s.wait("opening the lid starts over", lambda: holding(s, "on"), 7)
 
 
+def heat_after_a_cut(s):
+    """A long wait for the power must not hide that the battery gets hot."""
+    s.conditions(on_power=True, power_wait=300)
+    s.start("power=ac lid=closed celsius=35")
+    s.wait("awake on AC", lambda: holding(s, "ac"), 5)
+    s.set("power=battery lid=closed celsius=35")
+    s.wait("waits for the power", lambda: (s.status() or {}).get("grace_remaining_s"), 5)
+    s.set("power=battery lid=closed celsius=46")
+    s.wait("stops and sleeps", lambda: s.phase() == "thermal" and released(s) and s.has("action", **WOULD_SLEEP), 80)
+
+
+def lower_floor(s):
+    """The margin above the floor is there against flicker, not against the user."""
+    s.conditions(unlimited=True, battery_floor=50)
+    s.start("power=battery lid=closed battery=47")
+    s.wait("too low", lambda: s.phase() == "battery-low", 5)
+    s.choose("--floor", "45")
+    s.wait("on again at 47%", lambda: holding(s, "on"), 9)
+    s.set("power=battery lid=closed battery=44")
+    s.wait("stops below the new floor", lambda: s.phase() == "battery-low", 5)
+
+
 def heat_in_a_bag(s):
     """On battery with the lid closed, macOS's warning counts one level sooner."""
     s.conditions(unlimited=True)
@@ -791,7 +814,7 @@ def heat_in_a_bag(s):
     s.wait("stop and sleep", lambda: s.phase() == "thermal" and released(s) and s.has("action", **WOULD_SLEEP), 17)
 
 
-SCENARIOS = [fresh_install, manual_and_off, open_only, heat_choice, heat_from_0_9, heat_in_a_bag, power_wait, always_on,
+SCENARIOS = [fresh_install, manual_and_off, open_only, heat_choice, heat_from_0_9, heat_in_a_bag, heat_after_a_cut, lower_floor, power_wait, always_on,
              timer_on_battery, timer_on_power, change_conditions, closed_limit, lid_close_unplug, power_cut, flickering_power, lock_on_open, unplug_then_close,
              battery_floor, thermal_ac, thermal_battery,
              weak_reconnect, thermal_unknown_power, restart_thermal, restart_drain,

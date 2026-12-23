@@ -28,6 +28,9 @@ const COOLED: i64 = 3;
 /// Also bounds a timer after the wall clock is set back.
 pub const TIMER_MAX_S: i64 = 24 * 3600;
 
+/// `Conditions::plugged_in` in the words that every version understands.
+pub const PLUGGED_IN: &str = r#"{"power":true}"#;
+
 /// How hot the Mac is, as far as it can be read.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Heat {
@@ -110,6 +113,10 @@ impl Conditions {
     pub fn parse(text: &str) -> Result<Self, String> {
         let mut fields: Map<String, Value> =
             serde_json::from_str(text).map_err(|e| e.to_string())?;
+        // 0.9 left such a file as it was until the next change.
+        if !fields.contains_key("on_power") {
+            upgrade(&mut fields)?;
+        }
         // 0.9 had three levels of thermal pressure instead of a temperature.
         if let Some(level @ 1..=3) = fields.get("heat_stop").and_then(Value::as_u64) {
             fields.insert("heat_stop".into(), (35 + 5 * level).into());
@@ -183,6 +190,27 @@ impl Conditions {
     }
 }
 
+/// Instead of the separate choices, 0.8 had one mode, and 0.6 a switch for
+/// external power and one for tasks.
+fn upgrade(fields: &mut Map<String, Value>) -> Result<(), String> {
+    fields.remove("task");
+    let power = match fields.remove("power") {
+        None | Some(Value::Bool(true)) => "auto",
+        Some(Value::Bool(false)) => "off",
+        Some(_) => return Err("power must be true or false".into()),
+    };
+    let mode = fields.remove("mode").unwrap_or_else(|| power.into());
+    let (on_power, unlimited) = match mode.as_str() {
+        Some("off") => (false, false),
+        Some("auto") => (true, false),
+        Some("on") => (false, true),
+        _ => return Err("mode must be off, auto or on".into()),
+    };
+    fields.insert("on_power".into(), on_power.into());
+    fields.entry("unlimited").or_insert(unlimited.into());
+    Ok(())
+}
+
 /// Why the Mac stays awake.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -244,10 +272,58 @@ mod tests {
             assert_eq!(c.reasons(0).on(power), None);
         }
         assert!(!c.lock_on_open && c.awake_closed && c.heat_stop == 50);
+        assert_eq!(Conditions::parse(PLUGGED_IN), Ok(Conditions::plugged_in()));
         assert_eq!(
             Conditions::plugged_in().reasons(0).on(Power::Ac),
             Some(Reason::Ac)
         );
+    }
+
+    #[test]
+    fn a_file_from_an_earlier_version_keeps_the_choice() {
+        for (old, on_power, unlimited) in [
+            (
+                r#"{"mode":"auto","until":null,"battery_floor":30}"#,
+                true,
+                false,
+            ),
+            (
+                r#"{"mode":"off","battery_floor":30,"closed_hours":4}"#,
+                false,
+                false,
+            ),
+            (
+                r#"{"mode":"on","power":false,"battery_floor":30}"#,
+                false,
+                true,
+            ),
+            (
+                r#"{"power":true,"task":false,"battery_floor":30}"#,
+                true,
+                false,
+            ),
+            (
+                r#"{"power":false,"task":true,"battery_floor":30}"#,
+                false,
+                false,
+            ),
+            (r#"{"battery_floor":30}"#, true, false),
+        ] {
+            let c = Conditions::parse(old).unwrap();
+            assert_eq!((c.on_power, c.unlimited), (on_power, unlimited), "{old}");
+            let rest = Conditions {
+                on_power,
+                unlimited,
+                battery_floor: 30,
+                ..Conditions::default()
+            };
+            assert_eq!(c, rest, "nothing else turns on by itself");
+            let saved = serde_json::to_string(&c).unwrap();
+            for old in ["\"mode\"", "\"power\"", "\"task\""] {
+                assert!(!saved.contains(old), "{saved}");
+            }
+            assert_eq!(Conditions::parse(&saved).unwrap(), c);
+        }
     }
 
     #[test]
@@ -267,7 +343,9 @@ mod tests {
             r#"{"power_wait":601}"#,
             r#"{"until":"tomorrow"}"#,
             r#"{"on_power":1}"#,
-            r#"{"mode":"auto","battery_floor":30}"#,
+            r#"{"power":1}"#,
+            r#"{"mode":"always"}"#,
+            r#"{"mode":"On"}"#,
             r#"{"always":true}"#,
             r#"{"on_power":true,"auto":true}"#,
             r#"{"on_power":true,"mode":"on"}"#,

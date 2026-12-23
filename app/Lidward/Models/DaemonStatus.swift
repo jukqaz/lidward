@@ -133,6 +133,22 @@ struct DaemonStatus: Equatable {
         }
         return wanted && !(sleepsAtOnce && !choice.awakeClosed)
     }
+    /// What to expect once the service has this choice. `now` also counts if
+    /// it changes no setting: off lasts until power is connected again, on
+    /// ends that.
+    func after(_ new: Choice, now: [String] = []) -> DaemonStatus {
+        let off = now == ["--for", "off"]
+        let same = new.manual == choice.manual && new.onPower == choice.onPower
+        var s = self
+        s.choice = new
+        s.powerMuted = (off || (same && now.isEmpty && powerMuted)) && new.onPower && power != "battery"
+        // The wait after a power cut goes on, unless the user changes what counts.
+        let left = graceSeconds.map { $0 + new.powerWait - choice.powerWait }
+        s.graceSeconds = same && !off ? left.flatMap { $0 > 0 ? $0 : nil } : nil
+        return s
+    }
+    /// macOS calls the Mac so hot that a closed one pauses, on battery one level sooner.
+    var overheated: Bool { (thermalPressure ?? 0) >= (power == "battery" && lidClosed == true ? 2 : 3) }
     /// The battery temperature at which a closed Mac pauses on this supply.
     var heatLimit: Int { choice.heat - (power == "battery" ? Choice.sooner : 0) }
     /// Letting go now puts the Mac to sleep before anyone opens the lid.

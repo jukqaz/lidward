@@ -123,7 +123,7 @@ enum Samples {
                 timer(9, picked: 30, &$0)
                 $0.status.lidClosed = true
             },
-            Item("heat", .cloudy, .alert, "발열로 중지됨", "배터리 45°C 이상 · 42°C 미만이면 켜짐") {
+            Item("heat", .cloudy, .alert, "발열로 중지됨", "배터리 46°C · 42°C 미만이면 켜짐") {
                 paused("thermal", &$0)
                 $0.status.celsius = 46
             },

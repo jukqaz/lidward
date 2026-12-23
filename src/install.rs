@@ -1,7 +1,7 @@
 //! Installs, updates and removes the service.
 
 use crate::cli::{phase_text, EXIT_ERROR};
-use crate::conditions::OVERHEATED;
+use crate::conditions::{OVERHEATED, PLUGGED_IN};
 use crate::daemon;
 use crate::files::{self, Status};
 use crate::macos;
@@ -110,6 +110,13 @@ fn display_as_wanted(s: &Status) -> bool {
     s.display_held || s.display_requested == Some(false)
 }
 
+/// Every version before 0.9 stayed awake on power without being asked, also
+/// without a file. Later ones wait for the user.
+fn was_automatic(version: &str) -> bool {
+    let mut parts = version.split('.').map(|p| p.parse::<u32>().ok());
+    matches!((parts.next(), parts.next()), (Some(Some(0)), Some(Some(minor))) if minor < 9)
+}
+
 fn can_replace_service(
     power: Power,
     lid: Option<bool>,
@@ -198,6 +205,17 @@ fn install_files() -> io::Result<Status> {
     prepare_dir(&files::log_dir(), 0)?;
     prepare_dir(&files::control_dir(), ADMIN_GID)?;
     fs::set_permissions(files::control_dir(), fs::Permissions::from_mode(0o770))?;
+    let missing = fs::symlink_metadata(files::conditions_path())
+        .is_err_and(|e| e.kind() == io::ErrorKind::NotFound);
+    if missing && files::load_runstate()?.is_some_and(|r| was_automatic(&r.version)) {
+        // Also readable for the old service, in case it has to come back.
+        files::write_atomic(
+            &files::conditions_path(),
+            PLUGGED_IN.as_bytes(),
+            0o644,
+            true,
+        )?;
+    }
     let files = [
         (bin, exe, 0o755),
         (
@@ -428,7 +446,10 @@ pub fn uninstall(release: bool) -> i32 {
 fn remove_installation() -> io::Result<()> {
     let control = files::control_dir();
     if fs::symlink_metadata(&control).is_ok_and(|m| m.is_dir()) {
-        files::remove_if_present(&files::conditions_path())?;
+        // Older versions kept the choice in other files.
+        for name in ["conditions.json", "mode", "settings", "working.json"] {
+            files::remove_if_present(&control.join(name))?;
+        }
     }
     for path in [
         files::owner_path(),
@@ -457,6 +478,21 @@ fn remove_installation() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_old_version_counts_as_automatic() {
+        for (version, automatic) in [
+            ("0.5.5", true),
+            ("0.8.0", true),
+            ("0.9.0", false),
+            ("0.10.0", false),
+            ("1.0.0", false),
+            ("", false),
+            ("x.1", false),
+        ] {
+            assert_eq!(was_automatic(version), automatic, "{version}");
+        }
+    }
 
     #[test]
     fn uninstall_preserves_recovery_on_ambiguous_power_or_lid() {

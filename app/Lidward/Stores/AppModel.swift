@@ -257,20 +257,11 @@ final class AppModel {
         }
     }
 
-    /// Changes what keeps the Mac awake. `now` also counts if it changes no
-    /// setting: off lasts until power is connected again, on ends that. False
-    /// if the user refused.
+    /// Changes what keeps the Mac awake. False if the user refused.
     @discardableResult private func choose(_ choice: Choice, now: [String] = []) -> Bool {
         let current = shown
         guard current.canChoose else { return false }
-        let off = now == ["--for", "off"]
-        let same = choice.manual == current.choice.manual && choice.onPower == current.choice.onPower
-        var after = current
-        after.choice = choice
-        after.powerMuted =
-            (off || (same && now.isEmpty && current.powerMuted)) && choice.onPower && current.power != "battery"
-        // The wait after a power cut goes on, unless the user changes what counts.
-        if !same || off { after.graceSeconds = nil }
+        let after = current.after(choice, now: now)
         let ends = status.holding && !after.wanted
         // The timer goes on during the question, so nothing may change before.
         if status.holding, status.sleepsAtOnce, !after.keepsAwake {

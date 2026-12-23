@@ -35,6 +35,8 @@ final class WiFiReset {
 
     private let radio: Radio
     private let mark: (get: () -> Date?, set: (Date?) -> Void)
+    /// This run turned it off, so the time that passed since says nothing.
+    private var ours = false
 
     init(_ radio: Radio, mark: (get: () -> Date?, set: (Date?) -> Void)) { (self.radio, self.mark) = (radio, mark) }
 
@@ -43,17 +45,19 @@ final class WiFiReset {
     func turnOff() {
         guard radio.isOn() == true else { return }
         mark.set(Date())
+        ours = true
         try? radio.turn(false)
     }
 
     /// Whether nothing is left to turn on.
     func turnOn(now: Date = Date()) -> Bool {
         guard let since = mark.get() else { return true }
-        if abs(now.timeIntervalSince(since)) < Self.markLasts {
+        if ours || abs(now.timeIntervalSince(since)) < Self.markLasts {
             try? radio.turn(true)
             guard radio.isOn() == true else { return false }
         }
         mark.set(nil)
+        ours = false
         return true
     }
 }

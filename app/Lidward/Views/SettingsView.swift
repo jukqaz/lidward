@@ -260,7 +260,7 @@ struct SettingsView: View {
 
     /// Seconds in the unit people say: “30초”, “1분”.
     private static func time(_ seconds: Int) -> String {
-        seconds < 60 ? tr("\(seconds)초", "\(seconds) sec") : tr("\(seconds / 60)분", "\(seconds / 60) min")
+        seconds % 60 > 0 ? tr("\(seconds)초", "\(seconds) sec") : tr("\(seconds / 60)분", "\(seconds / 60) min")
     }
 
     // MARK: Auto Pause
