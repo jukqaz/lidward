@@ -65,7 +65,7 @@ let overheated = status {
     $0.displayRequested = false
     $0.displayHeld = false
 }
-check("heat has priority even with missing power", overheated.title == "과열로 중지됨" && overheated.issue == nil)
+check("heat has priority even with missing power", overheated.title == "발열로 중지됨" && overheated.issue == nil)
 let pausing = status {
     $0.phase = "battery-low"
     $0.choice.unlimited = true
@@ -454,11 +454,13 @@ check("a pause", told(Options(notices: .important), ready, dark, ready, hot, hot
 let warmer = status { $0.heatNotice = true }
 check("heat, once", told(Options(notices: .important), ready, warmer, warmer) == [.heat])
 check("nor heat, if nothing is wanted", told(Options(), ready, warmer).isEmpty)
-let ending = status { $0.choice.until = now.addingTimeInterval(320) }
+let ending = status { ($0.choice.until, $0.choice.onPower) = (now.addingTimeInterval(320), false) }
 check("five minutes before the end", told(every, ending, ending, ending, ending, after: 10) == [.ending])
-let short = status { $0.choice.until = now.addingTimeInterval(240) }
+let powered = status { $0.choice.until = now.addingTimeInterval(320) }
+check("nothing ends if power keeps it on", told(every, powered, powered, powered, powered, after: 10).isEmpty)
+let short = status { ($0.choice.until, $0.choice.onPower) = (now.addingTimeInterval(240), false) }
 check("nor when it is close at the first report", told(every, short, short, after: 1).isEmpty)
-check("not for five minutes just chosen", told(every, ready, short, short, after: 1).isEmpty)
+check("not for five minutes just chosen", told(every, dark, short, short, after: 1) == [.state])
 check("a silent service is not a change", told(every, ready, status { $0.fresh = false }, ready).isEmpty)
 let endless = status { $0.choice.unlimited = true }
 check(
@@ -467,8 +469,8 @@ check(
         && told(Options(notices: .important), endless, ready, endless, after: 5 * 3600).isEmpty)
 check(
     "what follows a timer",
-    Ending.allCases.map(dark.next) == ["꺼짐", "화면 꺼짐", "절전"] && ready.next(.sleep) == "자동"
-        && status { ($0.lidClosed, $0.choice.onPower) = (true, false) }.next(.nothing) == "절전")
+    Ending.allCases.map(dark.next) == Ending.allCases && ready.next(.sleep) == nil
+        && status { ($0.lidClosed, $0.choice.onPower) = (true, false) }.next(.nothing) == .sleep)
 
 // The end of a chosen time.
 let timing = status { ($0.choice.until, $0.choice.onPower) = (now.addingTimeInterval(60), false) }

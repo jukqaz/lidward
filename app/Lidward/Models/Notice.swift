@@ -39,14 +39,20 @@ struct Notices {
         if s.heatNotice, !last.heatNotice {
             list.append(
                 Notice(
-                    kind: .heat, title: tr("덮은 Mac이 뜨거워지고 있습니다", "Your closed Mac is getting hot"),
+                    kind: .heat, title: tr("닫은 Mac이 뜨거워지고 있습니다", "Your closed Mac is getting hot"),
                     body: tr("더 뜨거워지면 중지됩니다.", "It pauses if it gets any hotter.")))
         }
-        if soon, last.choice.until == s.choice.until, warned != s.choice.until {
+        if soon, last.choice.until == s.choice.until, warned != s.choice.until, let next = s.next(options.ending) {
+            let title =
+                switch next {
+                case .nothing: tr("5분 뒤 꺼집니다", "Turns off in 5 minutes")
+                case .screen: tr("5분 뒤 화면이 꺼집니다", "The screen turns off in 5 minutes")
+                case .sleep: tr("5분 뒤 절전됩니다", "Your Mac sleeps in 5 minutes")
+                }
             list.append(
                 Notice(
-                    kind: .ending, title: tr("5분 뒤 끝납니다", "Ends in 5 minutes"),
-                    body: tr("끝나면 \(s.next(options.ending))", "Then \(s.next(options.ending))")))
+                    kind: .ending, title: title,
+                    body: tr("더 쓰려면 켜 둘 시간을 다시 고르세요.", "To keep it on, choose a time again.")))
         }
         if forgotten {
             list.append(

@@ -48,7 +48,7 @@ struct MenuSnapshot: Equatable {
     var updateReady = true
     var updateBusy = false
     var updateFound = false
-    var updateTitle = tr("업데이트 확인", "Check for Updates")
+    var updateTitle = Words.checkForUpdates
     var updateNote: String?
     var adminReady = true
     var serviceAvailable = true
@@ -77,8 +77,15 @@ struct MenuSnapshot: Equatable {
     var note: String {
         if let serviceStep { return serviceStep.note }
         guard status.holding, status.issue == nil, let minutesLeft else { return status.summary }
-        let (left, next) = (DaemonStatus.duration(minutesLeft), status.next(options.ending))
-        return tr("\(left) 남음 · 끝나면 \(next)", "\(left) left · then \(next)")
+        let left = DaemonStatus.duration(minutesLeft)
+        let next =
+            switch status.next(options.ending) {
+            case nil: tr("끝나도 켜짐", "then still on")
+            case .nothing: tr("끝나면 꺼짐", "then off")
+            case .screen: tr("끝나면 화면 꺼짐", "then screen off")
+            case .sleep: tr("끝나면 절전", "then sleep")
+            }
+        return tr("\(left) 남음", "\(left) left") + " · " + next
     }
 
     /// “0:42” next to the menu bar icon.

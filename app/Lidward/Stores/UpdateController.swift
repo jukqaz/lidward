@@ -38,7 +38,7 @@ final class UpdateController {
     var canRunAdminTools: Bool { !busy && !replacing && !recoveryRequired }
     var ready: Bool { waitReason != nil && !recoveryRequired }
     var buttonTitle: String {
-        guard let pending else { return tr("업데이트 확인", "Check for Updates") }
+        guard let pending else { return Words.checkForUpdates }
         if retryAfterRollback { return tr("\(pending.version) 다시 설치", "Reinstall \(pending.version)") }
         return automatic ? tr("다시 확인", "Check Again") : tr("\(pending.version) 설치", "Install \(pending.version)")
     }
@@ -100,13 +100,13 @@ final class UpdateController {
             message = reason ?? AppUpdate.Failure.launch.message
             return
         }
-        let found = tr("새 버전 \(release.version)", "New version \(release.version)")
+        let found = tr("업데이트 \(release.version) 있음", "Update \(release.version) available")
         message = reason.map { "\(found) · \($0)" } ?? found
     }
 
     private func check(manual: Bool) {
         busy = true
-        message = tr("확인 중", "Checking")
+        message = Words.checking
         Task { @MainActor [self] in
             defer { busy = false }
             do {

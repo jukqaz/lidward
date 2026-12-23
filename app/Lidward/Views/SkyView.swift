@@ -1,11 +1,9 @@
 import SwiftUI
 
-/// The app icon's scene: the lamp is lit while the Mac is kept awake.
+/// The lighthouse of the app icon: the lamp is lit while the Mac is kept awake.
 /// Decoration only: the words below say the same.
 struct SkyView: View {
     let sky: MenuSnapshot.Sky
-    /// The app icon stands still and leaves out the small waves.
-    var icon = false
     @Environment(\.accessibilityReduceMotion) private var still
     @State private var lit = false
 
@@ -18,11 +16,11 @@ struct SkyView: View {
         VStack(spacing: 0) {
             above.frame(height: Self.horizon)
                 .overlay(alignment: .top) { ZStack(alignment: .top) { weather } }.clipped()
-            below.overlay(alignment: .top) { if !icon { glints } }
+            below.overlay(alignment: .top) { glints }
         }
         .overlay(alignment: .top) {
             if sky == .day {
-                let spread = lit || still || icon
+                let spread = lit || still
                 Beams().scaleEffect(x: spread ? 1 : 0.1).opacity(spread ? 1 : 0)
                     .offset(y: Self.top + Lighthouse.lamp - Beams.height / 2)
                     .onAppear { withAnimation(.easeOut(duration: 0.7)) { lit = true } }
@@ -39,7 +37,7 @@ struct SkyView: View {
 
     private var above: LinearGradient {
         switch sky {
-        case .day: LinearGradient(0x18215C, 0x4B4796, 0xD9706C, 0xFFBE6B)
+        case .day: LinearGradient(0x0E1545, 0x2B2F7C, 0x7D4F94, 0xE4776C, 0xFFC070)
         case .night: LinearGradient(0x060920, 0x101843, 0x2C3474)
         case .cloudy: LinearGradient(0x232A38, 0x434B5D, 0x857A86)
         }
@@ -65,8 +63,8 @@ struct SkyView: View {
                     .frame(width: star.size, height: star.size).offset(x: star.x, y: star.y)
             }
             Glow(color: Color(0xD5DCFF).opacity(0.4), radius: 84).offset(x: Self.moon, y: 48 - 84)
-            Image(systemName: "moon.fill").font(.system(size: 38)).foregroundStyle(LinearGradient(0xFFFFFF, 0xCBD3F7))
-                .offset(x: Self.moon, y: 28)
+            Crescent().fill(LinearGradient(0xFFFFFF, 0xCBD3F7)).frame(width: 38, height: 38)
+                .offset(x: Self.moon, y: 29)
         case .cloudy:
             ForEach(Self.clouds, id: \.x) { cloud in
                 Ellipse().fill(.white.opacity(0.3)).frame(width: cloud.size, height: 34).blur(radius: 12)

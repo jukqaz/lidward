@@ -12,14 +12,24 @@ enum SettingsPane: String, CaseIterable {
         case .status: tr("상태", "Status")
         }
     }
-    var symbol: String {
+    var icon: NSImage? {
         switch self {
-        case .general: "gearshape"
-        case .awake: "sun.max"
-        case .safety: "shield"
-        case .status: "gauge.with.dots.needle.50percent"
+        case .general: NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
+        case .awake: Self.lighthouse
+        case .safety: NSImage(systemSymbolName: "shield", accessibilityDescription: nil)
+        case .status: NSImage(systemSymbolName: "gauge.with.dots.needle.50percent", accessibilityDescription: nil)
         }
     }
+
+    /// With room around it, or the toolbar makes it larger than the symbols.
+    private static let lighthouse = {
+        let image = NSImage(size: NSSize(width: 30, height: 30), flipped: false) { frame in
+            MenuBarIcon.image(.on).draw(in: frame.insetBy(dx: 4, dy: 6))
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }()
 }
 
 /// One pane of the settings window: standard grouped forms and controls.
@@ -107,7 +117,7 @@ struct SettingsView: View {
                     }
                 }
             }
-            menu(tr("새 버전", "New versions"), option(\.updates), UpdateMode.allCases, \.title)
+            menu(tr("업데이트", "Updates"), option(\.updates), UpdateMode.allCases, \.title)
         }
         .disabled(!state.updateReady || state.updateBusy || state.busy)
         Section {
@@ -126,7 +136,7 @@ struct SettingsView: View {
             LabeledContent {
                 Button(tr("재시동…", "Restart…")) { model.perform(.restart) }.disabled(!state.adminReady || state.busy)
             } label: {
-                Text(tr("FileVault 재시동", "Restart with FileVault"))
+                Text(FileVaultRestart.title())
                 Text(FileVaultRestart.effect())
             }
         } footer: {
@@ -138,7 +148,7 @@ struct SettingsView: View {
     /// Something macOS decides, and the way there.
     private func refused(_ text: String, note: String? = nil, _ pane: SystemPane) -> some View {
         LabeledContent {
-            Button(tr("설정 열기…", "Open Settings…")) { model.perform(.open(pane)) }
+            Button(Words.systemSettings) { model.perform(.open(pane)) }
         } label: {
             Text(text).foregroundStyle(Palette.alert)
             if let note { Text(note) }
@@ -147,12 +157,12 @@ struct SettingsView: View {
 
     private var noticeNote: String? {
         let important = tr(
-            "중지, 끝나기 5분 전, 덮은 채 발열, 무제한 8시간째",
-            "When it pauses, ends in 5 minutes, gets hot while closed, or has been on for 8 hours")
+            "중지, 꺼지기 5분 전, 닫은 채 발열, 무제한 8시간째",
+            "Pauses, 5 minutes before it ends, heat while closed, on for 8 hours")
         switch state.options.notices {
         case .never: return nil
         case .important: return important
-        case .all: return important + tr(", 켜짐·꺼짐", ", and when it turns on or off")
+        case .all: return important + tr(", 켜짐·꺼짐", ", on and off")
         }
     }
 
@@ -186,7 +196,7 @@ struct SettingsView: View {
             toggle(
                 tr("전원 연결 시 자동으로 켜기", "Turn on while plugged in"), chosen(\.onPower),
                 note: tr(
-                    "뽑으면 20초 뒤 꺼집니다. 직접 켜거나 끈 것이 우선입니다.",
+                    "전원이 끊기면 20초 뒤 꺼집니다. 직접 켜거나 끈 것이 우선입니다.",
                     "Off 20 seconds after unplugging. Your own choice comes first.")
             )
             .disabled(!state.canChoose)
@@ -230,25 +240,28 @@ struct SettingsView: View {
         Section {
             PercentSlider(
                 title: tr("배터리가 부족하면 중지", "Pause when battery is low"), value: chosen(\.floor), range: Choice.floors)
-            menu(tr("덮고 배터리로 쓸 때 중지", "Pause when closed on battery"), chosen(\.closedHours), Choice.hours) {
-                $0 == 0 ? tr("안 함", "Never") : tr("\($0)시간 후", "After \($0) hr")
-            }
         }
         .disabled(!state.canChoose)
         Section {
+            menu(tr("배터리로 쓸 때", "On battery"), chosen(\.closedHours), Choice.hours) {
+                $0 == 0 ? LidAction.stay.title : tr("\($0)시간 뒤 중지", "Pause After \($0) hr")
+            }
+            .disabled(!state.canChoose)
             menu(
-                tr("덮은 채 발열", "Heat while closed"), chosen(\.heat), Heat.allCases,
+                tr("발열", "Heat"), chosen(\.heat), Heat.allCases,
                 note: tr(
                     "1분 넘게 이어질 때입니다. 배터리에서는 한 단계 일찍 중지합니다.",
-                    "After a minute. One level sooner on battery."), \.title)
-        }
-        .disabled(!state.canChoose)
-        Section {
+                    "After a minute. One level sooner on battery."), \.title
+            )
+            .disabled(!state.canChoose)
             toggle(
-                tr("덮었을 때 끊긴 Wi-Fi 다시 연결", "Reconnect Wi-Fi lost while closed"), option(\.wifi),
-                note: tr("3분 넘게 끊기면 Wi-Fi를 껐다 켭니다.", "Turns Wi-Fi off and on after 3 minutes without a connection."))
+                tr("끊긴 Wi-Fi 다시 연결", "Reconnect lost Wi-Fi"), option(\.wifi),
+                note: tr("3분 넘게 끊기면 Wi-Fi를 껐다 켭니다.", "Turns Wi-Fi off and on after 3 minutes without a connection.")
+            )
+            .disabled(state.busy)
+        } header: {
+            Text(tr("덮개를 닫은 동안", "While the lid is closed"))
         }
-        .disabled(state.busy)
     }
 
     // MARK: Status
@@ -281,7 +294,7 @@ struct SettingsView: View {
                     Image(systemName: "macwindow.on.rectangle").foregroundStyle(.secondary).frame(width: 24, height: 24)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(tr("절전 방지 중인 다른 앱", "Other apps keeping it awake"))
-                        Text(tr("덮으면 풀립니다.", "Only while the lid is open."))
+                        Text(tr("덮개가 열려 있을 때만 유효합니다.", "Only while the lid is open."))
                             .font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
@@ -311,7 +324,7 @@ struct SettingsView: View {
                 }
             }
         } else {
-            empty(state.others == nil ? Self.unknown() : state.recent == nil ? Self.checking() : Self.none())
+            empty(state.others == nil ? Self.unknown() : state.recent == nil ? Words.checking : Self.none())
         }
     }
 
@@ -321,15 +334,14 @@ struct SettingsView: View {
                 LabeledContent {
                     Text(Self.when(event.date)).monospacedDigit()
                 } label: {
-                    label(Image(systemName: event.kind.symbol).foregroundStyle(event.kind.color), event.title)
+                    label(event.kind.icon.foregroundStyle(event.kind.color), event.title)
                 }
             }
         } else {
-            empty(state.recent.map { $0.complete ? Self.none() : Self.unknown() } ?? Self.checking())
+            empty(state.recent.map { $0.complete ? Self.none() : Self.unknown() } ?? Words.checking)
         }
     }
 
-    private static let checking = { tr("확인 중", "Checking") }
     private static let none = { tr("없음", "None") }
     private static let unknown = { tr("알 수 없음", "Unknown") }
 
@@ -354,23 +366,24 @@ struct SettingsView: View {
 }
 
 extension LogEvent.Kind {
-    var symbol: String {
+    /// The menu bar's lighthouse for on and off, one symbol for each other kind.
+    var icon: Image {
         switch self {
-        case .on: "sun.max.fill"
-        case .off: "moon.fill"
-        case .paused: "pause.circle.fill"
-        case .slept: "powersleep"
-        case .woke: "power"
-        case .updated: "arrow.down.circle"
-        case .trouble: "exclamationmark.triangle.fill"
+        case .on: Image(nsImage: MenuBarIcon.image(.on))
+        case .off: Image(nsImage: MenuBarIcon.image(.off))
+        case .paused, .trouble: Image(systemName: Self.symbol(paused: self == .paused))
+        case .slept: Image(systemName: "sleep")
+        case .woke: Image(systemName: "wake")
+        case .updated: Image(systemName: "arrow.down.circle")
         }
     }
+    static func symbol(paused: Bool) -> String { paused ? "pause.circle.fill" : "exclamationmark.triangle.fill" }
+
     var color: Color {
         switch self {
         case .on: Palette.sun
-        case .off: Palette.plain
         case .paused, .trouble: Palette.alert
-        case .slept, .woke, .updated: .secondary
+        case .off, .slept, .woke, .updated: .secondary
         }
     }
 }

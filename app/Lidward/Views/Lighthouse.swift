@@ -44,18 +44,17 @@ struct Lighthouse: View {
                     to: CGPoint(x: rect.minX, y: rect.maxY))
             }
             let red: [UInt] = [0xF4705C, 0xE04A3C, 0xA32F35]
-            let iron: [UInt] = lit ? [0x414A86, 0x232A5C] : [0x7F88C2, 0x4F5898]
             wall(190, 498, [0xFFFFFF, 0xF4F4FA, 0xBCC2DA])
             wall(216, 274, red)
             wall(348, 426, red)
             block(CGRect(x: 64, y: 76, width: 96, height: 100), 10, lit ? [0xFFFDEB, 0xFFD968] : [0x3C4373, 0x2F3563])
-            block(CGRect(x: 18, y: 166, width: 188, height: 30), 15, iron)
+            block(CGRect(x: 18, y: 166, width: 188, height: 30), 15, [0xFFFFFF, 0xA9AFCB])
             let roof = Path {
                 $0.addLines([CGPoint(x: 46, y: 82), CGPoint(x: 112, y: 8), CGPoint(x: 178, y: 82)])
                 $0.closeSubpath()
             }
             let rounded = roof.union(roof.strokedPath(StrokeStyle(lineWidth: 16, lineJoin: .round)))
-            fill(rounded, iron, from: .zero, to: CGPoint(x: 0, y: 90))
+            fill(rounded, red, from: CGPoint(x: 20, y: 0), to: CGPoint(x: 204, y: 0))
         }
     }
 }
@@ -70,14 +69,14 @@ struct Beams: View {
             beam
         }
         .frame(height: Self.height)
-        .background { Glow(color: Color(0xFFE9A6), radius: 34) }
+        .background { Glow(color: Color(0xFFE08A), radius: 34) }
     }
 
     private var beam: some View {
-        let light = Color(0xFFF3C4)
+        let light = Color(0xFFEBA8)
         return Beam().fill(
             LinearGradient(
-                colors: [light.opacity(0.95), light.opacity(0.5), light.opacity(0.12)], startPoint: .leading,
+                colors: [light, light.opacity(0.7), light.opacity(0.3)], startPoint: .leading,
                 endPoint: .trailing))
     }
 
@@ -105,5 +104,12 @@ struct Glow: View {
                 endRadius: radius)
         )
         .frame(width: radius * 2, height: radius * 2)
+    }
+}
+
+struct Crescent: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path(ellipseIn: rect).subtracting(
+            Path(ellipseIn: rect.offsetBy(dx: rect.width * 0.36, dy: -rect.height * 0.2).insetBy(dx: 2, dy: 2)))
     }
 }

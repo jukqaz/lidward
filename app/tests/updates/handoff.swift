@@ -68,7 +68,7 @@ extension UpdateController {
         relaunched.restoreSchedule()
         precondition(relaunched.message.isEmpty && relaunched.nextCheck < Date())
         automatic = false
-        precondition(buttonTitle == "0.5.0 설치" && message.hasPrefix("새 버전 0.5.0"))
+        precondition(buttonTitle == "0.5.0 설치" && message.hasPrefix("업데이트 0.5.0 있음"))
         automatic = true
         precondition(buttonTitle == "다시 확인" && !busy)
         var rechecks = 0
@@ -81,7 +81,7 @@ extension UpdateController {
         precondition(!busy && message.contains("잠시 후") && rechecks == 0)
         waitReason = { _ in "전원을 연결하세요" }
         tick()
-        precondition(!busy && message.hasPrefix("새 버전 0.5.0") && message.contains("전원"))
+        precondition(!busy && message.hasPrefix("업데이트 0.5.0 있음") && message.contains("전원"))
         defaults.removeObject(forKey: "automaticUpdates")
         pending = nil
         defer {

@@ -174,8 +174,8 @@ enum PanelTests {
                 && icons.allSatisfy { $0.isTemplate && $0.size == NSSize(width: 22, height: 18) },
             "창 세 가지 모두 다크 · 서로 다른 템플릿 등대 \(drawings.count)개")
 
-        let text = min(contrast(Palette.sun), contrast(Palette.plain))
-        check("contrast", text >= 4.5, String(format: "강조색 위 검은 글자 최저 %.1f∶1", text))
+        let text = contrast(Palette.sun)
+        check("contrast", text >= 4.5, String(format: "강조색 위 검은 글자 %.1f∶1", text))
 
         let stand = Stand { PanelView(model: $0) }
         // Each size with the first state that has it.
@@ -262,7 +262,6 @@ enum PanelTests {
                 Heat.allCases.map(\.title) + UpdateMode.allCases.map(\.title) + LidAction.allCases.map(\.title)
                 + Ending.allCases.map(\.title) + NoticeLevel.allCases.map(\.title)
                 + SettingsPane.allCases.map(\.title) + Samples.named("power").spans.map(\.title)
-                + Ending.allCases.map(Samples.named("off").status.next)
                 + [PanelView.settings(), PanelView.keep(), PanelView.howLong()]
             return titles.allSatisfy { hangul($0) == Language.korean }
         }

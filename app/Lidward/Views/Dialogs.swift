@@ -32,7 +32,7 @@ enum Dialogs {
 
     /// The service goes on without the app, which nobody would notice later.
     static func leaving(_ status: DaemonStatus) -> NSAlert {
-        var text = [tr("화면 밝기 조절과 알림은 멈춥니다.", "Dimming and notifications stop.")]
+        var text = [tr("화면 밝기 조절, 알림, Wi-Fi 다시 연결은 멈춥니다.", "Dimming, notifications and reconnecting Wi-Fi stop.")]
         if status.sleepsAtOnce {
             text.append(
                 tr(
@@ -41,7 +41,7 @@ enum Dialogs {
         }
         let alert = make(
             tr("종료해도 절전 방지는 켜져 있습니다", "Your Mac stays awake after you quit"), text.joined(separator: "\n"),
-            tr("켠 채로 종료", "Quit and Keep On"), tr("끄고 종료", "Turn Off and Quit"), tr("취소", "Cancel"))
+            tr("켠 채로 종료", "Quit and Keep On"), tr("끄고 종료", "Turn Off and Quit"), Words.cancel)
         alert.buttons.last?.keyEquivalent = "\u{1b}"
         return alert
     }
@@ -59,7 +59,7 @@ enum Dialogs {
         let alert = make(
             tr("절전 방지가 꺼지고 바로 절전됩니다", "Your Mac will sleep right away"),
             tr("덮개가 닫혀 있습니다. 원격 연결도 끊깁니다.", "The lid is closed. Any remote session ends too."),
-            tr("취소", "Cancel"), tr("끄고 절전", "Turn Off and Sleep"))
+            Words.cancel, tr("끄고 절전", "Turn Off and Sleep"))
         alert.buttons.last?.hasDestructiveAction = true
         return alert
     }
@@ -68,7 +68,7 @@ enum Dialogs {
 
     /// macOS has the last word on login items and notifications.
     static func allowInSettings(_ title: String, _ text: String, open: () -> Void) {
-        let alert = make(title, text, tr("설정 열기", "Open Settings"), tr("취소", "Cancel"))
+        let alert = make(title, text, Words.systemSettings, Words.cancel)
         if run(alert) == .alertFirstButtonReturn { open() }
     }
 

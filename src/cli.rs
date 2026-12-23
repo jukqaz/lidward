@@ -133,7 +133,7 @@ struct Choices {
     #[arg(long, value_name = "on|off", value_parser = BoolishValueParser::new())]
     lock_on_open: Option<bool>,
     /// With the lid closed, let the Mac sleep once it is warm (1), hot (2) or
-    /// overheating (3). One level sooner on battery
+    /// too hot (3). One level sooner on battery
     #[arg(long, value_name = "LEVEL", value_parser = clap::value_parser!(u8).range(1..=3))]
     heat_stop: Option<u8>,
     /// Let the Mac sleep below this battery level, 10 to 50
@@ -338,7 +338,7 @@ fn heat_name(pressure: u64) -> &'static str {
         0 => "normal",
         1 => "warm",
         2 => "hot",
-        3 | 4 => "overheating",
+        3 | 4 => "too hot",
         _ => "unknown",
     }
 }

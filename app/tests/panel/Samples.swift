@@ -70,7 +70,7 @@ enum Samples {
     /// Every state a person can meet, with what it must look like and say.
     static var all: [Item] {
         [
-            Item("power", .day, .on, on, "전원 연결로 켜짐"),
+            Item("power", .day, .on, on, "전원이 끊기면 꺼짐"),
             Item("power-wait", .night, .off, off, "전원을 연결하면 켜짐") {
                 released(&$0)
                 onBattery(&$0)
@@ -83,19 +83,19 @@ enum Samples {
                 released(&$0)
                 $0.status.powerMuted = true
             },
-            Item("open-only", .day, .on, on, "덮개를 연 동안 켜짐") {
+            Item("open-only", .day, .on, on, "덮개를 닫으면 절전") {
                 ($0.status.choice.unlimited, $0.status.choice.awakeClosed) = (true, false)
             },
             Item("open-only-closed", .night, .off, off, "덮개를 열면 켜짐") {
                 released(&$0)
                 ($0.status.lidClosed, $0.status.choice.unlimited, $0.status.choice.awakeClosed) = (true, true, false)
             },
-            Item("unlimited", .day, .on, on, "끌 때까지 켜짐") { $0.status.choice.unlimited = true },
+            Item("unlimited", .day, .on, on, "덮개를 닫아도 켜짐") { $0.status.choice.unlimited = true },
             Item("unlimited-battery", .day, .on, on, "배터리 20%에서 중지") {
                 onBattery(&$0)
                 $0.status.choice.unlimited = true
             },
-            Item("off", .night, .off, off, "덮으면 절전") {
+            Item("off", .night, .off, off, "덮개를 닫으면 절전") {
                 released(&$0)
                 $0.status.choice.onPower = false
             },
@@ -103,7 +103,7 @@ enum Samples {
                 onBattery(&$0)
                 timer(42, picked: 60, &$0)
             },
-            Item("timer-long", .day, .on, on, "3시간 58분 남음 · 끝나면 자동") {
+            Item("timer-long", .day, .on, on, "3시간 58분 남음 · 끝나도 켜짐") {
                 timer(238, picked: 240, &$0)
             },
             Item("timer-off", .day, .on, on, "2시간 남음 · 끝나면 꺼짐") {
@@ -120,7 +120,7 @@ enum Samples {
                 timer(30, picked: 30, &$0)
                 $0.status.lidClosed = true
             },
-            Item("heat", .cloudy, .alert, "과열로 중지됨", "식으면 다시 켜짐") {
+            Item("heat", .cloudy, .alert, "발열로 중지됨", "식으면 다시 켜짐") {
                 paused("thermal", &$0)
                 ($0.status.thermalPressure, $0.status.celsius) = (3, 44)
             },
@@ -130,7 +130,7 @@ enum Samples {
                 $0.status.power = "AC"
             },
             // Nothing is held back, so there is nothing to report.
-            Item("low-off", .night, .off, off, "덮으면 절전") {
+            Item("low-off", .night, .off, off, "덮개를 닫으면 절전") {
                 paused("battery-low", &$0)
                 ($0.status.choice.unlimited, $0.status.choice.onPower) = (false, false)
             },
@@ -138,7 +138,7 @@ enum Samples {
                 paused("battery-low", &$0)
                 $0.status.choice.unlimited = false
             },
-            Item("limit", .cloudy, .alert, "제한 시간이 지나 중지됨", "열거나 전원을 연결하면 다시 켜짐") {
+            Item("limit", .cloudy, .alert, "시간 제한으로 중지됨", "열거나 전원을 연결하면 다시 켜짐") {
                 paused("closed-limit", &$0)
             },
             Item("other", .cloudy, .alert, off, "다른 앱이 절전 방지 중") {
@@ -146,8 +146,8 @@ enum Samples {
                 $0.status.choice.onPower = false
                 $0.status.sleepDisabled = true
             },
-            Item("both", .day, .on, on, "전원 연결로 켜짐") { $0.status.owned = false },
-            Item("display", .night, .off, off, "외장 화면 · 덮어도 켜짐") {
+            Item("both", .day, .on, on, "전원이 끊기면 꺼짐") { $0.status.owned = false },
+            Item("display", .night, .off, off, "외장 화면 · 닫아도 켜짐") {
                 released(&$0)
                 $0.status.choice.onPower = false
                 $0.status.clamshellSleeps = false
@@ -190,7 +190,7 @@ enum Samples {
             },
             Item("lock", .day, .alert, "화면이 꺼질 수 있음", wait) { $0.status.displayHeld = false },
             Item("file", .day, .alert, "설정을 읽지 못함", "아래에서 다시 고르세요") { $0.status.settingsError = "bad" },
-            Item("busy", .day, .on, on, "전원 연결로 켜짐") { $0.busy = true },
+            Item("busy", .day, .on, on, "전원이 끊기면 꺼짐") { $0.busy = true },
         ]
     }
 
@@ -210,7 +210,7 @@ enum Samples {
             $0.updateNote = tr("최신 버전", "Up to date")
             let events: [(LogEvent.Kind, String, String, Double)] = [
                 (.updated, "0.9.0 버전으로 업데이트", "Updated to 0.9.0", 40), (.on, "켜짐", "Turned on", 95),
-                (.off, "꺼짐", "Turned off", 300), (.paused, "과열로 중지됨", "Paused: Too Hot", 1500),
+                (.off, "꺼짐", "Turned off", 300), (.paused, "발열로 중지됨", "Paused: Heat", 1500),
             ]
             $0.recent = .init(
                 events: events.map {

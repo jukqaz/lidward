@@ -9,7 +9,7 @@ enum Heat: Int, CaseIterable {
         switch self {
         case .warm: tr("따뜻하면 중지", "Pause When Warm")
         case .hot: tr("뜨거우면 중지", "Pause When Hot")
-        case .over: tr("과열되면 중지", "Pause When Overheating")
+        case .over: tr("과열되면 중지", "Pause When Too Hot")
         }
     }
 }

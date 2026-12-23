@@ -70,7 +70,7 @@ final class SettingsWindow: NSWindow, NSWindowDelegate {
                 host.title = pane.title
                 let item = NSTabViewItem(viewController: host)
                 item.label = pane.title
-                item.image = NSImage(systemSymbolName: pane.symbol, accessibilityDescription: nil)
+                item.image = pane.icon
                 addTabViewItem(item)
             }
         }

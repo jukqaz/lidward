@@ -36,15 +36,15 @@ extension DaemonStatus {
 
     private var heat: Reading? {
         guard let thermalPressure else { return nil }
-        let word =
+        let (word, level) =
             switch thermalPressure {
-            case ..<1: tr("정상", "Normal")
-            case 1: tr("따뜻함", "Warm")
-            case 2: tr("뜨거움", "Hot")
-            default: tr("과열", "Too Hot")
+            case ..<1: (tr("정상", "Normal"), "low")
+            case 1: (tr("따뜻함", "Warm"), "medium")
+            case 2: (tr("뜨거움", "Hot"), "high")
+            default: (tr("과열", "Too Hot"), "high")
             }
         return Reading(
-            symbol: "thermometer.medium", title: tr("온도", "Temperature"),
+            symbol: "thermometer.\(level)", title: tr("온도", "Temperature"),
             short: celsius.map { "\($0)° \(word)" } ?? word,
             full: celsius.map { tr("\(word) · 배터리 \($0)°C", "\(word) · battery \($0)°C") } ?? word,
             alert: thermalPressure > 2)

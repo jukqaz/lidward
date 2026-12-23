@@ -1,6 +1,6 @@
 # Lidward 작업 지침
 
-이 저장소는 덮어 둔 Apple Silicon MacBook의 원격 접속을 유지하는 공개 오픈소스 앱이다. 커밋·이슈·로그에 개인 이메일, 기기 이름, 사용자 경로를 남기지 않는다. 작업 전에 [CONTRIBUTING.md](CONTRIBUTING.md)에서 해당 작업의 검증 방법을 확인한다.
+이 저장소는 덮개를 닫은 Apple Silicon MacBook의 원격 접속을 유지하는 공개 오픈소스 앱이다. 커밋·이슈·로그에 개인 이메일, 기기 이름, 사용자 경로를 남기지 않는다. 작업 전에 [CONTRIBUTING.md](CONTRIBUTING.md)에서 해당 작업의 검증 방법을 확인한다.
 
 - 전원 판단은 `src/state.rs`, 실행과 복구는 `src/daemon.rs`, 화면은 `app/Lidward/`에서 맡는다. 기본 동작과 안전장치를 바꾸기 전에 원래 실패를 재현한다.
 - `unsafe` 코드는 `src/ffi.rs`, `app/Lidward/Services/Brightness.swift`, `app/Lidward/Services/FileSwap.swift`에만 둔다. 린트 기준(`Cargo.toml`의 `[lints]`, `deny.toml`, `.swift-format`)을 낮추거나 허용 위치를 늘리기 전에 사용자에게 확인한다.

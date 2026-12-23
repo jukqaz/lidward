@@ -6,9 +6,9 @@ enum SafetyStop {
 
     var title: String {
         switch self {
-        case .heat: tr("과열로 중지됨", "Paused: Too Hot")
+        case .heat: tr("발열로 중지됨", "Paused: Heat")
         case .battery: tr("배터리 부족으로 중지됨", "Paused: Low Battery")
-        case .time: tr("제한 시간이 지나 중지됨", "Paused: Time Limit")
+        case .time: tr("시간 제한으로 중지됨", "Paused: Time Limit")
         }
     }
 }
@@ -23,8 +23,8 @@ extension DaemonStatus {
         if lidClosed == false, needsServiceUpdate { report.settingsError = nil }
         if let reason = report.updateWaitReason { return reason }
         if lidClosed == true {
-            guard let thermalPressure, let battery else { return Self.checking }
-            if !(0...2).contains(thermalPressure) { return tr("식을 때까지 대기 중", "Waiting to cool down") }
+            guard let thermalPressure, let battery else { return Words.checking }
+            if !(0...2).contains(thermalPressure) { return tr("식기를 기다리는 중", "Waiting to cool down") }
             if battery < 20 { return tr("배터리 20% 이상 필요", "Needs 20% battery") }
         }
         return nil
@@ -33,7 +33,7 @@ extension DaemonStatus {
     var updateWaitReason: String? {
         guard installed else { return tr("먼저 설치하세요", "Finish setup first") }
         guard running, !serviceVersionUnknown, power == "AC" || power == "battery", let lidClosed else {
-            return Self.checking
+            return Words.checking
         }
         if power == "battery" { return tr("전원을 연결하세요", "Connect power") }
         if discharging { return Self.weakPower }
@@ -43,18 +43,18 @@ extension DaemonStatus {
         }
         guard pendingSleepDisabled == nil, issue == nil,
             lidClosed ? (phase == "holding" && displaySettled) : ["holding", "released", "off"].contains(phase)
-        else { return Self.checking }
+        else { return Words.checking }
         return nil
     }
 
     // MARK: Words
 
-    private static var checking: String { tr("확인 중", "Checking") }
     private static var unknown: String { tr("상태를 알 수 없음", "Status Unknown") }
     private static var turningOn: String { tr("켜는 중", "Turning On") }
     private static var turningOff: String { tr("끄는 중", "Turning Off") }
     static var screenMayTurnOff: String { tr("화면이 꺼질 수 있음", "Screen May Turn Off") }
     static var settingsUnreadable: String { tr("설정을 읽지 못함", "Settings Unreadable") }
+    private static var sleepsClosed: String { tr("덮개를 닫으면 절전", "Sleeps when the lid closes") }
     private static var weakPower: String { tr("전력 부족 · 배터리 줄어듦", "Weak power, battery draining") }
 
     /// Something other than plain on, off or a safety pause.
@@ -99,7 +99,7 @@ extension DaemonStatus {
         if let title = issue ?? pause?.title { return title }
         if wantsHold { return tr("절전 방지 켜짐", "Keep Awake On") }
         return protecting || phase == "released" || phase == "off"
-            ? tr("절전 방지 꺼짐", "Keep Awake Off") : Self.checking
+            ? tr("절전 방지 꺼짐", "Keep Awake Off") : Words.checking
     }
 
     /// One line on what changes the state in the title, or what to do.
@@ -111,8 +111,8 @@ extension DaemonStatus {
         guard holding else {
             if wanted, !keepsAwake { return tr("덮개를 열면 켜짐", "Turns on when the lid opens") }
             if externalHold { return tr("다른 앱이 절전 방지 중", "Another app keeps it awake") }
-            if clamshellSleeps == false { return tr("외장 화면 · 덮어도 켜짐", "External display: stays on") }
-            guard choice.onPower else { return tr("덮으면 절전", "Sleeps when closed") }
+            if clamshellSleeps == false { return tr("외장 화면 · 닫아도 켜짐", "External display: stays on") }
+            guard choice.onPower else { return Self.sleepsClosed }
             return powerMuted
                 ? tr("전원을 다시 연결하면 켜짐", "Turns on when plugged in again")
                 : tr("전원을 연결하면 켜짐", "Turns on when plugged in")
@@ -122,18 +122,17 @@ extension DaemonStatus {
         if let graceSeconds {
             return tr("전원 끊김 · \(graceSeconds)초 뒤 꺼짐", "Power lost · off in \(graceSeconds) sec")
         }
-        if !choice.awakeClosed { return tr("덮개를 연 동안 켜짐", "On while the lid is open") }
-        guard choice.unlimited else { return tr("전원 연결로 켜짐", "On while plugged in") }
+        if !choice.awakeClosed { return Self.sleepsClosed }
+        guard choice.unlimited else { return tr("전원이 끊기면 꺼짐", "Turns off when unplugged") }
         return power == "AC"
-            ? tr("끌 때까지 켜짐", "On until you turn it off")
+            ? tr("덮개를 닫아도 켜짐", "Stays on with the lid closed")
             : tr("배터리 \(choice.floor)%에서 중지", "Pauses at \(choice.floor)% battery")
     }
 
-    /// Read after “then”, when a timer ends.
-    func next(_ ending: Ending) -> String {
-        if choice.onPower, power != "battery" { return tr("자동", "automatic") }
-        if sleepsAtOnce || ending == .sleep { return tr("절전", "sleep") }
-        return ending == .screen ? tr("화면 꺼짐", "screen off") : tr("꺼짐", "off")
+    /// What follows a timer; nil if external power keeps it on.
+    func next(_ ending: Ending) -> Ending? {
+        if choice.onPower, power != "battery" { return nil }
+        return sleepsAtOnce ? .sleep : ending
     }
 
     /// When the timer ends, like “오후 3:20”. It never runs longer than a day.

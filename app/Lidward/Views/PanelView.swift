@@ -53,7 +53,7 @@ struct PanelView: View {
     static let keep = { tr("절전 방지", "Keep Awake") }
     static let howLong = { tr("켜 둘 시간", "Stay on") }
     private var gear: String {
-        state.updateFound ? tr("설정 · 새 버전 있음", "Settings · New version") : Self.settings()
+        state.updateFound ? tr("설정 · 업데이트 있음", "Settings · Update available") : Self.settings()
     }
 
     // The panel tests measure text with these same fonts.
@@ -86,7 +86,8 @@ struct PanelView: View {
                 HStack(spacing: 5) {
                     // Setup is a next step, not a fault.
                     if state.glyph == .alert, state.serviceStep == nil {
-                        Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 14))
+                        Image(systemName: LogEvent.Kind.symbol(paused: state.status.pause != nil))
+                            .font(.system(size: 14))
                             .foregroundStyle(Palette.alert)
                     }
                     Text(state.status.title).font(Font(Self.title)).lineLimit(1)

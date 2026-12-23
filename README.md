@@ -20,7 +20,7 @@ What you switch yourself always comes first. A time you chose goes on when you u
 Lidward pauses, whatever you chose, when:
 
 - the battery drops below 20% while draining. You can choose 10% to 50%, but not turn it off.
-- it is overheating with the lid closed for a minute. You can have it pause earlier, when warm or hot, but not turn it off. On battery it pauses one level sooner, because a closed Mac may be in a bag.
+- it is too hot for a minute with the lid closed. You can have it pause earlier, when warm or hot, but not turn it off. On battery it pauses one level sooner, because a closed Mac may be in a bag.
 - it has been awake on battery with the lid closed for 4 hours. You can choose 1 to 12, or no limit. Open the lid or connect power to start over.
 
 A pause never changes your choice: Lidward resumes when the cause is gone.
@@ -42,12 +42,12 @@ The last line of the panel shows the battery, temperature and lid. Click it for 
 
 | Tab | What you can choose |
 |---|---|
-| General | New versions, open at login, time left in the menu bar, and notifications (never, only important, all). **Restart with FileVault** asks for an administrator password, restarts now and skips the disk password, just once. |
+| General | Updates, open at login, time left in the menu bar, and notifications (never, only important, all). **Restart with FileVault** asks for an administrator password, restarts now and skips the disk password, just once. |
 | Keep Awake | Turn on while plugged in. When the time is up: do nothing, turn off the screen, or sleep. When the lid closes: stay awake, stay awake and lock on opening, or sleep. When idle: keep the screen on, dim it to a minimum brightness, or turn it off as set in macOS. **Lock on opening** turns the screen off to lock the Mac, so macOS must require the password **immediately**; the settings tell you if it doesn't. |
 | Safety | The battery level, the time closed on battery and the heat at which Lidward pauses. **Reconnect Wi-Fi** turns Wi-Fi off and on when a closed Mac has been offline for 3 minutes, and never turns on Wi-Fi you turned off. |
 | Status | Battery and time left, temperature, lid, power use, other apps that keep the Mac awake, and recent activity. It also tells you if macOS is set to log you out automatically. |
 
-At first the screen stays on, new versions are announced and the safety limits are set. Everything else is off. Lidward never changes Low Power or High Power Mode.
+At first the screen stays on, it tells you about updates and the safety limits are set. Everything else is off. Lidward never changes Low Power or High Power Mode.
 
 Without the app, your Mac still stays awake as you chose. Screen brightness, notifications, reconnecting Wi-Fi and what follows a time need the app to be open. If you quit while Lidward is on, it asks whether to leave it on.
 

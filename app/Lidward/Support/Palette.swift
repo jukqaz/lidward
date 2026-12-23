@@ -5,8 +5,6 @@ import SwiftUI
 enum Palette {
     /// On, and the next step to take. Goes under black text.
     static let sun = Color(0xFFC94A)
-    /// A choice that is off, paused or behind a timer. Goes under black text.
-    static let plain = Color(0xD9DEF5)
     static let alert = Color(0xFF9080)
 }
 
