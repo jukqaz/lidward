@@ -65,6 +65,22 @@ enum PanelTests {
         ceil((text as NSString).size(withAttributes: [.font: font]).width)
     }
 
+    /// Chooses the first other value of a menu, once in a sweep: macOS 26 keeps
+    /// what was picked although nothing changed, and would then pick another.
+    final class Picker {
+        var y: CGFloat = 0
+        var last: (titles: [String], y: CGFloat)?
+
+        func pick(_ menu: NSMenu) {
+            let titles = menu.items.map(\.title)
+            if let last, last.titles == titles, abs(last.y - y) < 30 { return }
+            last = (titles, y)
+            if let i = menu.items.firstIndex(where: { $0.state == .off && !$0.isSeparatorItem }) {
+                menu.performActionForItem(at: i)
+            }
+        }
+    }
+
     /// A window nobody sees, with a recorder behind its controls.
     @MainActor final class Stand {
         let model = AppState()
@@ -74,10 +90,7 @@ enum PanelTests {
         /// Sheets that opened. Each closes at once, so that the rest stays in reach.
         private(set) var sheets = 0
         private var menus: NSObjectProtocol?
-        /// macOS 26 keeps what was picked although nothing changed, so that a
-        /// second click on the same menu would pick something else.
-        private var menu: (titles: [String], y: CGFloat)?
-        private var y: CGFloat = 0
+        private let picker = Picker()
 
         init(_ view: (AppState) -> some View) {
             window = NSWindow(
@@ -92,15 +105,10 @@ enum PanelTests {
             // A menu closes at once, with its first other value chosen.
             menus = NotificationCenter.default.addObserver(
                 forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil
-            ) { [unowned self] note in
+            ) { [picker] note in
                 guard let menu = note.object as? NSMenu else { return }
                 RunLoop.main.perform(inModes: [.eventTracking]) { menu.cancelTrackingWithoutAnimation() }
-                let titles = menu.items.map(\.title)
-                if let last = self.menu, last.titles == titles, abs(last.y - y) < 30 { return }
-                self.menu = (titles, y)
-                if let i = menu.items.firstIndex(where: { $0.state == .off && !$0.isSeparatorItem }) {
-                    menu.performActionForItem(at: i)
-                }
+                picker.pick(menu)
             }
         }
 
@@ -123,7 +131,7 @@ enum PanelTests {
         }
 
         private func click(_ point: NSPoint) {
-            y = point.y
+            picker.y = point.y
             func event(_ type: NSEvent.EventType) -> NSEvent? {
                 NSEvent.mouseEvent(
                     with: type, location: point, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
@@ -147,7 +155,7 @@ enum PanelTests {
         /// positions of single controls stay free to change.
         func sweep(from a: NSPoint, to b: NSPoint, step: CGFloat = 12) -> [MenuCommand] {
             commands = []
-            menu = nil
+            picker.last = nil
             let count = max(1, Int(max(abs(b.x - a.x), abs(b.y - a.y)) / step))
             for i in 0...count {
                 let t = CGFloat(i) / CGFloat(count)
@@ -482,16 +490,28 @@ enum PanelTests {
         rest.triggers.remove(at: 1)
         let removal = commands(meeting, from: left.0, to: left.1)
         let deleted = removal == [.set(rest)]
-        if !deleted {
-            let stand = Stand { TriggerEditor(model: $0, draft: meeting) }
-            let size = stand.show(state)
-            print("DBG size \(size) window \(stand.window.frame.size) got \(removal.count)")
-            for y in stride(from: 6.0, to: 90, by: 6) {
-                let found = [30.0, 45, 60].map { x in
-                    stand.window.orderFrontRegardless()
-                    return stand.sweep(from: NSPoint(x: x, y: y), to: NSPoint(x: x, y: y)).count
+        if !deleted || ProcessInfo.processInfo.environment["DBG"] != nil {
+            func tree(_ v: NSView, _ window: NSWindow, _ depth: Int = 0) {
+                let f = v.convert(v.bounds, to: nil)
+                if v is NSControl || f.minY < 60 && f.height < 80 {
+                    print(
+                        "DBG tree \(depth) \(type(of: v)) \(NSStringFromRect(f)) \((v as? NSButton)?.title ?? "") hidden \(v.isHidden)"
+                    )
                 }
-                print("DBG y \(y) \(found) visible \(stand.window.isVisible)")
+                v.subviews.forEach { tree($0, window, depth + 1) }
+            }
+            for draft in [meeting, state.options.triggers[3], Trigger(id: "n", on: true, power: true)] {
+                let stand = Stand { TriggerEditor(model: $0, draft: draft) }
+                let size = stand.show(state)
+                print("DBG \(draft.id) size \(size)")
+                tree(stand.window.contentView!, stand.window)
+                for x in stride(from: 24.0, to: 400, by: 12) {
+                    let hit = stand.window.contentView!.hitTest(NSPoint(x: x, y: 30)).map { "\(type(of: $0))" } ?? "-"
+                    stand.window.orderFrontRegardless()
+                    let n = stand.sweep(from: NSPoint(x: x, y: 30), to: NSPoint(x: x, y: 30)).count
+                    print("DBG x \(x) \(hit) \(n) \(stand.window.isVisible)")
+                }
+                stand.close()
             }
         }
         let cancelled = commands(meeting, from: cancel.0, to: cancel.1).isEmpty
