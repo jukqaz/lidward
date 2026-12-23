@@ -233,7 +233,13 @@ final class BrightnessSession {
             if let next, observed.map({ !Policy.matches($0, next) }) ?? true {
                 remember(next, withInput: Policy.inputAfterClose(input), now: now)
             }
-            if ready(now) { dim(now, from: current, to: lid == true ? 0 : idleFloor) }
+            guard ready(now) else { break }
+            // The lid closed on an idle dim: the only re-dim that isn't a correction.
+            let closing = lid == true && saved?.idleLevel.map { Policy.matches(current, $0) } == true
+            let level = lid == true ? 0 : idleFloor
+            if dim(now, from: current, to: level), closing, let saved {
+                log("dimmed to \(level) (lid closed; restore \(saved.original))")
+            }
         case .none:
             // If macOS already darkened the panel, a later rise is a new
             // level. Never replace that choice with the pre-close sample.

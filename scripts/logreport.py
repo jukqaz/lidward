@@ -62,7 +62,8 @@ class Log:
         elif name in ("app_start", "app_quit"):
             now["app"], now["dimmed"] = name == "app_start", now.get("dimmed", False)
         elif name == "brightness":
-            now["dimmed"] = text(e).startswith("dimmed") or (now.get("dimmed") and "released" not in text(e))
+            level = re.match(r"dimmed to (\S+)", text(e))
+            now["dimmed"] = level[1] if level else "released" not in text(e) and now.get("dimmed", False)
 
     def all(self, name, start=""):
         """Events of a kind, with the state before each."""
@@ -185,9 +186,10 @@ def locked(log):
 def dimmed(log):
     for i, e, was in log.all("changed"):
         if was.get("lid") == "open" and e["now"]["lid"] == "closed" and was.get("app"):
-            done = log.expect(i, 10, lambda e: e["now"].get("dimmed"), lambda e: e["now"]["lid"] != "closed", "어둡게")
-            # An already dark screen needs nothing.
-            yield done if done and done[1] else None
+            done = log.expect(i, 10, lambda e: e["now"].get("dimmed") == "0.0", lambda e: e["now"]["lid"] != "closed",
+                              "어둡게")
+            # A screen that something else darkened needs nothing.
+            yield done if done and (done[1] or was.get("dimmed")) else None
         if was.get("lid") == "closed" and e["now"]["lid"] == "open" and was.get("app") and was.get("dimmed"):
             yield log.expect(i, 10, lambda e: not e["now"].get("dimmed"), lambda e: e["now"]["lid"] != "open", "복원")
     for i, e, _ in log.all("brightness"):

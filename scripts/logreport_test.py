@@ -72,5 +72,10 @@ for name, (first, works, fails) in CASES.items():
     assert all(verdicts(works)), f"false alarm: {name}"
     assert verdicts(works), f"not seen: {name}"
     assert fails is None or False in verdicts(fails), f"missed: {name}"
+# Closing an already dimmed screen has to take it the rest of the way to 0.
+IDLE = [*OPENED, line(3, "brightness", "dimmed to 0.2 (idle; restore 0.5)", **APP), CLOSED[-1]]
+for rest, ok in ([DIM], True), (LATER, False):
+    found = next(found for _, title, found in judge(Log(START + IDLE + rest)) if title == "덮개에 맞춘 밝기")
+    assert [seen for _, seen, _ in found] == [ok], f"closed on a dimmed screen: {found}"
 assert not Log([line(0, "start", version="0.9.0"), line(1, "holding", **OFF)]).events, "0.9 can't be judged"
 print(f"{len(CASES)} checks tell a failure from a success")

@@ -651,6 +651,7 @@ test("closing the lid on an idle dim goes dark and opens at the first level") { 
     guard r.panel.writes == [0.2, 0] else { return false }
     r.tick(320, false)
     return r.panel.writes == [0.2, 0, 0.64] && !r.session.ownsPanel
+        && r.panel.logs.prefix(2) == ["dimmed to 0.2 (idle; restore 0.64)", "dimmed to 0.0 (lid closed; restore 0.64)"]
 }
 test("macOS showing the idle level again after closing is not a new choice") { r in
     r.dimToFloor()
