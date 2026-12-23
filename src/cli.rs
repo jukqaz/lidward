@@ -15,7 +15,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::os::unix::fs::MetadataExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// Exit codes: 0 ok, 1 error, 2 usage, 3 not installed or not running.
@@ -505,7 +505,7 @@ fn logs(
         filter.min_level = Some(l);
     }
     let dir = files::log_dir();
-    let all = logging::files_newest_first(&dir);
+    let app = files::app_log_dir();
     let print = |line: &str| {
         if json {
             println!("{line}");
@@ -513,43 +513,76 @@ fn logs(
             println!("{}", logging::render(line));
         }
     };
-    let (recent, complete) = logging::tail(&all, lines, &filter);
-    for line in recent {
+    let (service, intact) = logging::tail(&logging::files_newest_first(&dir), lines, &filter);
+    let (own, own_intact) = app.as_ref().map_or((Vec::new(), true), |dir| {
+        logging::tail(&logging::app_files_newest_first(dir), lines, &filter)
+    });
+    for line in logging::merge(service, own, lines) {
         print(&line);
     }
     if !follow {
-        return if complete { 0 } else { EXIT_ERROR };
+        return if intact && own_intact { 0 } else { EXIT_ERROR };
     }
-    let path = dir.join(logging::CURRENT);
-    let ident = |p: &Path| fs::metadata(p).map(|m| (m.ino(), m.len())).ok();
-    let (mut ino, mut pos) = ident(&path).unwrap_or((0, 0));
-    let mut partial = String::new();
+    let mut logs: Vec<Follow> = std::iter::once(dir.join(logging::CURRENT))
+        .chain(app.map(|dir| dir.join(logging::APP_CURRENT)))
+        .map(Follow::new)
+        .collect();
     loop {
         std::thread::sleep(Duration::from_millis(500));
-        let Some((i, len)) = ident(&path) else {
-            continue;
-        };
-        if i != ino || len < pos {
-            // Rotated: start the new segment from the top.
-            ino = i;
-            pos = 0;
-            partial.clear();
-        }
-        if len > pos {
-            if let Ok(mut f) = files::open_regular(&path) {
-                let _ = f.seek(SeekFrom::Start(pos));
-                let mut buf = String::new();
-                let _ = f.read_to_string(&mut buf);
-                pos = len;
-                partial.push_str(&buf);
-                while let Some(nl) = partial.find('\n') {
-                    let line: String = partial.drain(..=nl).collect();
-                    let line = line.trim_end();
-                    if filter.matches(line) {
-                        print(line);
-                    }
+        for log in &mut logs {
+            log.read(|line| {
+                if filter.matches(line) {
+                    print(line);
                 }
-            }
+            });
+        }
+    }
+}
+
+/// Reads what is added to a log, across rotations.
+struct Follow {
+    path: PathBuf,
+    ino: u64,
+    pos: u64,
+    partial: String,
+}
+
+impl Follow {
+    fn new(path: PathBuf) -> Self {
+        let (ino, pos) = Self::ident(&path).unwrap_or((0, 0));
+        Follow {
+            path,
+            ino,
+            pos,
+            partial: String::new(),
+        }
+    }
+
+    fn ident(path: &Path) -> Option<(u64, u64)> {
+        fs::metadata(path).map(|m| (m.ino(), m.len())).ok()
+    }
+
+    fn read(&mut self, mut line: impl FnMut(&str)) {
+        let Some((ino, len)) = Self::ident(&self.path) else {
+            return;
+        };
+        if ino != self.ino || len < self.pos {
+            // Rotated: start the new segment from the top.
+            (self.ino, self.pos) = (ino, 0);
+            self.partial.clear();
+        }
+        if len == self.pos {
+            return;
+        }
+        let Ok(mut file) = files::open_regular(&self.path) else {
+            return;
+        };
+        let _ = file.seek(SeekFrom::Start(self.pos));
+        let _ = file.take(len - self.pos).read_to_string(&mut self.partial);
+        self.pos = len;
+        while let Some(end) = self.partial.find('\n') {
+            let whole: String = self.partial.drain(..=end).collect();
+            line(whole.trim_end());
         }
     }
 }

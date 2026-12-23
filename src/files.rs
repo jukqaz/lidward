@@ -97,6 +97,15 @@ pub fn daemon_lock() -> io::Result<File> {
 pub fn log_dir() -> PathBuf {
     under("var/log/lidward")
 }
+/// The app's own log, of the user who asks.
+pub fn app_log_dir() -> Option<PathBuf> {
+    let home = PathBuf::from(std::env::var_os("HOME")?);
+    Some(
+        root()
+            .join(home.strip_prefix("/").ok()?)
+            .join("Library/Logs/Lidward"),
+    )
+}
 pub fn stderr_log_path() -> PathBuf {
     log_dir().join("stderr.log")
 }

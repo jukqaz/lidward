@@ -1,0 +1,76 @@
+"""Each failure must show in the report, and the same log without it must not."""
+
+import json
+from datetime import datetime, timezone
+
+from logreport import CHECKS, Log, judge
+
+ON = dict(phase="holding", reason="ac", power="AC", lid="closed", sd="1", pct=80)
+OPEN = dict(ON, lid="open")
+OFF = dict(ON, phase="released", reason="-", sd="0")
+APP = dict(by="app")
+UNTIL = 1_800_000_100
+
+
+def line(t, event, message="", level="INFO", **fields):
+    stamp = datetime.fromtimestamp(UNTIL - 100 + t, timezone.utc).isoformat(timespec="milliseconds")
+    return json.dumps(dict(timestamp=stamp, level=level, event=event, message=message, **fields))
+
+
+def snapshot(t, state, owned=True):
+    return line(t, "snapshot", version="0.10.0", owned=owned, **state)
+
+
+START = [line(0, "start", version="0.10.0", awake_s=9999), line(0, "app_start", version="0.10.0", **APP),
+         snapshot(0, ON), line(0, "display_hold", held=True)]
+LATER = [snapshot(400, ON)]
+LET_GO = line(11, "changed", "sd 1 -> 0, owned yes -> no", **OFF)
+STUCK = snapshot(400, dict(OFF, sd="1"))
+DIM = line(6, "brightness", "dimmed to 0.0 (lid closed; restore 0.5)", **APP)
+LIT = line(21, "brightness", "released panel (input or lid opened)", **APP)
+OPENED = [line(1, "changed", "lid closed -> open", **OPEN)]
+CLOSED = [*OPENED, line(5, "changed", "lid open -> closed", **ON)]
+TIMER = [line(1, "conditions", chosen=f"Conditions {{ until: Some({UNTIL}), unlimited: false }}"),
+         line(2, "changed", "reason ac -> timer", **dict(ON, reason="timer"))]
+
+# Title: what comes first, then the log if it works, then if it fails.
+CASES = {
+    "켜면 절전이 막힘": ([line(1, "holding", **dict(ON, sd="0"))], [line(2, "changed", "sd 0 -> 1", **ON)],
+                  [snapshot(400, dict(ON, sd="0"))]),
+    "끄면 절전이 풀림": ([line(10, "changed", "phase holding -> released", **dict(OFF, sd="1"))], [LET_GO], [STUCK]),
+    "닫은 채 깨어 있음": ([], LATER, [line(400, "system_sleep", slept_s=300)]),
+    "닫은 동안 화면 유지": ([], LATER, [line(9, "mac", "the displays turned off", **APP)]),
+    "덮개에 맞춘 밝기": ([*CLOSED, DIM, line(20, "changed", "lid closed -> open", **OPEN)], [LIT], LATER),
+    "전원이 끊긴 뒤 유예": ([line(5, "changed", "power AC -> battery", **dict(ON, power="battery")),
+                     line(5, "linger", **dict(ON, power="battery"))],
+                    [line(25, "changed", "phase holding -> released", **dict(OFF, power="battery"))],
+                    [snapshot(400, dict(ON, power="battery"))]),
+    "닫힌 채 끝나면 절전": ([line(12, "sleep", "lid is closed: asked macOS to sleep", **OFF)],
+                    [line(4000, "system_sleep", slept_s=3970)], [snapshot(400, OFF)]),
+    "입력이 없을 때 어둡게": ([], [line(9, "brightness", "dimmed to 0.2 (idle; restore 0.5)", **APP)], None),
+    "고른 시간에 끝남": (TIMER, [line(101, "changed", "phase holding -> released, reason timer -> -", **OFF)],
+                  [snapshot(400, dict(ON, reason="timer"))]),
+    "끝난 뒤 동작": ([line(9, "time_up", "the chosen time is over", then="screen", away=True, idle_s=90, **APP)],
+                [line(10, "mac", "the displays turned off", **APP)], LATER),
+    "배터리 잔량에서 중지": ([line(10, "battery_low", level="WARN", **dict(OFF, sd="1", pct=19))], [LET_GO], [STUCK]),
+    "열 때 잠금": ([line(9, "lid_opened", **OPEN)], [line(10, "locked")], LATER),
+    "Wi-Fi 다시 연결": ([line(9, "wifi", "turning it off and on", **APP)],
+                    [line(13, "wifi", "the restart is over", **APP)], LATER),
+    "배터리 온도에서 중지": ([line(10, "thermal", level="WARN", celsius=50, **dict(OFF, sd="1"))], [LET_GO], [STUCK]),
+    "닫은 시간 한도에서 중지": ([line(10, "closed_limit", level="WARN", **dict(OFF, sd="1"))], [LET_GO], [STUCK]),
+    "알림": ([], [line(9, "notice", "paused", **APP)], [line(9, "notice", "paused: not allowed", "WARN", **APP)]),
+    "앱 업데이트": ([line(9, "update", "installing 0.10.1", **APP)],
+               [line(30, "app_quit", **APP), line(31, "app_start", version="0.10.1", **APP)], LATER),
+    "서비스와 앱 실행": ([], [line(9, "app_quit", **APP), line(20, "app_start", version="0.10.0", **APP)],
+                  [line(20, "app_start", version="0.10.0", **APP)]),
+}
+
+assert list(CASES) == [title for _, title, _ in CHECKS], "a check without a case"
+for name, (first, works, fails) in CASES.items():
+    def verdicts(rest):
+        return {title: [ok for _, ok, _ in found] for _, title, found in judge(Log(START + first + rest))}[name]
+    assert all(verdicts(works)), f"false alarm: {name}"
+    assert verdicts(works), f"not seen: {name}"
+    assert fails is None or False in verdicts(fails), f"missed: {name}"
+assert not Log([line(0, "start", version="0.9.0"), line(1, "holding", **OFF)]).events, "0.9 can't be judged"
+print(f"{len(CASES)} checks tell a failure from a success")

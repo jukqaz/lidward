@@ -28,6 +28,8 @@ struct LogEvent: Equatable {
                 complete = false
                 continue
             }
+            // The app notes what it did for the service's events.
+            guard o["by"] == nil else { continue }
             // Most lines are periodic snapshots, and reading a date is slow.
             guard name == "start" || describe(name, o) != nil else { continue }
             guard let date = iso.date(from: ts) ?? seconds.date(from: ts) else {

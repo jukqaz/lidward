@@ -6,6 +6,9 @@
 //!   lidward.jsonl                         current segment, plain JSON lines
 //!   lidward-20261216T041530Z.jsonl.zst    older segments, newest name sorts last
 //!   stderr.log                            launchd's stderr (panics before logging starts)
+//!
+//! The app keeps a log of its own in the same format (Support/AppLog.swift):
+//! `app.jsonl`, and `app.1.jsonl` before it, in the user's Library/Logs/Lidward.
 
 use jiff::tz::TimeZone;
 use jiff::Timestamp;
@@ -25,6 +28,7 @@ use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
 pub const CURRENT: &str = "lidward.jsonl";
+pub const APP_CURRENT: &str = "app.jsonl";
 const ARCHIVE_PREFIX: &str = "lidward-";
 const ARCHIVE_SUFFIX: &str = ".jsonl.zst";
 const RAW_SUFFIX: &str = ".jsonl";
@@ -477,16 +481,16 @@ impl Filter {
             }
         }
         if let Some(since) = self.since {
-            let t = obj
-                .get("timestamp")
-                .and_then(Value::as_str)
-                .and_then(|s| s.parse::<Timestamp>().ok());
-            if t.is_some_and(|t| t < since) {
+            if time(&obj).is_some_and(|t| t < since) {
                 return false;
             }
         }
         true
     }
+}
+
+fn time(line: &Map<String, Value>) -> Option<Timestamp> {
+    line.get("timestamp")?.as_str()?.parse().ok()
 }
 
 pub fn read_lines(path: &Path) -> io::Result<(Vec<String>, bool)> {
@@ -511,6 +515,14 @@ pub fn read_lines(path: &Path) -> io::Result<(Vec<String>, bool)> {
 pub fn files_newest_first(dir: &Path) -> Vec<PathBuf> {
     let mut files = vec![dir.join(CURRENT)];
     files.extend(archives(dir).into_iter().rev().map(|(p, _)| p));
+    existing(files)
+}
+
+pub fn app_files_newest_first(dir: &Path) -> Vec<PathBuf> {
+    existing([APP_CURRENT, "app.1.jsonl"].map(|n| dir.join(n)).into())
+}
+
+fn existing(files: Vec<PathBuf>) -> Vec<PathBuf> {
     // A permission error needs to reach the reader, not look like an empty log.
     files
         .into_iter()
@@ -546,6 +558,24 @@ pub fn tail(files_newest_first: &[PathBuf], n: usize, filter: &Filter) -> (Vec<S
         out = matched;
     }
     (out, complete)
+}
+
+/// The last `n` lines of two logs by time. Each keeps its own order, also
+/// where the clock was set back.
+pub fn merge(service: Vec<String>, app: Vec<String>, n: usize) -> Vec<String> {
+    let at = |line: &str| time(serde_json::from_str::<Value>(line).ok()?.as_object()?);
+    let mut out = Vec::with_capacity(service.len() + app.len());
+    let mut app = app.into_iter().map(|line| (at(&line), line)).peekable();
+    for line in service {
+        let t = at(&line);
+        while let Some((_, earlier)) = app.next_if(|(u, _)| *u < t) {
+            out.push(earlier);
+        }
+        out.push(line);
+    }
+    out.extend(app.map(|(_, line)| line));
+    out.drain(..out.len().saturating_sub(n));
+    out
 }
 
 /// `2026-12-16 13:20:01 INFO  message  key=value ...` for people.
@@ -696,6 +726,31 @@ mod tests {
         assert!(tail(&files, 1, &filter).1);
         assert_eq!(tail(&[], 10, &filter), (vec![], true));
         assert_eq!(tail(&files[1..2], 10, &filter), (vec![], false));
+    }
+
+    #[test]
+    fn merges_two_logs_by_time() {
+        let line = |s: u32, zone: &str| format!(r#"{{"timestamp":"2026-12-23T{zone}","n":{s}}}"#);
+        // The app may write another offset, and the service's clock went back.
+        let service = vec![
+            line(1, "10:00:01.000+09:00"),
+            "old plain line".to_string(),
+            line(3, "10:00:05.000+09:00"),
+            line(4, "10:00:02.000+09:00"),
+        ];
+        let app = vec![line(2, "01:00:03.500Z"), line(5, "01:00:09Z")];
+        let order = |n| merge(service.clone(), app.clone(), n);
+        let all = [
+            &service[0],
+            &service[1],
+            &app[0],
+            &service[2],
+            &service[3],
+            &app[1],
+        ];
+        assert_eq!(order(10).iter().collect::<Vec<_>>(), all);
+        assert_eq!(order(2).iter().collect::<Vec<_>>(), all[4..]);
+        assert_eq!(merge(Vec::new(), app.clone(), 1), app[1..]);
     }
 
     #[test]

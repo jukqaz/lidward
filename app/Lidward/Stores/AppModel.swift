@@ -51,6 +51,9 @@ final class AppModel {
         monitor.reload()
         preferences.upgrade(used: status.installed)
         options = preferences.options
+        AppLog.note(
+            "app_start", "the app started", .info,
+            ["version": appVersion, "pid": Int(getpid()), "options": String(describing: options)])
         screen.returned = { [weak self] in self?.refresh() }
         if let saved { screen.inherit(saved, status: status) }
         if !status.running || (status.lidClosed == false && saved == nil) {
@@ -68,6 +71,7 @@ final class AppModel {
             forName: NSApplication.willTerminateNotification, object: nil, queue: .main
         ) { [weak self] _ in
             guard let self else { return }
+            AppLog.note("app_quit", self.updates.handedOff ? "handed over to the new version" : "the app quit")
             self.wifi.stop()
             guard !self.updates.handedOff else { return }
             self.screen.restore(reason: "quit")
@@ -108,15 +112,22 @@ final class AppModel {
     private func announce() {
         let news = notices.next(status, options)
         if !panelVisible { news.forEach(Notifier.show) }
+        guard timeUp.happened(status) else { return }
+        let idle = ScreenController.idle()
         // Someone at the Mac doesn't want it to go dark.
-        if timeUp.happened(status), screen.onConsole, ScreenController.idle() >= 60 { end(options.ending) }
+        let away = screen.onConsole && idle >= 60
+        AppLog.note(
+            "time_up", "the chosen time is over", .info,
+            ["then": options.ending.rawValue, "away": away, "idle_s": Int(idle)])
+        if away { end(options.ending) }
     }
 
     private func end(_ ending: Ending) {
         guard ending != .nothing else { return }
         run {
             LidwardCLI.exec("/usr/bin/pmset", [ending == .sleep ? "sleepnow" : "displaysleepnow"], timeout: 10)
-        } then: { _ in
+        } then: { result in
+            if !result.ok { AppLog.note("time_up", "\(ending.rawValue) failed: \(result.output)", .error) }
         }
     }
 
@@ -238,6 +249,16 @@ final class AppModel {
         }
     }
 
+    private func save(_ arguments: [String], then done: @escaping (LidwardCLI.Result) -> Void) {
+        run {
+            LidwardCLI.set(arguments)
+        } then: { result in
+            let choice = arguments.joined(separator: " ")
+            AppLog.note("choice", result.ok ? choice : "\(choice): \(result.output)", result.ok ? .info : .error)
+            done(result)
+        }
+    }
+
     /// Changes what keeps the Mac awake. `now` also counts if it changes no
     /// setting: off lasts until power is connected again, on ends that. False
     /// if the user refused.
@@ -259,6 +280,7 @@ final class AppModel {
             pending.set(choice, muted: after.powerMuted)
             publish()
             guard Dialogs.confirmSleep() else {
+                AppLog.note("choice", "cancelled, because the Mac would sleep")
                 pending.clear()
                 return false
             }
@@ -270,12 +292,10 @@ final class AppModel {
         }
         guard !arguments.isEmpty else { return true }
         pending.set(choice, muted: after.powerMuted)
-        run {
-            LidwardCLI.set(arguments)
-        } then: { result in
+        save(arguments) { result in
             if !result.ok { self.pending.clear() }
             self.refresh()
-            if !result.ok { Dialogs.notSaved(result.output) }
+            if !result.ok { Dialogs.notSaved() }
         }
         return true
     }
@@ -284,6 +304,7 @@ final class AppModel {
         let previous = options
         guard next != previous else { return }
         options = next
+        AppLog.note("options", String(describing: next))
         if next.alerts != previous.alerts { askForNotices() }
     }
 
@@ -297,15 +318,13 @@ final class AppModel {
         case .keep: NSApp.terminate(nil)
         case .turnOff:
             work = .quitting
-            run {
-                LidwardCLI.set(["--for", "off"])
-            } then: { result in
+            save(["--for", "off"]) { result in
                 self.work = nil
                 if result.ok {
                     NSApp.terminate(nil)
                 } else {
                     self.publish()
-                    Dialogs.notSaved(result.output)
+                    Dialogs.notSaved()
                 }
             }
         }
@@ -331,9 +350,12 @@ final class AppModel {
         run(LidwardCLI.install) { result in
             self.work = nil
             self.refresh()
+            AppLog.note(
+                "service_install", result.ok ? "installed" : result.output,
+                result.ok || result.cancelled ? .info : .error)
             if result.cancelled { return }
             if !result.ok {
-                Dialogs.notInstalled(result.output)
+                Dialogs.notInstalled()
             } else if self.status.canChoose {
                 self.askForNotices()
             } else {
@@ -369,7 +391,8 @@ final class AppModel {
                 }
             }
         } catch {
-            Dialogs.notSaved(error.localizedDescription)
+            AppLog.note("login", error.localizedDescription, .error)
+            Dialogs.notSaved()
         }
         loginEnabled = item.status == .enabled
     }

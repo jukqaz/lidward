@@ -68,9 +68,11 @@ lidward doctor
 lidward logs --since 15m
 ```
 
+`lidward logs` shows what the service and the app did, in order. The logs stay on this Mac.
+
 ## Uninstall
 
-Connect power, open the lid and wait for the brightness to return. Quit the app, run `sudo lidward uninstall`, then move the app to the Trash. Logs stay in `/var/log/lidward`.
+Connect power, open the lid and wait for the brightness to return. Quit the app, run `sudo lidward uninstall`, then move the app to the Trash. Logs stay in `/var/log/lidward` and `~/Library/Logs/Lidward`.
 
 ---
 

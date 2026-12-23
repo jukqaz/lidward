@@ -1,17 +1,15 @@
 import AppKit
-import os
 
 /// Dims the built-in screen for this login session and gives it back when the
 /// session, the app or the hold ends.
 final class ScreenController {
-    private static let logger = Logger(subsystem: "io.github.jukqaz.lidward.app", category: "brightness")
     /// kCGAnyInputEventType. Imported C enums accept any raw value, so the
     /// fallback is never used.
     private static let anyInput = CGEventType(rawValue: ~0) ?? .null
 
     private let brightness = Brightness()
     private lazy var session = BrightnessSession(panel: brightness) { message in
-        Self.logger.notice("\(message, privacy: .public)")
+        AppLog.note("brightness", message, message.contains("unconfirmed") ? .warn : .info)
     }
     /// This login session is on the physical display. Fast user switching
     /// posts a notification, so it isn't asked every second.
@@ -35,6 +33,17 @@ final class ScreenController {
             // Hand the panel back before the next user's session owns it.
             self?.restore(reason: "switched to another user")
             self?.onConsole = false
+        }
+        // What macOS itself did, to compare with what was asked for.
+        for (name, text) in [
+            (NSWorkspace.screensDidSleepNotification, "the displays turned off"),
+            (NSWorkspace.screensDidWakeNotification, "the displays turned on"),
+            (NSWorkspace.willSleepNotification, "the Mac goes to sleep"),
+            (NSWorkspace.didWakeNotification, "the Mac woke up"),
+            (NSWorkspace.sessionDidResignActiveNotification, "another user is at the Mac"),
+            (NSWorkspace.sessionDidBecomeActiveNotification, "this user is at the Mac again"),
+        ] {
+            center.addObserver(forName: name, object: nil, queue: .main) { _ in AppLog.note("mac", text) }
         }
     }
 

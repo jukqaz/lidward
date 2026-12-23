@@ -565,6 +565,37 @@ let answers: [(String, ScreenLock.Answer)] = [
 ]
 check("only “immediately” locks at once", answers.allSatisfy { ScreenLock.read($0.0) == $0.1 })
 
+// The app's own log.
+let logFolder = FileManager.default.temporaryDirectory.appending(path: "LidwardLogTests.\(UUID().uuidString)")
+func logged(_ name: String = "app.jsonl") -> [[String: Any]] {
+    let text = (try? String(contentsOf: logFolder.appending(path: name), encoding: .utf8)) ?? ""
+    return text.split(separator: "\n").compactMap {
+        try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any]
+    }
+}
+AppLog.note("test", "nobody opened the log")
+check("without a folder nothing is written", !FileManager.default.fileExists(atPath: logFolder.path))
+AppLog.folder = logFolder
+AppLog.note("choice", "--for 1h", .info, ["ok": true])
+AppLog.note("update", "stopped: \(NSHomeDirectory())/Downloads", .error)
+AppLog.note("update", "stopped: \(NSHomeDirectory())/Downloads", .error)
+check(
+    "each line says when, what and how bad",
+    logged().count == 2 && logged()[0]["event"] as? String == "choice" && logged()[0]["ok"] as? Bool == true
+        && logged()[1]["level"] as? String == "ERROR" && logged().allSatisfy { $0["by"] as? String == "app" })
+check(
+    "repeated trouble is noted once, without the user's folder",
+    logged()[1]["message"] as? String == "stopped: ~/Downloads")
+let ownLines = (try? String(contentsOf: logFolder.appending(path: "app.jsonl"), encoding: .utf8)) ?? ""
+check("recent activity leaves the app's lines out", LogEvent.read(ownLines) == .init(events: [], complete: true))
+AppLog.limit = 100
+AppLog.note("options", "past the limit")
+AppLog.note("options", "a new file")
+AppLog.note("options", "and another")
+check("two files at most", logged("app.1.jsonl").count == 1 && logged().isEmpty)
+AppLog.folder = nil
+try? FileManager.default.removeItem(at: logFolder)
+
 let garbled = LidwardCLI.exec("/usr/bin/printf", ["\\377"])
 check("malformed command output is not an empty success", !garbled.ok)
 let output = LidwardCLI.exec("/usr/bin/printf", ["%090000d", "1"], timeout: 5)

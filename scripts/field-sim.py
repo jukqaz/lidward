@@ -19,6 +19,8 @@ import threading
 import time
 from pathlib import Path
 
+from logreport import problems
+
 HERE = Path(__file__).resolve().parent
 BIN = str(HERE.parent / "target/release/lidward")
 args = sys.argv[1:]
@@ -845,6 +847,9 @@ def run(fn, results):
         s.fail("crashed", repr(e))
     finally:
         s.stop()
+    # The log alone must tell the same story. Some scenarios kill the service.
+    wrong = [p for p in problems(s.log.read_text().splitlines()) if "did not stop cleanly" not in p]
+    (s.fail if wrong else s.ok)("the log shows no problem", "; ".join(wrong))
     results[fn.__name__] = (fn.__doc__.strip().splitlines()[0], s.checks, time.monotonic() - s.t0)
 
 

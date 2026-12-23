@@ -7,6 +7,7 @@ enum FileVaultRestart {
         let apple = tr("Apple 메뉴에서 재시동하세요.", "Use Restart in the Apple menu.")
         let state = await Task.detached { FileVault.read() }.value
         guard ScreenController.sessionOnConsole() else { return }
+        AppLog.note("restart", "FileVault: \(state)")
         switch state {
         case .off: Dialogs.tell(tr("FileVault가 꺼져 있습니다", "FileVault is off"), apple)
         case .unsupported: Dialogs.tell(tr("지원하지 않는 Mac입니다", "This Mac doesn’t support it"), apple)
@@ -17,6 +18,7 @@ enum FileVaultRestart {
                 guard let process = try request() else { return }
                 accepted = await Task.detached { run(process) }.value
             } catch {}
+            AppLog.note("restart", accepted ? "accepted" : "refused", accepted ? .info : .error)
             if !accepted && ScreenController.sessionOnConsole() {
                 Dialogs.tell(
                     tr("재시동하지 못했습니다", "Couldn’t restart"),

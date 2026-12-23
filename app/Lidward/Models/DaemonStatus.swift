@@ -2,7 +2,6 @@ import Foundation
 import System
 
 let statusPath = "/var/run/lidward/status.json"
-let logDir = "/var/log/lidward"
 
 struct DaemonStatus: Equatable {
     var fresh = false

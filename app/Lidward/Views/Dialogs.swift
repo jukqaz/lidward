@@ -1,11 +1,8 @@
 import AppKit
-import os
 
 /// Every question and notice that needs its own window: what happened, then
 /// what to do.
 enum Dialogs {
-    private static let logger = Logger(subsystem: "io.github.jukqaz.lidward.app", category: "operations")
-
     static func make(_ title: String, _ text: String, _ buttons: String...) -> NSAlert {
         let alert = NSAlert()
         alert.messageText = title
@@ -20,11 +17,7 @@ enum Dialogs {
         return alert.runModal()
     }
 
-    /// `log` goes to the private system log, never on screen.
-    static func tell(_ title: String, _ text: String, log: String? = nil) {
-        if let log { logger.error("\(title, privacy: .public): \(log, privacy: .private)") }
-        _ = run(make(title, text))
-    }
+    static func tell(_ title: String, _ text: String) { _ = run(make(title, text)) }
 
     // MARK: Questions
 
@@ -74,16 +67,16 @@ enum Dialogs {
 
     // MARK: Failures
 
-    static func notSaved(_ log: String) {
+    static func notSaved() {
         tell(
             tr("바꾸지 못했습니다", "Couldn’t change it"),
-            tr("관리자 계정으로 다시 시도하세요.", "Try again from an administrator account."), log: log)
+            tr("관리자 계정으로 다시 시도하세요.", "Try again from an administrator account."))
     }
 
-    static func notInstalled(_ log: String) {
+    static func notInstalled() {
         tell(
             tr("설치하지 못했습니다", "Couldn’t install"),
-            tr("전원을 연결하고 다시 시도하세요.", "Connect power and try again."), log: log)
+            tr("전원을 연결하고 다시 시도하세요.", "Connect power and try again."))
     }
 
     static func stillChecking() {

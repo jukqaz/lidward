@@ -38,6 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func start(_ pending: BrightnessSession.Saved? = nil) {
+        AppLog.folder = .libraryDirectory.appending(path: "Logs/Lidward")
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         self.item = item
         content.perform = { [weak self] in self?.perform($0) }

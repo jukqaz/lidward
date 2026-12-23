@@ -64,9 +64,11 @@ lidward doctor
 lidward logs --since 15m
 ```
 
+`lidward logs`는 서비스와 앱이 한 일을 시간순으로 보여 줍니다. 기록은 이 Mac에만 남습니다.
+
 ## 제거
 
-현장에서 전원을 연결하고 덮개를 엽니다. 밝기가 돌아오면 메뉴 앱을 종료하고 `sudo lidward uninstall`을 실행합니다. 성공 후 앱을 휴지통으로 옮깁니다. 로그는 남습니다.
+현장에서 전원을 연결하고 덮개를 엽니다. 밝기가 돌아오면 메뉴 앱을 종료하고 `sudo lidward uninstall`을 실행합니다. 성공 후 앱을 휴지통으로 옮깁니다. 기록은 `/var/log/lidward`와 `~/Library/Logs/Lidward`에 남습니다.
 
 ---
 

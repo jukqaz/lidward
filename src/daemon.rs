@@ -122,6 +122,7 @@ struct Daemon {
 
     mem: Memory,
     last_phase: Phase,
+    last_facts: Option<Facts>,
     supply: PowerProbe,
     discharge: Drain,
     heat: Debounce,
@@ -181,6 +182,8 @@ pub fn run(dry_run: bool) -> i32 {
         macos = %macos::os_version(),
         model = %macos::model(),
         dry_run = dry_run,
+        // Little after a reboot, much after a restart of the service alone.
+        awake_s = macos::uptime_ms() / 1000,
         "started"
     );
     LAST_TICK.store(macos::uptime_ms(), Ordering::Relaxed);
@@ -219,11 +222,13 @@ impl Daemon {
             saw_clear: files::reported_clear(),
             mem: Memory::default(),
             last_phase: Phase::UnknownPower,
+            last_facts: None,
             supply: PowerProbe::default(),
             discharge: Drain::default(),
             heat: Debounce::default(),
             celsius: None,
-            conditions: Ok(Conditions::default()),
+            // Differs from any choice, so the log starts with it.
+            conditions: Err(String::new()),
             last_good: LastGood::default(),
             last_tick: None,
             assertion: DisplayAssertion::new(),
@@ -276,6 +281,7 @@ impl Daemon {
                 );
             }
         }
+        let warmth = self.warmth(now, &seen);
         let ctx = Ctx {
             phase: step.phase.label(),
             power: seen.power.label(),
@@ -283,7 +289,12 @@ impl Daemon {
             sd: yes_no(seen.flag, "1", "0"),
             pct: seen.percent().map_or(-1, i64::from),
             reason: self.held().map_or("-", Reason::label),
+            owned: yes_no(Some(self.mem.owned), "yes", "no"),
+            clamshell_sleeps: yes_no(seen.clamshell, "yes", "no"),
+            celsius: warmth.celsius,
+            thermal: warmth.pressure,
         };
+        self.compare(&ctx);
         self.announce(&step.events, &wanted, &ctx);
         let writes = step.writes_flag();
         self.act(now, &mut step, pending, seen.flag, &ctx);
@@ -479,6 +490,18 @@ impl Daemon {
         }
     }
 
+    /// An old temperature says nothing about now.
+    fn warmth(&self, now: Now, seen: &Reading) -> Heat {
+        Heat {
+            pressure: seen.thermal,
+            celsius: self
+                .celsius
+                .filter(|(_, at)| now.up.saturating_sub(*at) < CELSIUS_MS)
+                .map(|(c, _)| c)
+                .or(seen.sim.celsius),
+        }
+    }
+
     // ---------- decide ----------
 
     /// The facts for the policy, without what flickers.
@@ -492,14 +515,7 @@ impl Daemon {
             now.up,
             seen.slept,
         );
-        let warmth = Heat {
-            pressure: seen.thermal,
-            celsius: self
-                .celsius
-                .filter(|(_, at)| now.up.saturating_sub(*at) < CELSIUS_MS)
-                .map(|(c, _)| c)
-                .or(seen.sim.celsius),
-        };
+        let warmth = self.warmth(now, seen);
         let hot = overheated(
             &mut self.heat,
             warmth,
@@ -645,6 +661,22 @@ impl Daemon {
         });
     }
 
+    /// Logs which facts moved since the last tick. A command only asks for
+    /// something; this line shows that it happened, and when.
+    fn compare(&mut self, ctx: &Ctx) {
+        let facts = ctx.facts();
+        let before = self.last_facts.replace(facts).unwrap_or(facts);
+        let moved: Vec<String> = facts
+            .iter()
+            .zip(before)
+            .filter(|(now, was)| *now != was)
+            .map(|((name, now), (_, was))| format!("{name} {was} -> {now}"))
+            .collect();
+        if !moved.is_empty() {
+            emit(Lv::Info, "changed", &moved.join(", "), ctx);
+        }
+    }
+
     fn announce(&mut self, events: &[Event], wanted: &Conditions, ctx: &Ctx) {
         for event in events {
             let (lv, name, msg) = describe(event, wanted);
@@ -719,7 +751,10 @@ impl Daemon {
         match action {
             // A command exit alone doesn't confirm the kernel value.
             Action::SetSleepDisabled(_) => return,
-            Action::LockScreen => self.mem.lock_tries = 0,
+            Action::LockScreen => {
+                self.mem.lock_tries = 0;
+                info!(event = "locked", "the screen is locked");
+            }
             Action::SleepNow | Action::PromoteWake => {}
         }
         let key = command(action);
@@ -916,6 +951,7 @@ impl Daemon {
         self.last_snapshot = now.ms;
         info!(
             event = "snapshot",
+            version = env!("CARGO_PKG_VERSION"),
             phase = ctx.phase,
             reason = ctx.reason,
             power = ctx.power,
@@ -926,6 +962,9 @@ impl Daemon {
             amperage = seen.battery.amperage_ma,
             discharging = inputs.battery.discharging,
             thermal = seen.thermal,
+            celsius = ctx.celsius,
+            watts = self.readings.watts,
+            charging = self.readings.charging,
             owned = self.mem.owned,
             display_held = self.display_held(),
             conflicts = self.mem.conflicts,
@@ -1001,6 +1040,8 @@ pub(crate) fn finish_release(owner: &mut Owner, pending_on: bool) -> Result<(), 
     Ok(())
 }
 
+type Facts = [(&'static str, &'static str); 7];
+
 /// Context attached to every event line.
 struct Ctx {
     phase: &'static str,
@@ -1009,6 +1050,24 @@ struct Ctx {
     sd: &'static str,
     pct: i64,
     reason: &'static str,
+    owned: &'static str,
+    clamshell_sleeps: &'static str,
+    celsius: Option<i64>,
+    thermal: Option<u64>,
+}
+
+impl Ctx {
+    fn facts(&self) -> Facts {
+        [
+            ("phase", self.phase),
+            ("reason", self.reason),
+            ("power", self.power),
+            ("lid", self.lid),
+            ("sd", self.sd),
+            ("owned", self.owned),
+            ("clamshell_sleeps", self.clamshell_sleeps),
+        ]
+    }
 }
 
 pub(crate) fn yes_no(v: Option<bool>, yes: &'static str, no: &'static str) -> &'static str {
@@ -1028,10 +1087,10 @@ enum Lv {
 fn emit(lv: Lv, event: &str, msg: &str, c: &Ctx) {
     match lv {
         Lv::Info => {
-            info!(event, phase = c.phase, power = c.power, lid = c.lid, sd = c.sd, pct = c.pct, reason = %c.reason, "{msg}");
+            info!(event, phase = c.phase, power = c.power, lid = c.lid, sd = c.sd, pct = c.pct, reason = %c.reason, celsius = c.celsius, thermal = c.thermal, "{msg}");
         }
         Lv::Warn => {
-            warn!(event, phase = c.phase, power = c.power, lid = c.lid, sd = c.sd, pct = c.pct, reason = %c.reason, "{msg}");
+            warn!(event, phase = c.phase, power = c.power, lid = c.lid, sd = c.sd, pct = c.pct, reason = %c.reason, celsius = c.celsius, thermal = c.thermal, "{msg}");
         }
     }
 }

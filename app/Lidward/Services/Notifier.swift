@@ -23,7 +23,11 @@ enum Notifier {
         let note = UNMutableNotificationContent()
         note.title = notice.title
         note.body = notice.body
-        center.add(UNNotificationRequest(identifier: notice.kind.rawValue, content: note, trigger: nil))
+        center.add(UNNotificationRequest(identifier: notice.kind.rawValue, content: note, trigger: nil)) { error in
+            let kind = notice.kind.rawValue
+            AppLog.note(
+                "notice", error.map { "\(kind): \($0.localizedDescription)" } ?? kind, error == nil ? .info : .warn)
+        }
     }
 
     static func clear() {

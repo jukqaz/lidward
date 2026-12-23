@@ -36,7 +36,7 @@ enum LidwardCLI {
     }
 
     static func logs() -> Result {
-        exec(newest, ["logs", "-n", "300", "--json"])
+        exec(newest, ["logs", "-n", "500", "--json"])
     }
 
     /// Other apps that prevent sleep, as a JSON list of paths.
