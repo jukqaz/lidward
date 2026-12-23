@@ -39,6 +39,8 @@ fn notify_token(
 }
 
 pub const CMD_TIMEOUT: Duration = Duration::from_secs(5);
+/// macOS locks a moment after the display turned off.
+const LOCK_WAIT: Duration = Duration::from_secs(2);
 
 // ---------- errors ----------
 
@@ -55,6 +57,8 @@ pub enum CmdError {
         args: String,
         secs: u64,
     },
+    #[error("the display is off, but macOS didn't lock the screen")]
+    NotLocked,
     #[error("{program} {args}: {status}: {stderr}")]
     Failed {
         program: String,
@@ -469,7 +473,37 @@ pub fn sleep_now() -> Result<(), CmdError> {
 /// the display off locks as soon as the Lock Screen settings ask for the
 /// password "immediately". No private API and no input is sent.
 pub fn lock_screen() -> Result<(), CmdError> {
-    run("/usr/bin/pmset", &["displaysleepnow"], CMD_TIMEOUT).map(|_| ())
+    if screen_locked() == Some(true) {
+        return Ok(());
+    }
+    run("/usr/bin/pmset", &["displaysleepnow"], CMD_TIMEOUT)?;
+    let start = Instant::now();
+    while screen_locked() == Some(false) {
+        if start.elapsed() >= LOCK_WAIT {
+            return Err(CmdError::NotLocked);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Ok(())
+}
+
+/// What macOS reports, or `None` if it doesn't.
+fn screen_locked() -> Option<bool> {
+    let root = run("/usr/sbin/ioreg", &["-n", "Root", "-d1"], CMD_TIMEOUT).ok()?;
+    console_locked(&root)
+}
+
+fn console_locked(root: &str) -> Option<bool> {
+    let value = root
+        .split_once("\"IOConsoleLocked\" = ")?
+        .1
+        .lines()
+        .next()?;
+    match value.trim() {
+        "Yes" => Some(true),
+        "No" => Some(false),
+        _ => None,
+    }
 }
 
 /// macOS refuses `pmset sleepnow` while the kernel still has
@@ -578,6 +612,19 @@ impl Drop for DisplayAssertion {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_plain_yes_confirms_the_lock() {
+        for (root, locked) in [
+            ("+-o Root\n  \"IOConsoleLocked\" = Yes\n", Some(true)),
+            ("  \"IOConsoleLocked\" = No\n  \"x\" = Yes", Some(false)),
+            ("  \"IOConsoleLocked\" = 1", None),
+            ("  \"OSKernelCPUType\" = Yes", None),
+            ("", None),
+        ] {
+            assert_eq!(console_locked(root), locked, "{root}");
+        }
+    }
 
     #[test]
     fn display_release_failure_retries_the_same_id_and_never_duplicates_it() {

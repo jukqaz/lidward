@@ -248,6 +248,7 @@ impl Protection {
         mem.low |= self.low;
         mem.hot |= self.hot;
         mem.closed_ms = mem.closed_ms.max(self.closed_ms);
+        mem.closed_awake |= self.closed_awake;
         heat.heat
             .resume(mem.hot, if fresh { self.heat_ms } else { 0 }, up);
         drain
@@ -264,6 +265,7 @@ impl Protection {
                 && self.closed_ms.abs_diff(next.closed_ms) < CLOSED_CHECKPOINT_MS);
         if self.hot == next.hot
             && self.low == next.low
+            && self.closed_awake == next.closed_awake
             && closed
             && (self.heat_ms == 0) == (next.heat_ms == 0)
             && (self.drain_ms == 0) == (next.drain_ms == 0)
@@ -746,6 +748,7 @@ pub fn run(dry_run: bool) -> i32 {
                     drain_baseline: discharge.baseline,
                     sampled_ms: now,
                     closed_ms: mem.closed_ms,
+                    closed_awake: mem.closed_awake,
                 },
                 stopping,
             );
@@ -933,7 +936,7 @@ pub fn run(dry_run: bool) -> i32 {
                         rejected = match e {
                             macos::CmdError::Spawn { .. } => true,
                             macos::CmdError::Failed { .. } => macos::sleep_disabled() == Some(!on),
-                            macos::CmdError::Timeout { .. } => false,
+                            macos::CmdError::Timeout { .. } | macos::CmdError::NotLocked => false,
                         };
                     }
                     errors_total += 1;
@@ -1054,7 +1057,7 @@ pub fn run(dry_run: bool) -> i32 {
             phase: step.phase.label().into(),
             reason: held.map(Into::into),
             grace_seconds: Some(state::POWER_GRACE_MS / 1000),
-            grace_remaining_s: mem.grace_left(now),
+            grace_remaining_s: mem.grace_left(),
             mode: wanted.mode.label().into(),
             mode_until: wanted.timer(wall),
             display_requested: step.display_hold,
@@ -1834,7 +1837,22 @@ mod tests {
             0,
             0,
         );
-        assert_eq!(mem.closed_ms, 601_500);
+        assert_eq!((mem.closed_ms, mem.closed_awake), (601_500, false));
         assert!(saved.checkpoint(at(0), false));
+    }
+
+    #[test]
+    fn opening_the_lid_during_a_restart_still_locks() {
+        let mut saved = Protection::default();
+        let closed = Protection {
+            closed_awake: true,
+            ..Protection::default()
+        };
+        assert!(saved.checkpoint(closed, false), "written at once");
+        let mut mem = Memory::default();
+        let (mut heat, mut drain) = (Thermal::default(), Drain::default());
+        saved.restore(&mut mem, &mut heat, &mut drain, 0, 0);
+        assert!(mem.closed_awake);
+        assert!(saved.checkpoint(Protection::default(), false));
     }
 }

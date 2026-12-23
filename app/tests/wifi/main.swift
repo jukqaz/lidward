@@ -22,31 +22,40 @@ check("closing the lid starts the 3 minutes", resets(0..<700, needed: { $0 >= 50
 check("flapping still waits 10 minutes", resets(0..<900) { $0 == 200 } == [180, 780])
 
 struct Refused: Error {}
-var (on, saved): (Bool?, Bool) = (true, false)
-var refuse = false
+var (on, saved): (Bool?, Date?) = (true, nil)
+/// Whether macOS reports an error, and whether it still obeys.
+var (refuse, obey) = (false, true)
 var turns: [Bool] = []
-func reset() -> WiFiReset {
-    WiFiReset(
-        .init(
-            isOn: { on },
-            turn: {
-                // The mark is there before Wi-Fi goes off.
-                if !$0 && !saved { failed += 1 }
-                turns.append($0)
-                if refuse { throw Refused() }
-                on = $0
-            }), mark: ({ saved }, { saved = $0 }))
-}
-check("off and on", reset().turnOff() && saved && on == false && reset().turnOn() && !saved && on == true)
+let wifi = WiFiReset(
+    .init(
+        isOn: { on },
+        turn: {
+            // The mark is there before Wi-Fi goes off.
+            if !$0 && saved == nil { failed += 1 }
+            turns.append($0)
+            if obey { on = $0 }
+            if refuse { throw Refused() }
+        }), mark: ({ saved }, { saved = $0 }))
+wifi.turnOff()
+check("off", on == false && saved != nil)
+check("and on", wifi.turnOn() && saved == nil && on == true)
 (on, turns) = (false, [])
-check("Wi-Fi the user turned off stays off", !reset().turnOff() && reset().turnOn() && turns.isEmpty && on == false)
+wifi.turnOff()
+check("Wi-Fi the user turned off stays off", wifi.turnOn() && turns.isEmpty && on == false)
 on = nil
-check("no Wi-Fi", !reset().turnOff() && turns.isEmpty)
-(on, refuse) = (true, true)
-check("macOS refuses to turn it off", !reset().turnOff() && !saved && on == true)
-(on, saved) = (false, true)
-check("not on yet: the mark stays", !reset().turnOn() && saved)
-refuse = false
-check("the next run turns it on", reset().turnOn() && !saved && on == true)
+wifi.turnOff()
+check("no Wi-Fi", wifi.turnOn() && turns.isEmpty)
+(on, refuse, obey) = (true, true, false)
+wifi.turnOff()
+check("macOS refuses to turn it off", wifi.turnOn() && saved == nil && on == true)
+obey = true
+wifi.turnOff()
+check("off in spite of an error", on == false && saved != nil)
+obey = false
+check("not on yet: the mark stays", !wifi.turnOn() && saved != nil)
+(refuse, obey) = (false, true)
+check("the next run turns it on", wifi.turnOn() && saved == nil && on == true)
+(on, saved, turns) = (false, Date(timeIntervalSinceNow: -2 * 3600), [])
+check("an old mark is not a reason to turn it on", wifi.turnOn() && saved == nil && on == false && turns.isEmpty)
 
 exit(failed == 0 ? 0 : 1)

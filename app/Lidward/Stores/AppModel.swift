@@ -22,7 +22,7 @@ final class AppModel {
     private var wasPaused = false
     private var loginEnabled = false
     private var notificationsAllowed = true
-    private var locksAtOnce: Bool?
+    private var screenLock: ScreenLock.Answer?
     private var activity: (others: [String]?, recent: LogEvent.ReadResult?) = ([], nil)
     private var activityDue: ContinuousClock.Instant?
 
@@ -132,9 +132,9 @@ final class AppModel {
 
     private func readScreenLock() {
         cli.async {
-            let immediate = ScreenLock.immediate()
+            let answer = ScreenLock.read()
             DispatchQueue.main.async {
-                self.locksAtOnce = immediate
+                self.screenLock = answer
                 self.publish()
             }
         }
@@ -162,7 +162,7 @@ final class AppModel {
                 status: shown, minutesLeft: shown.minutesLeft(), panel: screen.state,
                 brightnessAvailable: screen.available, timerMinutes: preferences.timerMinutes,
                 idleMinutes: preferences.idleMinutes, idleFloor: preferences.idleFloor,
-                locksAtOnce: locksAtOnce, wifi: preferences.keepsWiFi, login: loginEnabled,
+                screenLock: screenLock, wifi: preferences.keepsWiFi, login: loginEnabled,
                 notify: preferences.notifies && notificationsAllowed, countdown: preferences.showsCountdown,
                 automatic: updates.automatic,
                 updateReady: updates.ready, updateBusy: updates.busy, updateTitle: updates.buttonTitle,

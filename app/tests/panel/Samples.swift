@@ -5,7 +5,8 @@ enum Samples {
     static let holding = DaemonStatus(
         fresh: true, installed: true, phase: "holding", sleepDisabled: true, owned: true, power: "AC", battery: 80,
         lidClosed: false, clamshellSleeps: true, displayHeld: true, displayRequested: true,
-        version: DaemonStatus.minimumServiceVersion, thermalPressure: 0, charging: false, celsius: 31, watts: 19,
+        version: DaemonStatus.minimumServiceVersion, thermalPressure: 0, lockOnOpen: true, charging: false, celsius: 31,
+        watts: 19,
         chargerWatts: 94)
 
     static func snapshot(_ edit: (inout MenuSnapshot) -> Void = { _ in }) -> MenuSnapshot {

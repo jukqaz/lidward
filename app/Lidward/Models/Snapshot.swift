@@ -26,8 +26,8 @@ struct MenuSnapshot: Equatable {
     var timerMinutes: Int?
     var idleMinutes = 0
     var idleFloor = 20
-    /// macOS asks for the password as soon as the screen is off; nil if unknown.
-    var locksAtOnce: Bool?
+    /// When macOS asks for the password once the screen is off; nil until read.
+    var screenLock: ScreenLock.Answer?
     var wifi = false
     var login = false
     var notify = true

@@ -32,10 +32,10 @@ struct Preferences {
         nonmutating set { store.set(newValue, forKey: "reconnectWiFi") }
     }
 
-    /// Lidward turned Wi-Fi off and still has to turn it on.
-    var wifiIsOff: Bool {
-        get { store.bool(forKey: "wifiTurnedOff") }
-        nonmutating set { store.set(newValue ? true : nil, forKey: "wifiTurnedOff") }
+    /// When Lidward turned Wi-Fi off, until it is on again.
+    var wifiOffAt: Date? {
+        get { store.object(forKey: "wifiOffAt") as? Date }
+        nonmutating set { store.set(newValue, forKey: "wifiOffAt") }
     }
 
     var notifies: Bool {

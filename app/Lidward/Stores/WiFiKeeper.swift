@@ -20,21 +20,25 @@ final class WiFiKeeper {
         } turn: {
             try CWWiFiClient.shared().interface()?.setPower($0)
         }
-        reset = WiFiReset(radio, mark: ({ preferences.wifiIsOff }, { preferences.wifiIsOff = $0 }))
+        reset = WiFiReset(radio, mark: ({ preferences.wifiOffAt }, { preferences.wifiOffAt = $0 }))
     }
 
     /// Turns on what an earlier run left off.
     func start() { queue.async { self.finish() } }
 
-    /// Before the app ends.
-    func stop() { queue.sync { _ = reset.turnOn() } }
+    /// Before the app ends. If macOS takes too long, the next run does it.
+    func stop() {
+        let done = DispatchGroup()
+        queue.async(group: done) { _ = self.reset.turnOn() }
+        _ = done.wait(timeout: .now() + 5)
+    }
 
     func tick(enabled: Bool, needed: Bool) {
         watch(enabled)
         guard policy.shouldReset(needed: enabled && needed, connected: connected) else { return }
         queue.async {
-            let off = self.reset.turnOff()
-            Self.logger.notice("no connection; Wi-Fi turned off to reconnect: \(off, privacy: .public)")
+            Self.logger.notice("no connection; turning Wi-Fi off and on")
+            self.reset.turnOff()
             self.queue.asyncAfter(deadline: .now() + 3) { self.finish() }
         }
     }
@@ -47,6 +51,8 @@ final class WiFiKeeper {
         guard on != (monitor != nil) else { return }
         monitor?.cancel()
         (monitor, connected) = (on ? NWPathMonitor() : nil, true)
+        // Only a clear “no connection” counts. Restarting a working network
+        // would be worse than waiting.
         monitor?.pathUpdateHandler = { [weak self] in self?.connected = $0.status != .unsatisfied }
         monitor?.start(queue: .main)
     }

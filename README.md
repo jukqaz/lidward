@@ -20,7 +20,7 @@ Click the lighthouse in the menu bar and pick one. It stays that way until you c
 
 **Keep on for** 30 minutes, 1, 2 or 4 hours works on any power source and then goes back to your choice. While Lidward is on, closing the lid doesn't put the Mac to sleep, and the screen doesn't turn off.
 
-If the power goes away on **Auto** with the lid closed, Lidward waits 20 seconds. Nothing happens if it comes back in time; otherwise the Mac goes to sleep.
+If the power goes away on **Auto** with the lid closed, Lidward waits 20 seconds. Nothing happens if it comes back in time; otherwise the Mac goes to sleep. If the power keeps cutting out, the time without it adds up to those 20 seconds.
 
 Lidward pauses, whatever you chose, when:
 
@@ -43,7 +43,7 @@ An external display or another app can also keep a Mac awake. If you chose **Alw
 
 Closing the lid dims the built-in screen to 0%, and opening it brings your brightness back.
 
-When you open a Mac that stayed on while closed, Lidward turns the screen off to lock it. Press any key and macOS asks for your password. This needs macOS to require the password **immediately** (System Settings › Lock Screen); Lidward tells you in its settings if it doesn't. **While closed, the Mac is not locked:** an external display or a remote session still shows your desktop. If you work closed with an external display, opening the lid doesn't lock.
+When you open a Mac that stayed on while closed, Lidward turns the screen off to lock it. Press any key and macOS asks for your password. This needs macOS to require the password **immediately** (System Settings › Lock Screen); Lidward tells you in its settings if it doesn't. The same happens if you work closed with an external display and open the lid. **While closed, the Mac is not locked:** an external display or a remote session still shows your desktop.
 
 The last line of the panel shows the battery, temperature and lid. Click it for more, including power use. The gear opens the settings:
 

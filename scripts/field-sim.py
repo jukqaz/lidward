@@ -194,7 +194,7 @@ def power_cut(s):
     s.start("power=ac lid=closed")
     s.wait("awake on AC", lambda: holding(s, "ac"), 5)
     m = s.mark()
-    for seconds in (1, 8, 14):
+    for seconds in (1, 5, 11):
         s.set("power=battery lid=closed")
         time.sleep(seconds)
         s.set("power=ac lid=closed")
@@ -224,6 +224,15 @@ def lock_on_open(s):
         m = reopen(power)
         s.wait(f"locks, power {power}", lambda: s.has("action", since=m, **lock), 4)
         s.never("only once", lambda: s.count("action", since=m, **lock) > 1, 3)
+    for end in (s.stop, lambda: (s.proc.kill(), s.proc.wait(5))):
+        s.set("power=ac lid=closed")
+        s.wait("closed", lambda: s.status()["lid_closed"] is True, 4)
+        time.sleep(1.5)  # the next sample records it
+        end()
+        m = s.mark()
+        s.start("power=ac lid=open")
+        s.wait("opened while the service restarted", lambda: s.has("action", since=m, **lock), 4)
+        s.never("only once", lambda: s.count("action", since=m, **lock) > 1, 2)
     s.conditions(lock_on_open="maybe")
     s.set("power=ac lid=closed")
     s.wait("unreadable settings", lambda: s.status().get("settings_error") and s.status()["lid_closed"], 4)
@@ -234,6 +243,25 @@ def lock_on_open(s):
     s.wait("turned off", lambda: s.status()["lock_on_open"] is False, 4)
     m = reopen("ac")
     s.never("stays unlocked", lambda: s.has("action", since=m, **lock), 4)
+
+
+def flickering_power(s):
+    """A supply that keeps coming and going uses up the 20 s, also while its reading is missing."""
+    s.start("power=ac lid=closed")
+    s.wait("awake on AC", lambda: holding(s, "ac"), 5)
+    m = s.mark()
+    for _ in range(2):
+        s.set("power=battery lid=closed")
+        s.never("waits", lambda: s.has("action", since=m), 6)
+        s.set("power=ac lid=closed")
+        time.sleep(4)
+    s.set("power=battery lid=closed")
+    s.wait("out again", lambda: s.status()["power"] == "battery", 4)
+    s.set("power=unknown lid=closed")
+    s.wait("lets go without a reading", lambda: s.status()["sleep_disabled"] is False, 12)
+    s.never("sleep needs a confirmed battery", lambda: s.has("action", since=m, **WOULD_SLEEP), 2)
+    s.set("power=battery lid=closed")
+    s.wait("then sleeps", lambda: s.has("action", since=m, **WOULD_SLEEP), 4)
 
 
 def unplug_then_close(s):
@@ -680,7 +708,7 @@ def heat_in_a_bag(s):
 
 
 SCENARIOS = [always_on, timer_on_battery, timer_on_power, change_conditions, closed_limit, heat_in_a_bag,
-             lid_close_unplug, power_cut, lock_on_open, unplug_then_close, legacy_settings, battery_floor, thermal_ac, thermal_battery,
+             lid_close_unplug, power_cut, flickering_power, lock_on_open, unplug_then_close, legacy_settings, battery_floor, thermal_ac, thermal_battery,
              weak_reconnect, thermal_unknown_power, restart_thermal, restart_drain,
              bag_check, bag_after_sleep, conflict, release_retry, foreign_flag, close_during_release,
              restart_during_release, legacy_owner, missing_owner, stale_owner, stale_clear_record,

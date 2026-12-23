@@ -32,8 +32,11 @@ pub const CLOSED_RESET_MS: u64 = 5_000;
 /// lid closed, wait this long before a power cut ends the hold: the sleep
 /// that follows would cut off anyone working remotely.
 pub const POWER_GRACE_MS: u64 = 20_000;
-/// How often to try locking after the lid opens, once per tick.
-pub const LOCK_TRIES: u8 = 3;
+/// Power has to stay this long before a flickering supply earns another wait.
+pub const POWER_STABLE_MS: u64 = 60_000;
+/// How often to try locking after the lid opens, once per tick. The display
+/// may still be waking up at the first try.
+pub const LOCK_TRIES: u8 = 2;
 /// Longer steps between samples are a stall or a sleep, not time spent awake.
 const SAMPLE_MAX_MS: u64 = 10_000;
 
@@ -122,8 +125,11 @@ pub struct Memory {
     /// Since when the lid has been open or power connected.
     pub relief_at: Option<u64>,
     pub limit: bool,
-    /// Since when the power has been out, while the hold waits for it.
+    /// The last sample while the hold waits for the power to come back, and
+    /// the time spent waiting since the power was last stable.
     pub grace_at: Option<u64>,
+    pub grace_ms: u64,
+    pub power_at: Option<u64>,
     /// The lid closed and the Mac stayed awake, so macOS didn't lock it.
     pub closed_awake: bool,
     /// Attempts left to lock the screen. The daemon ends them on success.
@@ -306,15 +312,15 @@ impl Memory {
     }
 
     /// macOS locks a Mac that sleeps with the lid closed. One that was kept
-    /// awake would show its desktop to whoever opens it. With an external
-    /// display the lid means nothing, as in macOS itself. A missing reading
-    /// neither proves nor clears anything.
+    /// awake would show its desktop to whoever opens it. Only a Mac that
+    /// macOS itself keeps awake, as with an external display, is left to
+    /// macOS. A missing reading neither proves nor clears anything.
     fn lock_due(&mut self, i: &Inputs) -> bool {
         match i.lid_closed {
             Some(true) => {
                 // Sleep locks it. Someone may unlock it again remotely.
-                self.closed_awake =
-                    !i.slept && (self.closed_awake || i.clamshell_sleeps != Some(false));
+                self.closed_awake = !i.slept
+                    && (self.closed_awake || self.holding || i.clamshell_sleeps != Some(false));
                 self.lock_tries = 0;
                 false
             }
@@ -330,27 +336,39 @@ impl Memory {
     }
 
     /// Whether a hold on external power waits out a power cut. Heat, a low
-    /// battery and the user's own changes end it at once.
+    /// battery and the user's own changes end it at once. A missing reading
+    /// neither starts nor ends the wait, and its time counts.
     fn waits_for_power(&mut self, i: &Inputs) -> bool {
-        let cut = i.power == Power::Battery
-            && i.lid_closed == Some(true)
+        if i.power == Power::Ac {
+            let since = *self.power_at.get_or_insert(i.now_ms);
+            if i.now_ms.saturating_sub(since) >= POWER_STABLE_MS {
+                self.grace_ms = 0;
+            }
+        } else {
+            self.power_at = None;
+        }
+        let last = self.grace_at.take();
+        let going = last.is_some();
+        let cut = (i.power == Power::Battery || (going && i.power == Power::Unknown))
+            && (i.lid_closed == Some(true) || (going && i.lid_closed.is_none()))
             && !i.slept
             && self.holding
             && self.reason == Some("ac")
-            && i.reasons.on(i.power).is_none()
+            && i.reasons.on(Power::Battery).is_none()
             && i.reasons.on(Power::Ac) == self.reason;
         if !cut {
-            self.grace_at = None;
             return false;
         }
-        let since = *self.grace_at.get_or_insert(i.now_ms);
-        i.now_ms.saturating_sub(since) < POWER_GRACE_MS
+        self.grace_at = Some(i.now_ms);
+        let spent = i.now_ms.saturating_sub(last.unwrap_or(i.now_ms));
+        self.grace_ms = self.grace_ms.saturating_add(spent);
+        self.grace_ms < POWER_GRACE_MS
     }
 
     /// Seconds until a power cut ends the hold, for the status report.
-    pub fn grace_left(&self, now_ms: u64) -> Option<u64> {
-        let spent = now_ms.saturating_sub(self.grace_at.filter(|_| self.holding)?);
-        Some(POWER_GRACE_MS.saturating_sub(spent).div_ceil(1000))
+    pub fn grace_left(&self) -> Option<u64> {
+        self.grace_at.filter(|_| self.holding)?;
+        Some(POWER_GRACE_MS.saturating_sub(self.grace_ms).div_ceil(1000))
     }
 
     fn missing_reading(&mut self) {
@@ -471,9 +489,12 @@ pub fn step(m: &mut Memory, i: &Inputs) -> Step {
     } else {
         m.power_gap = None;
     }
+    let waited = m.grace_at.is_some();
+    let grace = m.waits_for_power(i);
     if i.power == Power::Unknown && !m.hot && !m.low {
-        // Cooling before a clear succeeds must not strand our flag.
-        if m.releasing() {
+        // Cooling before a clear succeeds must not strand our flag. Power
+        // that was last seen gone stays gone.
+        if m.releasing() || (waited && !grace) {
             release(m, i, &mut s);
             return s;
         }
@@ -503,8 +524,7 @@ pub fn step(m: &mut Memory, i: &Inputs) -> Step {
     } else {
         None
     };
-    let waited = m.grace_at.is_some();
-    let grace = stopped.is_none() && m.waits_for_power(i);
+    let grace = grace && stopped.is_none();
     if grace && !waited {
         s.events.push(Event::PowerGrace);
     }
@@ -1563,21 +1583,79 @@ mod tests {
                 assert_eq!(s.actions, [], "{t}s");
                 assert_eq!((s.phase, s.display_hold), (Phase::Holding, Some(true)));
                 assert_eq!(s.events.contains(&Event::PowerGrace), t == 1);
-                assert_eq!(m.grace_left(t * 1000), Some(OUT + 1 - t));
+                assert_eq!(m.grace_left(), Some(OUT + 1 - t));
             }
             // Back in time: nothing slept, so nothing needs waking either.
             let mut kept = m.clone();
             let s = step(&mut kept, &inp(cut + 1, Power::Ac, true, true));
             assert_eq!((s.actions, kept.grace_at), (vec![], None));
-            assert_eq!(kept.grace_left((cut + 1) * 1000), None);
-            // The next cut waits just as long again.
+            assert_eq!(kept.grace_left(), None);
+            // After a minute on power the next cut waits just as long again.
+            let back = cut + 1 + POWER_STABLE_MS / 1000;
+            step(&mut kept, &inp(back, Power::Ac, true, true));
             for t in 1..=OUT {
-                let s = step(&mut kept, &inp(cut + 1 + t, Power::Battery, true, true));
+                let s = step(&mut kept, &inp(back + t, Power::Battery, true, true));
                 assert_eq!(s.actions, []);
             }
             let s = release_with_ack(&mut m, &inp(OUT + 1, Power::Battery, true, true));
             assert_eq!(s.actions.last(), Some(&Action::SleepNow));
-            assert_eq!((m.grace_at, m.grace_left(99_000)), (None, None));
+            assert_eq!((m.grace_at, m.grace_left()), (None, None));
+        }
+    }
+
+    #[test]
+    fn a_flickering_supply_uses_up_the_wait() {
+        let mut m = owned();
+        let mut out = 0;
+        for t in 0..200 {
+            // Off for 19 s, on for 6 s, again and again.
+            let power = if t % 25 < 6 {
+                Power::Ac
+            } else {
+                Power::Battery
+            };
+            let s = step(&mut m, &inp(t, power, true, true));
+            out += u64::from(power == Power::Battery);
+            if s.actions.contains(&Action::SetSleepDisabled(false)) {
+                break;
+            }
+        }
+        assert!((OUT..=OUT + 3).contains(&out), "{out}");
+    }
+
+    #[test]
+    fn missing_readings_never_extend_the_wait() {
+        for (power, lid) in [
+            (Power::Unknown, Some(true)),
+            (Power::Unknown, None),
+            (Power::Battery, None),
+        ] {
+            let mut m = owned();
+            step(&mut m, &inp(0, Power::Ac, true, true));
+            step(&mut m, &inp(1, Power::Battery, true, true));
+            for t in 2..=OUT + 1 {
+                let mut i = inp(t, power, true, true);
+                i.lid_closed = lid;
+                let released = step(&mut m, &i)
+                    .actions
+                    .contains(&Action::SetSleepDisabled(false));
+                assert_eq!(released, t == OUT + 1, "{power:?} {lid:?} {t}");
+            }
+            // Power that is back in between keeps the hold.
+            let mut m = owned();
+            step(&mut m, &inp(0, Power::Ac, true, true));
+            step(&mut m, &inp(1, Power::Battery, true, true));
+            step(&mut m, &inp(2, Power::Unknown, true, true));
+            assert_eq!(step(&mut m, &inp(3, Power::Ac, true, true)).actions, []);
+        }
+        // Without a confirmed cut, unknown power keeps the hold as before.
+        let mut m = owned();
+        step(&mut m, &inp(0, Power::Ac, true, true));
+        for t in 1..200 {
+            assert_eq!(
+                step(&mut m, &inp(t, Power::Unknown, true, true)).actions,
+                []
+            );
         }
     }
 
@@ -1657,6 +1735,21 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_hold_also_locks_when_macos_would_ignore_the_lid() {
+        // An external display, or another app that changed the lid policy.
+        let mut m = Memory::default();
+        for t in 0..2 {
+            let mut i = inp(t, Power::Ac, true, true);
+            i.lock_on_open = true;
+            i.clamshell_sleeps = Some(false);
+            step(&mut m, &i);
+        }
+        let mut i = inp(2, Power::Ac, false, true);
+        i.lock_on_open = true;
+        assert!(step(&mut m, &i).actions.contains(&Action::LockScreen));
     }
 
     #[test]

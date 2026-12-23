@@ -30,7 +30,8 @@ struct DaemonStatus: Equatable {
     var floor = 20
     /// How long a closed Mac may stay on with battery power.
     var closedHours = 4
-    var lockOnOpen = true
+    /// Services before 0.9 don’t report it and don’t lock.
+    var lockOnOpen = false
     /// Until a closed Mac sleeps after its power went away.
     var graceSeconds: Int?
     var charging: Bool?
@@ -99,7 +100,7 @@ struct DaemonStatus: Equatable {
         s.until = (o["mode_until"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) }
         if let value = o["battery_floor"] as? Int, (10...50).contains(value) { s.floor = value }
         if let value = o["closed_hours"] as? Int, (1...12).contains(value) { s.closedHours = value }
-        s.lockOnOpen = o["lock_on_open"] as? Bool ?? true
+        s.lockOnOpen = o["lock_on_open"] as? Bool ?? false
         s.graceSeconds = o["grace_remaining_s"] as? Int
         let readings = o["readings"] as? [String: Any] ?? [:]
         s.charging = readings["charging"] as? Bool

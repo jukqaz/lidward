@@ -1,3 +1,5 @@
+import Foundation
+
 /// When Wi-Fi may be turned off and on once. Sleeping doesn't count.
 struct WiFiPolicy {
     static let patience = Duration.seconds(180)
@@ -20,35 +22,37 @@ struct WiFiPolicy {
 }
 
 /// Turns Wi-Fi off and on. A mark that outlives the app is set first and goes
-/// only once Wi-Fi is on again, so that nothing can leave it off.
+/// only once Wi-Fi is on again, so that a crash in between can’t leave it off.
 final class WiFiReset {
     struct Radio {
         var isOn: () -> Bool?
         var turn: (Bool) throws -> Void
     }
 
+    /// After that, Wi-Fi that is off was more likely turned off by the user.
+    static let markLasts: TimeInterval = 3600
+
     private let radio: Radio
-    private let mark: (get: () -> Bool, set: (Bool) -> Void)
+    private let mark: (get: () -> Date?, set: (Date?) -> Void)
 
-    init(_ radio: Radio, mark: (get: () -> Bool, set: (Bool) -> Void)) { (self.radio, self.mark) = (radio, mark) }
+    init(_ radio: Radio, mark: (get: () -> Date?, set: (Date?) -> Void)) { (self.radio, self.mark) = (radio, mark) }
 
-    /// Whether Wi-Fi is off now and has to be turned on. Wi-Fi that somebody
-    /// else turned off stays off.
-    func turnOff() -> Bool {
-        guard !mark.get(), radio.isOn() == true else { return mark.get() }
-        mark.set(true)
-        do { try radio.turn(false) } catch {
-            // macOS can require an administrator for this.
-            if radio.isOn() == true { mark.set(false) }
-        }
-        return mark.get()
+    /// Wi-Fi that somebody else turned off stays off. An error doesn’t prove
+    /// that nothing happened, so turnOn follows in any case.
+    func turnOff() {
+        guard radio.isOn() == true else { return }
+        mark.set(Date())
+        try? radio.turn(false)
     }
 
     /// Whether nothing is left to turn on.
-    func turnOn() -> Bool {
-        guard mark.get() else { return true }
-        try? radio.turn(true)
-        if radio.isOn() == true { mark.set(false) }
-        return !mark.get()
+    func turnOn(now: Date = Date()) -> Bool {
+        guard let since = mark.get() else { return true }
+        if abs(now.timeIntervalSince(since)) < Self.markLasts {
+            try? radio.turn(true)
+            guard radio.isOn() == true else { return false }
+        }
+        mark.set(nil)
+        return true
     }
 }

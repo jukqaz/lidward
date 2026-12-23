@@ -284,6 +284,9 @@ pub struct Protection {
     pub sampled_ms: u64,
     /// Time spent awake on battery with the lid closed.
     pub closed_ms: u64,
+    /// The lid closed on a Mac that stayed awake: lock it when it opens, even
+    /// if the service restarts in between.
+    pub closed_awake: bool,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone, Debug)]

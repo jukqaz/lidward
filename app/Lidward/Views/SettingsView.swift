@@ -138,12 +138,16 @@ struct SettingsView: View {
                 note: tr("덮은 동안 켜져 있던 Mac을 열면 암호를 묻습니다.", "Asks for the password if the Mac stayed on while closed.")
             )
             .disabled(!state.canChoose)
-            if state.status.lockOnOpen, state.locksAtOnce == false {
+            if state.status.lockOnOpen, let answer = state.screenLock, answer != .atOnce {
                 LabeledContent {
                     Button(tr("설정 열기…", "Open Settings…")) { model.perform(.lockSettings) }
                 } label: {
-                    Text(tr("지금은 암호를 바로 묻지 않습니다", "Your Mac doesn’t ask right away"))
-                        .foregroundStyle(Palette.alert)
+                    Text(
+                        answer == .later
+                            ? tr("지금은 암호를 바로 묻지 않습니다", "Your Mac doesn’t ask right away")
+                            : tr("암호를 바로 묻는지 확인하지 못했습니다", "Couldn’t check if your Mac asks right away")
+                    )
+                    .foregroundStyle(Palette.alert)
                     Text(tr("macOS 잠금 화면 설정에서 ‘즉시’를 고르세요.", "Choose “Immediately” in Lock Screen settings."))
                 }
             }

@@ -349,11 +349,12 @@ enum PanelTests {
             return stand.sweep(from: NSPoint(x: edge, y: 20 + rows * 48), to: NSPoint(x: edge, y: 2), step: 9)
         }
         let secure =
-            lid(2) == [.lockOnOpen(false), .wifi] && lid(2) { $0.locksAtOnce = true } == [.lockOnOpen(false), .wifi]
-            && lid(3) { $0.locksAtOnce = false } == [.lockOnOpen(false), .lockSettings, .wifi]
-            && lid(2) { ($0.locksAtOnce, $0.status.lockOnOpen) = (false, false) } == [.lockOnOpen(true), .wifi]
+            lid(2) == [.lockOnOpen(false), .wifi] && lid(2) { $0.screenLock = .atOnce } == [.lockOnOpen(false), .wifi]
+            && lid(3) { $0.screenLock = .later } == [.lockOnOpen(false), .lockSettings, .wifi]
+            && lid(3) { $0.screenLock = .unknown } == [.lockOnOpen(false), .lockSettings, .wifi]
+            && lid(2) { ($0.screenLock, $0.status.lockOnOpen) = (.later, false) } == [.lockOnOpen(true), .wifi]
             && lid(2) { $0.status.version = nil } == [.wifi]
-        check("lid", secure, "잠금·Wi-Fi 스위치 · macOS가 암호를 바로 묻지 않을 때만 안내")
+        check("lid", secure, "잠금·Wi-Fi 스위치 · macOS가 암호를 바로 묻지 않거나 모를 때 안내")
 
         let event = LogEvent(date: .now, kind: .on, title: "켜짐")
         let stand = Stand { SettingsView(pane: .status, model: $0) }
