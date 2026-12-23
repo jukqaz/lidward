@@ -4,10 +4,9 @@ import SwiftUI
 final class AppState: ObservableObject {
     @Published var state = MenuSnapshot()
     var perform: (MenuCommand) -> Void = { _ in }
-    var pickApps: () -> [String] = Dialogs.pickApps
 }
 
-/// Only what people need every day: the state, on by hand, and off.
+/// Only what people need every day: the state, a switch and for how long.
 /// Everything else is in the settings window.
 struct PanelView: View {
     static let width: CGFloat = 344
@@ -15,9 +14,11 @@ struct PanelView: View {
     static let padding: CGFloat = 13
     static let radius: CGFloat = 26
     /// The height of the last row.
-    static let line: CGFloat = 16
-    static let button: CGFloat = 36
-    static let gap: CGFloat = 8
+    static let line: CGFloat = 24
+    /// The height of the row with the time.
+    static let row: CGFloat = 28
+    /// Keeps small text readable in front of the evening sky.
+    private static let shade = 0.28
 
     @ObservedObject var model: AppState
     @Environment(\.accessibilityReduceMotion) private var still
@@ -49,8 +50,8 @@ struct PanelView: View {
     }
 
     static let settings = { tr("설정", "Settings") }
-    static let manual = { tr("수동", "Manual") }
-    static let off = { tr("해제", "Off") }
+    static let keep = { tr("절전 방지", "Keep Awake") }
+    static let howLong = { tr("켜 둘 시간", "Stay on") }
     private var gear: String {
         state.updateFound ? tr("설정 · 새 버전 있음", "Settings · New version") : Self.settings()
     }
@@ -58,6 +59,7 @@ struct PanelView: View {
     // The panel tests measure text with these same fonts.
     static let title = NSFont.systemFont(ofSize: 17, weight: .bold)
     static let note = NSFont.systemFont(ofSize: 12)
+    static let text = NSFont.systemFont(ofSize: 13)
     static let label = NSFont.systemFont(ofSize: 13, weight: .semibold)
 
     /// The control layer: one sheet of glass, nothing glass on it.
@@ -65,15 +67,18 @@ struct PanelView: View {
         VStack(spacing: Self.padding) {
             header
             if state.serviceStep == nil {
-                buttons
+                time
                 Divider()
                 vitals
             }
         }
         .padding(Self.padding)
-        .glassEffect(.regular, in: .rect(cornerRadius: Self.radius - Self.margin, style: .continuous))
+        .background(.black.opacity(Self.shade), in: slab)
+        .glassEffect(.regular, in: slab)
         .padding(Self.margin)
     }
+
+    private var slab: some Shape { .rect(cornerRadius: Self.radius - Self.margin, style: .continuous) }
 
     private var header: some View {
         HStack(spacing: 10) {
@@ -98,71 +103,47 @@ struct PanelView: View {
                     Text(step.title).foregroundStyle(.black)
                 }
                 .buttonStyle(.borderedProminent).controlSize(.large).tint(Palette.sun).disabled(!step.enabled)
+            } else {
+                Toggle(
+                    Self.keep(),
+                    isOn: Binding(get: { state.isOn }, set: { model.perform($0 ? .on(state.span) : .off) })
+                )
+                .labelsHidden().toggleStyle(.switch).controlSize(.large).tint(Palette.sun)
+                .disabled(!state.canChoose)
+                .help(state.isOn ? tr("끄기", "Turn off") : tr("켜기", "Turn on"))
             }
         }
         .frame(height: 40)
     }
 
-    /// Neither is lit while a trigger keeps it on; the line above names it.
-    private var buttons: some View {
-        HStack(spacing: Self.gap) {
-            HStack(spacing: 0) {
-                let help = Self.help(state.time, then: state.status.next)
-                Button {
-                    model.perform(.manual(state.time))
-                } label: {
-                    Text(Self.manual()).font(Font(Self.label)).fixedSize()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
+    /// Picking a time turns it on at once.
+    private var time: some View {
+        HStack {
+            Text(Self.howLong()).font(Font(Self.text)).accessibilityHidden(true)
+            Spacer(minLength: 0)
+            Menu {
+                ForEach(state.spans, id: \.self) { span in
+                    if span == .minutes(0) { Divider() }
+                    Toggle(
+                        span.title, isOn: Binding(get: { span == state.span }, set: { _ in model.perform(.on(span)) }))
+                    if span == .power { Divider() }
                 }
-                .buttonStyle(Press())
-                .help(help).accessibilityLabel("\(Self.manual()), \(help)")
-                .accessibilityAddTraits(state.manual ? .isSelected : [])
-                Rectangle().fill(.primary.opacity(0.2)).frame(width: 1, height: 16)
-                time
-            }
-            .foregroundStyle(state.manual ? .black : .primary)
-            .environment(\.colorScheme, state.manual ? .light : .dark)
-            .frame(maxWidth: .infinity).frame(height: Self.button)
-            .background(Capsule().fill(state.manual ? Palette.sun : .white.opacity(0.1)))
-            .clipShape(Capsule())
-            Button {
-                model.perform(.off)
             } label: {
-                Text(Self.off()).font(Font(Self.label)).fixedSize()
-                    .foregroundStyle(state.off ? .black : .primary)
-                    .frame(maxWidth: .infinity).frame(height: Self.button)
-                    .background(Capsule().fill(state.off ? Palette.plain : .white.opacity(0.1)))
-                    .contentShape(Capsule()).contentShape(.focusEffect, Capsule())
+                HStack(spacing: 5) {
+                    Text(state.span.title).font(Font(Self.label)).fixedSize()
+                    Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .bold))
+                }
+                .padding(.horizontal, 12).frame(height: Self.row)
+                .background(Capsule().fill(.white.opacity(0.14))).contentShape(Capsule())
+                .contentShape(.focusEffect, Capsule())
             }
-            .buttonStyle(Press())
-            .help(Self.offHelp())
-            .accessibilityAddTraits(state.off ? .isSelected : [])
+            .menuStyle(.button).buttonStyle(Press()).menuIndicator(.hidden).fixedSize()
+            .accessibilityLabel(Self.howLong()).accessibilityValue(state.span.title)
         }
+        .frame(height: Self.row)
         .disabled(!state.canChoose)
         .opacity(state.canChoose ? 1 : 0.45)
     }
-
-    /// Picking a time turns it on at once.
-    private var time: some View {
-        Menu {
-            ForEach(Options.times, id: \.self) { minutes in
-                if minutes == 0 { Divider() }
-                Toggle(
-                    MenuSnapshot.timeTitle(minutes),
-                    isOn: Binding(get: { minutes == state.time }, set: { _ in model.perform(.manual(minutes)) }))
-            }
-        } label: {
-            HStack(spacing: 4) {
-                Text(MenuSnapshot.timeTitle(state.time)).font(Font(Self.note)).fixedSize()
-                Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
-            }
-            .padding(.horizontal, Self.inset).frame(maxHeight: .infinity).contentShape(Rectangle())
-        }
-        .menuStyle(.button).buttonStyle(Press()).menuIndicator(.hidden)
-        .help(tr("시간 고르기", "Choose how long"))
-        .accessibilityLabel(tr("시간", "Time")).accessibilityValue(MenuSnapshot.timeTitle(state.time))
-    }
-    static let inset: CGFloat = 12
 
     /// One line about the Mac itself. The settings window says more.
     private var vitals: some View {
@@ -190,13 +171,6 @@ struct PanelView: View {
         .buttonStyle(Press())
         .help(state.status.vitals.map { "\($0.title) \($0.full)" }.joined(separator: "\n"))
     }
-
-    static func help(_ minutes: Int, then next: String) -> String {
-        if minutes == 0 { return tr("해제할 때까지 켜기", "On until you turn it off") }
-        let time = MenuSnapshot.timeTitle(minutes)
-        return tr("\(time) 동안 켜기 · 끝나면 \(next)", "On for \(time), then \(next)")
-    }
-    static let offHelp = { tr("지금 끄기 · 트리거가 다시 걸리면 켜짐", "Turn off until the next trigger") }
 
     private struct Press: ButtonStyle {
         @Environment(\.isEnabled) private var enabled

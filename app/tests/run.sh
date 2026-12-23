@@ -19,7 +19,7 @@ if [ "${1-}" = --panel ]; then
   swiftc $flags -typecheck $sources tools/make-icon.swift &
   pids=$!
   swiftc -j 8 $flags $sources tests/panel/*.swift -o "$out/panel"
-  for part in looks panel general triggers screen safety window ${1:+pictures}; do
+  for part in looks panel general awake safety window ${1:+pictures}; do
     "$out/panel" $part "$@" &
     pids="$pids $!"
   done
@@ -38,7 +38,7 @@ if [ -n "$outside" ]; then
   exit 1
 fi
 echo "PASS  unsafe code only in Brightness.swift and FileSwap.swift"
-status="Lidward/Models/DaemonStatus.swift Lidward/Models/Reading.swift Lidward/Models/StatusText.swift Lidward/Models/Choice.swift Lidward/Models/Trigger.swift"
+status="Lidward/Models/DaemonStatus.swift Lidward/Models/Reading.swift Lidward/Models/StatusText.swift Lidward/Models/Choice.swift Lidward/Models/Options.swift"
 # The builds don't depend on each other.
 pids=
 build() {
@@ -50,9 +50,8 @@ build() {
 build brightness-policy Lidward/Services/BrightnessPolicy.swift tests/brightness-policy/main.swift
 build brightness-session Lidward/Services/BrightnessPolicy.swift Lidward/Services/BrightnessSession.swift \
   $status Lidward/Services/LidwardCLI.swift Lidward/Support/Language.swift tests/brightness-session/main.swift
-build status $status Lidward/Models/LogEvent.swift Lidward/Models/Options.swift Lidward/Models/Notice.swift \
-  Lidward/Support/Preferences.swift Lidward/Stores/TriggerWatcher.swift Lidward/Services/LidwardCLI.swift \
-  Lidward/Services/ScreenLock.swift \
+build status $status Lidward/Models/LogEvent.swift Lidward/Models/Notice.swift \
+  Lidward/Support/Preferences.swift Lidward/Services/LidwardCLI.swift Lidward/Services/ScreenLock.swift \
   Lidward/Support/Language.swift tests/status/main.swift
 build wifi Lidward/Services/WiFi.swift tests/wifi/main.swift
 build updates Lidward/Services/LidwardCLI.swift Lidward/Services/AppUpdate.swift Lidward/Services/FileSwap.swift \

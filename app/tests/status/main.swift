@@ -243,10 +243,8 @@ report["grace_remaining_s"] = 12
 report["power_muted"] = true
 report["closed_min"] = 30
 var saved: [String: Any] = [
-    "until": 1_800_000_000, "off_at": 7, "unlimited": true, "on_power": true, "others": true,
-    "met_until": 4_000_000_000, "linger_s": 300, "display": false, "lock_on_open": true, "lock_after_s": 60,
-    "heat_warm": "notify", "heat_hot": "stop", "heat_early": false, "heat_after_s": 15, "battery_floor": 35,
-    "closed_hours": 0,
+    "until": 1_800_000_000, "off_at": 7, "unlimited": true, "on_power": true, "awake_closed": false,
+    "display": false, "lock_on_open": true, "heat_stop": 1, "battery_floor": 35, "closed_hours": 0,
 ]
 report["conditions"] = saved
 report["readings"] = ["charging": true, "minutes": NSNull(), "celsius": 31, "watts": 19, "charger_watts": 94]
@@ -256,24 +254,22 @@ check(
     chosen.charging == true && chosen.minutes == nil && chosen.celsius == 31 && chosen.watts == 19
         && chosen.chargerWatts == 94)
 let everything = Choice(
-    until: Date(timeIntervalSince1970: 1_800_000_000), unlimited: true, onPower: true, others: true, linger: 300,
-    display: false, lockOnOpen: true, lockAfter: 60, heatWarm: .notify, heatHot: .stop,
-    heatEarly: false, heatAfter: 15, floor: 35, closedHours: 0)
-check("read every option", chosen.choice == everything && chosen.met)
+    until: Date(timeIntervalSince1970: 1_800_000_000), unlimited: true, onPower: true, awakeClosed: false,
+    lockOnOpen: true, display: false, heat: .warm, floor: 35, closedHours: 0)
+check("read every option", chosen.choice == everything)
 check(
     "read the state behind it",
     chosen.reason == "timer" && chosen.heatNotice && chosen.graceSeconds == 12 && chosen.powerMuted
-        && chosen.offAt == 7 && chosen.closedMinutes == 30
-        && chosen.clamshellSleeps == false)
+        && chosen.closedMinutes == 30 && chosen.clamshellSleeps == false)
 report["readings"] = "?"
 report["grace_remaining_s"] = NSNull()
 check("measurements may be missing", try loadReport().celsius == nil && loadReport().graceSeconds == nil)
 saved = [
-    "until": NSNull(), "met_until": 1, "linger_s": 9999, "lock_after_s": -1, "heat_warm": "saver", "heat_hot": 3,
-    "heat_after_s": 0, "battery_floor": 5, "closed_hours": 13, "others": "yes", "on_power": NSNull(),
+    "until": NSNull(), "heat_stop": 4, "battery_floor": 5, "closed_hours": 13, "awake_closed": "no",
+    "on_power": NSNull(),
 ]
 report["conditions"] = saved
-check("unknown values read as the defaults", try loadReport().choice == Choice() && !loadReport().met)
+check("unknown values read as the defaults", try loadReport().choice == Choice())
 report.removeValue(forKey: "conditions")
 check("an older service has no options", try loadReport().choice == Choice())
 check("invalid battery percentage is hidden", try loadReport().battery == nil)
@@ -302,22 +298,26 @@ report.removeValue(forKey: "discharging")
 check("unknown discharge state cannot authorize an update", try !(loadReport().updateWaitReason == nil))
 try FileManager.default.removeItem(at: settingsFile)
 
-// Triggers and by hand, by supply.
-/// Plugged in or not, the app’s triggers met or not.
+// By power and by hand, on each supply.
 func wanted(_ choice: Choice, muted: Bool = false) -> [Bool] {
-    [("AC", true), ("AC", false), ("battery", true), ("battery", false)].map { power, met in
-        status { ($0.choice, $0.power, $0.met, $0.powerMuted) = (choice, power, met, muted) }.wanted
+    ["AC", "battery", "?"].map { power in
+        status { ($0.choice, $0.power, $0.powerMuted) = (choice, power, muted) }.wanted
     }
 }
-check("no trigger", wanted(Choice()) == [false, false, false, false])
-check("power", wanted(Choice(onPower: true)) == [true, true, false, false])
-check("one of the app’s", wanted(Choice(others: true)) == [true, false, true, false])
-check("any of them", wanted(Choice(onPower: true, others: true)) == [true, true, true, false])
-check("power waits after off", wanted(Choice(onPower: true, others: true), muted: true) == [true, false, true, false])
+check("nothing chosen", wanted(Choice()) == [false, false, false])
+check("power", wanted(Choice(onPower: true)) == [true, false, true])
+check("power waits after off", wanted(Choice(onPower: true), muted: true) == [false, false, false])
 check(
-    "by hand it needs no trigger, and none can end it",
+    "by hand it needs no power",
     [Choice(until: Date(timeIntervalSinceNow: 60)), Choice(unlimited: true)].allSatisfy {
-        $0.manual && wanted($0) == [true, true, true, true] && wanted($0, muted: true) == [true, true, true, true]
+        $0.manual && wanted($0) == [true, true, true] && wanted($0, muted: true) == [true, true, true]
+    })
+check("a short power cut is not the end", status { ($0.power, $0.graceSeconds) = ("battery", 12) }.wanted)
+check(
+    "closing the lid ends it only if chosen",
+    [(true, true, true), (false, true, false), (false, false, true)].allSatisfy { stays, clamshell, expected in
+        status { ($0.choice.awakeClosed, $0.lidClosed, $0.clamshellSleeps) = (stays, true, clamshell) }.keepsAwake
+            == expected
     })
 var draining = status {
     $0.choice.unlimited = true
@@ -394,6 +394,10 @@ check("give up after five seconds", waiting.shown(over: ready, now: start.advanc
 waiting.set(next, now: start)
 _ = waiting.shown(over: confirmed, now: start)
 check("a confirmed choice stops overriding", waiting.shown(over: ready, now: start).choice.onPower)
+waiting.set(ready.choice, muted: true, now: start)
+check("off shows at once, too", !waiting.shown(over: ready, now: start).wanted)
+_ = waiting.shown(over: status { $0.powerMuted = true }, now: start)
+check("until the service agrees", waiting.shown(over: ready, now: start).wanted)
 next.until = now
 var close = next
 close.until = now.addingTimeInterval(9)
@@ -413,86 +417,19 @@ most.until = nil
 check(
     "every option",
     most.arguments(from: Choice()).joined(separator: " ")
-        == "--for forever --on-power on --others on --linger 300s --display off"
-        + " --lock-on-open on --lock-after 60s --heat-warm notify --heat-hot stop --heat-early off --heat-after 15"
+        == "--for forever --on-power on --awake-closed off --lock-on-open on --display off --heat-stop 1"
         + " --floor 35 --closed-hours 0")
 check(
     "switched off again",
-    Choice().arguments(from: Choice(onPower: true, linger: 60, lockAfter: 60, heatHot: .stop))
-        == ["--on-power", "off", "--linger", "off", "--lock-after", "off", "--heat-hot", "none"])
-
-// What only the app can see.
-func meets(_ trigger: Trigger, _ change: (inout Surroundings) -> Void = { _ in }) -> Bool {
-    var s = Surroundings(running: ["a", "b"], inFront: "b", weekday: 2, minute: 600)
-    change(&s)
-    var t = trigger
-    t.on = false
-    let off = s.meet(t)
-    t.on = true
-    return s.meet(t) && !off
-}
-check("without a condition it is never met", !meets(Trigger()) && !Trigger(on: true).active)
-check("presets are off", Trigger.presets.allSatisfy { !$0.on && !$0.conditions.isEmpty } && !Options().watches)
-check("one that is on needs the app", Options(triggers: [Trigger(on: true, display: true)]).watches)
-check("an app is open", meets(Trigger(apps: ["a", "z"])) && !meets(Trigger(apps: ["z"])))
-check("an app is in front", meets(Trigger(apps: ["b"], inFront: true)) && !meets(Trigger(apps: ["a"], inFront: true)))
-check("a display", !meets(Trigger(display: true)) && meets(Trigger(display: true)) { $0.externalDisplay = true })
-check("power", !meets(Trigger(power: true)) && meets(Trigger(power: true)) { $0.plugged = true })
-func at(_ hours: Trigger.Hours, _ times: [(Int, Int)]) -> [Bool] {
-    times.map { day, minute in meets(Trigger(hours: hours)) { ($0.weekday, $0.minute) = (day, minute) } }
-}
+    Choice().arguments(from: Choice(onPower: true, awakeClosed: false, heat: .hot))
+        == ["--on-power", "off", "--awake-closed", "on", "--heat-stop", "3"])
 check(
-    "working hours",
-    at(.init(), [(2, 539), (2, 540), (6, 1079), (6, 1080), (7, 600), (1, 600)])
-        == [false, true, true, false, false, false])
-check(
-    "past midnight belongs to the day before",
-    at(
-        .init(days: [6, 7], from: 22 * 60, to: 6 * 60),
-        [(6, 1319), (6, 1320), (7, 0), (7, 359), (7, 360), (1, 100), (6, 100), (2, 100)])
-        == [false, true, true, true, false, true, false, false])
-check(
-    "the same start and end is all day",
-    at(.init(days: [2], from: 0, to: 0), [(2, 0), (2, 1439), (3, 0)]) == [
-        true, true, false,
-    ])
-check("hours without a day are never met", at(.init(days: []), [(2, 600)]) == [false])
-let work = Trigger(power: true, hours: .init())
-check(
-    "all of its conditions",
-    !meets(work) && meets(work) { $0.plugged = true } && !meets(work) { ($0.plugged, $0.minute) = (true, 0) })
-var renamed = Trigger(id: "a", name: "A", on: true, display: true)
-renamed.name = "B"
-check(
-    "a new name is the same trigger, another condition isn’t",
-    renamed.meets(as: Trigger(id: "a", name: "A", display: true)) && !renamed.meets(as: Trigger(id: "a", power: true)))
-
-/// The seconds at which something is reported, when the service agrees after one.
-func reports(_ met: (Int) -> Bool, accepted: Bool = true, failing: Range<Int> = 0..<0) -> [String] {
-    var (lease, known) = (Lease(), false)
-    return (0..<200).compactMap { t in
-        let now = start.advanced(by: .seconds(t))
-        guard let answer = lease.next(met: met(t), known: known, now: now) else { return nil }
-        if failing.contains(t) {
-            lease.failed(now: now)
-        } else if accepted {
-            known = answer == Lease.met
-        }
-        return "\(t):\(answer[1])"
-    }
-}
-check("nothing to report", reports { _ in false }.isEmpty)
-check("renew while it lasts", reports { _ in true } == ["0:120", "60:120", "120:120", "180:120"])
-check("say at once when it ends", reports { $0 < 70 } == ["0:120", "60:120", "70:0"])
-check(
-    "a refusal isn’t repeated every second",
-    reports({ _ in true }, accepted: false).prefix(3) == ["0:120", "10:120", "20:120"])
-check(
-    "a failed end is tried again",
-    reports({ $0 < 5 }, failing: 5..<20) == ["0:120", "5:0", "15:0", "25:0"])
-check(
-    "a failed renewal is tried again before the answer runs out",
-    reports({ _ in true }, failing: 60..<75) == ["0:120", "60:120", "70:120", "80:120", "140:120"])
+    "one menu for the lid",
+    LidAction.allCases.allSatisfy {
+        var c = Choice()
+        c.lid = $0
+        return c.lid == $0 && c.awakeClosed == ($0 != .sleep)
+    })
 
 // Notifications.
 func told(_ options: Options, _ states: DaemonStatus..., after: Double = 0) -> [Notice.Kind] {
@@ -501,7 +438,7 @@ func told(_ options: Options, _ states: DaemonStatus..., after: Double = 0) -> [
         notices.next(s, options, now: now.addingTimeInterval(Double(i) * after)).map(\.kind)
     }
 }
-let every = Options(notifyPause: true, notifyEnd: true, notifyChange: true)
+let every = Options(notices: .all)
 let dark = status {
     ($0.phase, $0.sleepDisabled, $0.owned) = ("released", false, false)
     ($0.displayHeld, $0.displayRequested, $0.choice.onPower) = (false, false, false)
@@ -513,15 +450,48 @@ let hot = status {
 check("nothing chosen, nothing said", told(Options(), ready, dark, ready, hot).isEmpty)
 check("the first report is not news", told(every, hot).isEmpty)
 check("on and off", told(every, ready, dark, dark, ready) == [.state, .state])
-check("a pause", told(Options(notifyPause: true), ready, dark, ready, hot, hot) == [.state])
+check("a pause", told(Options(notices: .important), ready, dark, ready, hot, hot) == [.state])
 let warmer = status { $0.heatNotice = true }
-check("heat, once", told(Options(), ready, warmer, warmer) == [.heat])
+check("heat, once", told(Options(notices: .important), ready, warmer, warmer) == [.heat])
+check("nor heat, if nothing is wanted", told(Options(), ready, warmer).isEmpty)
 let ending = status { $0.choice.until = now.addingTimeInterval(320) }
 check("five minutes before the end", told(every, ending, ending, ending, ending, after: 10) == [.ending])
 let short = status { $0.choice.until = now.addingTimeInterval(240) }
 check("nor when it is close at the first report", told(every, short, short, after: 1).isEmpty)
 check("not for five minutes just chosen", told(every, ready, short, short, after: 1).isEmpty)
 check("a silent service is not a change", told(every, ready, status { $0.fresh = false }, ready).isEmpty)
+let endless = status { $0.choice.unlimited = true }
+check(
+    "after 8 hours without an end, once",
+    told(Options(notices: .important), endless, endless, endless, endless, after: 5 * 3600) == [.long]
+        && told(Options(notices: .important), endless, ready, endless, after: 5 * 3600).isEmpty)
+check(
+    "what follows a timer",
+    Ending.allCases.map(dark.next) == ["꺼짐", "화면 꺼짐", "절전"] && ready.next(.sleep) == "자동"
+        && status { ($0.lidClosed, $0.choice.onPower) = (true, false) }.next(.nothing) == "절전")
+
+// The end of a chosen time.
+let timing = status { ($0.choice.until, $0.choice.onPower) = (now.addingTimeInterval(60), false) }
+/// Whether the time ran out by itself, for reports at these seconds.
+func ranOut(_ reports: (Double, DaemonStatus)...) -> Int {
+    var up = TimeUp()
+    return reports.filter { up.happened($0.1, now: now.addingTimeInterval($0.0)) }.count
+}
+check("the time is up, once", ranOut((0, timing), (61, dark), (62, dark)) == 1)
+check("the release is reported later", ranOut((0, timing), (60, status { $0.choice.onPower = false }), (62, dark)) == 1)
+check("turned off early", ranOut((0, timing), (10, dark), (61, dark)) == 0)
+check("power goes on", ranOut((0, timing), (61, ready), (70, dark)) == 0)
+check("without an end instead", ranOut((0, timing), (30, endless), (61, endless), (65, dark)) == 0)
+check("the Mac slept through it", ranOut((0, timing), (4000, dark)) == 0)
+check(
+    "paused before the end",
+    ranOut((0, timing), (30, status { ($0.choice, $0.phase) = (timing.choice, "thermal") }), (61, dark)) == 0)
+var shut = dark
+shut.lidClosed = true
+check("a closed Mac is left to the service", ranOut((0, timing), (61, shut)) == 0)
+var foreignly = dark
+foreignly.sleepDisabled = true
+check("another app keeps it on", ranOut((0, timing), (61, foreignly), (200, foreignly)) == 0)
 
 // Saved settings.
 let suite = "LidwardPreferencesTests.\(UUID().uuidString)"
@@ -534,93 +504,25 @@ func preferences(_ old: [String: Any] = [:], used: Bool = false) -> Preferences 
     return p
 }
 check("a new user starts with nothing on", preferences().options == Options())
-let earlier = Options(updates: .install, countdown: true, notifyPause: true)
+let earlier = Options(updates: .install, countdown: true, notices: .important)
 check("an earlier user keeps what was on", preferences(used: true).options == earlier)
 check(
     "and what they had turned off",
     preferences(["automaticUpdates": false, "notifyEvents": false, "menuBarCountdown": false]).options
         == Options(updates: .never))
 let kept = preferences(used: true)
-var changed = Options(
-    updates: .notify, countdown: false, notifyPause: false, notifyEnd: true, notifyChange: true, idleMinutes: 10,
-    idleFloor: 0, wifi: true, wifiAfter: 5, wifiAgain: 30, wifiClosedOnly: false,
-    triggers: [
-        Trigger(id: "x", name: "X", on: true, power: true, display: true, apps: ["a"], inFront: true, hours: .init())
-    ])
+let changed = Options(
+    updates: .notify, countdown: false, notices: .all, ending: .sleep, idleMinutes: 10, idleFloor: 0, wifi: true)
 kept.options = changed
 kept.keepEarlierDefaults(used: true)
 check("every setting is remembered, and the upgrade runs once", kept.options == changed)
-check(
-    "and all triggers can be deleted",
-    {
-        kept.options.triggers = []
-        return kept.options.triggers.isEmpty
-    }())
-(kept.lastTime, kept.muted) = (120, ["b", "a"])
-check("the last time and the muted triggers too", kept.lastTime == 120 && kept.muted == ["a", "b"])
-func damaged(_ triggers: [Trigger]) -> [Trigger] {
-    preferences(["asksFirst": true, "triggers": (try? JSONEncoder().encode(triggers)) ?? Data()]).options.triggers
-}
-let odd = damaged([
-    Trigger(id: "a", name: String(repeating: "x", count: 99), on: true, apps: (0..<20).map(String.init)),
-    Trigger(id: "a", on: true, display: true),
-    Trigger(id: "b", on: true, power: true, hours: .init(days: [0, 9], from: 1440, to: -1)),
-])
-check(
-    "damaged triggers never keep it on by accident",
-    odd.map(\.id) == ["a", "b"] && odd[0].name.count == Trigger.longestName && odd[0].apps.count == Trigger.mostApps
-        && !odd[1].on && odd[1].hours == .init())
-check("and there is an end to them", damaged((0..<99).map { Trigger(id: "\($0)") }).count == Trigger.most)
+kept.lastTime = 120
+check("the last time too", kept.lastTime == 120)
 let unreadable = preferences([
-    "asksFirst": true, "updates": "always", "triggers": Data("?".utf8), "idleDimMinutes": 7, "idleDimFloor": 90,
-    "wifiAfter": 0, "timerMinutes": 7,
+    "asksFirst": true, "updates": "always", "notices": 1, "ending": "restart", "idleDimMinutes": 7,
+    "idleDimFloor": 90, "timerMinutes": 7,
 ])
 check("damaged settings read as the defaults", unreadable.options == Options() && unreadable.lastTime == 0)
-store.removePersistentDomain(forName: suite)
-
-// Turning it off with triggers met, here or elsewhere. Power stands in for
-// anything that comes and goes.
-let memory = preferences()
-var watcher = TriggerWatcher(memory)
-let plugs = [Trigger(id: "plug", on: true, power: true)]
-var seen = status { ($0.choice.onPower, $0.choice.others) = (false, true) }
-/// What is sent after so many seconds. The service agrees at once.
-func answer(_ second: Double, _ change: (inout DaemonStatus) -> Void = { _ in }) -> String? {
-    change(&seen)
-    let sent = watcher.tick(plugs, seen, now: start.advanced(by: .seconds(second)))
-    if let sent { seen.met = sent == Lease.met }
-    return sent?[1]
-}
-check("a met trigger is reported", answer(0) == "120" && answer(1) == nil)
-check(
-    "off, wherever it came from, lasts while the trigger is met",
-    answer(2) { ($0.offAt, $0.met) = (5, false) } == "0" && answer(3) == nil && answer(100) == nil
-        && watcher.muted == ["plug"])
-check(
-    "a moment without it is not the end of it",
-    answer(101) { $0.power = "battery" } == nil && answer(103) { $0.power = "AC" } == nil && watcher.muted == ["plug"])
-watcher = TriggerWatcher(memory)
-check("a new start of the app remembers", answer(110) == nil && watcher.muted == ["plug"])
-_ = answer(120) { $0.power = "battery" }
-_ = answer(126)
-check("met anew, it counts, and the same off isn’t repeated", answer(127) { $0.power = "AC" } == "120")
-check("another off is", answer(128) { ($0.offAt, $0.met) = (6, false) } == "0" && watcher.muted == ["plug"])
-watcher.muted = []
-check("choosing it again counts at once", answer(129) == "120")
-
-// Someone else’s triggers keep it on: only their app may end that.
-watcher = TriggerWatcher(preferences())
-seen = status { ($0.choice.others, $0.met, $0.power) = (true, true, "battery") }
-check("an app that never said so doesn’t end it", answer(0) == nil && answer(30) == nil)
-
-// The app in front, while Lidward itself asks something.
-watcher.front = { "com.apple.finder" }
-let slides = [Trigger(id: "front", on: true, apps: ["com.apple.finder"], inFront: true)]
-check("an app in front is met", watcher.met(slides, ready).count == 1)
-watcher.front = { Bundle.main.bundleIdentifier }
-check("a question from Lidward doesn’t end that", watcher.met(slides, ready).count == 1)
-watcher.front = { "com.apple.dock" }
-check("another app does", watcher.met(slides, ready).isEmpty)
 store.removePersistentDomain(forName: suite)
 
 let answers: [(String, ScreenLock.Answer)] = [

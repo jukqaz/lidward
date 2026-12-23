@@ -109,37 +109,31 @@ extension DaemonStatus {
         if issue != nil { return tr("잠시 기다려 주세요", "Just a moment") }
         if let pause { return pause.note }
         guard holding else {
+            if wanted, !keepsAwake { return tr("덮개를 열면 켜짐", "Turns on when the lid opens") }
             if externalHold { return tr("다른 앱이 절전 방지 중", "Another app keeps it awake") }
             if clamshellSleeps == false { return tr("외장 화면 · 덮어도 켜짐", "External display: stays on") }
-            guard choice.onPower || choice.others else { return tr("덮으면 절전", "Sleeps when closed") }
-            if choice.others { return tr("트리거가 걸리면 켜짐", "Turns on with the next trigger") }
+            guard choice.onPower else { return tr("덮으면 절전", "Sleeps when closed") }
             return powerMuted
                 ? tr("전원을 다시 연결하면 켜짐", "Turns on when plugged in again")
                 : tr("전원을 연결하면 켜짐", "Turns on when plugged in")
         }
-        if let clock { return tr("\(clock)까지 · 끝나면 \(next)", "Until \(clock) · then \(next)") }
+        if let clock { return tr("\(clock)까지 켜짐", "On until \(clock)") }
         if power == "AC" && discharging { return Self.weakPower }
         if let graceSeconds {
-            let left = Self.span(graceSeconds)
-            return reason == "ac"
-                ? tr("전원 끊김 · \(left) 뒤 꺼짐", "Power lost · off in \(left)")
-                : tr("트리거 풀림 · \(left) 뒤 꺼짐", "Trigger ended · off in \(left)")
+            return tr("전원 끊김 · \(graceSeconds)초 뒤 꺼짐", "Power lost · off in \(graceSeconds) sec")
         }
-        guard choice.unlimited else {
-            let names = triggers.isEmpty && reason == "ac" ? [Trigger.Condition.power.title] : triggers
-            guard let first = names.first else { return tr("트리거로 켜짐", "On by a trigger") }
-            return names.count == 1
-                ? tr("트리거 · \(first)", "Trigger · \(first)")
-                : tr("트리거 · \(first) 외 \(names.count - 1)개", "Triggers · \(first) and \(names.count - 1) more")
-        }
+        if !choice.awakeClosed { return tr("덮개를 연 동안 켜짐", "On while the lid is open") }
+        guard choice.unlimited else { return tr("전원 연결로 켜짐", "On while plugged in") }
         return power == "AC"
-            ? tr("해제할 때까지 켜짐", "On until you turn it off")
+            ? tr("끌 때까지 켜짐", "On until you turn it off")
             : tr("배터리 \(choice.floor)%에서 중지", "Pauses at \(choice.floor)% battery")
     }
 
     /// Read after “then”, when a timer ends.
-    var next: String {
-        choice.onPower || choice.others ? tr("트리거에 따름", "as triggered") : tr("꺼짐", "off")
+    func next(_ ending: Ending) -> String {
+        if choice.onPower, power != "battery" { return tr("자동", "automatic") }
+        if sleepsAtOnce || ending == .sleep { return tr("절전", "sleep") }
+        return ending == .screen ? tr("화면 꺼짐", "screen off") : tr("꺼짐", "off")
     }
 
     /// When the timer ends, like “오후 3:20”. It never runs longer than a day.
@@ -152,11 +146,6 @@ extension DaemonStatus {
         parts.languageComponents = .init(languageCode: Language.korean ? .korean : .english)
         parts.hourCycle = Locale.current.hourCycle
         return date.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: Locale(components: parts)))
-    }
-
-    /// “20초” or “5분”; a started minute counts.
-    static func span(_ seconds: Int) -> String {
-        seconds < 60 ? tr("\(seconds)초", "\(seconds) sec") : duration((seconds + 59) / 60)
     }
 
     /// “3시간 20분”.

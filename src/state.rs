@@ -28,7 +28,9 @@ pub const FLOOR_HYSTERESIS: u8 = 5;
 pub const CLOSED_HOURS: u8 = 4;
 /// One stray reading in a bag must not start that count over.
 pub const CLOSED_RESET_MS: u64 = 5_000;
-/// The conditions have to stay met this long before they earn another wait,
+/// How long a hold outlasts the power, so a short cut puts nothing to sleep.
+pub const LINGER_MS: u64 = 20_000;
+/// The power has to stay connected this long before it earns another wait,
 /// so a flickering supply can't add up to a hold without an end.
 pub const MET_STABLE_MS: u64 = 60_000;
 /// How often to try locking after the lid opens, once per tick. The display
@@ -79,12 +81,12 @@ pub struct Inputs {
     pub closed_hours: u8,
     /// What the user asked for, as of now.
     pub reasons: Reasons,
+    /// Hold with the lid closed, too.
+    pub awake_closed: bool,
     /// Keep the display on during a hold.
     pub display: bool,
-    /// Lock the screen when the lid opens on a Mac that stayed awake,
+    /// Lock the screen when the lid opens on a Mac that stayed awake.
     pub lock_on_open: bool,
-    /// if it was closed for at least this long.
-    pub lock_after_ms: u64,
     /// Thermal pressure has stayed high long enough to count (caller debounces).
     pub hot: bool,
     /// The Mac slept between the previous tick and this one.
@@ -133,15 +135,13 @@ pub struct Memory {
     pub spent: Option<i64>,
     /// The user turned it off on this supply.
     pub power_muted: bool,
-    /// The last sample while the hold outlasts its triggers, the time that
-    /// took since they were last stable, and since when they are met.
+    /// The last sample while the hold outlasts the power, the time that took
+    /// since the power was last stable, and since when it is connected.
     pub linger_at: Option<u64>,
     pub linger_ms: u64,
     pub met_at: Option<u64>,
     /// The lid closed and the Mac stayed awake, so macOS didn't lock it.
     pub closed_awake: bool,
-    /// When the lid was seen closing. `None`: before this service started.
-    pub closed_since: Option<u64>,
     /// Attempts left to lock the screen. The daemon ends them on success.
     pub lock_tries: u8,
     pub last_write: Option<(bool, u64)>,
@@ -329,9 +329,6 @@ impl Memory {
     fn lock_due(&mut self, i: &Inputs) -> bool {
         match i.lid_closed {
             Some(true) => {
-                if self.last_lid == Some(false) {
-                    self.closed_since = Some(i.now_ms);
-                }
                 // Sleep locks it. Someone may unlock it again remotely.
                 self.closed_awake = !i.slept
                     && (self.closed_awake || self.holding || i.clamshell_sleeps != Some(false));
@@ -340,11 +337,7 @@ impl Memory {
             }
             Some(false) => {
                 let exposed = std::mem::take(&mut self.closed_awake) && !i.slept;
-                let long = self
-                    .closed_since
-                    .take()
-                    .is_none_or(|t| i.now_ms.saturating_sub(t) >= i.lock_after_ms);
-                let lock = exposed && long && i.lock_on_open;
+                let lock = exposed && i.lock_on_open;
                 if lock {
                     self.lock_tries = LOCK_TRIES;
                 }
@@ -361,7 +354,7 @@ impl Memory {
         if self.off_at.replace(at).is_some_and(|last| last != at) {
             self.power_muted = at != 0;
             if self.power_muted {
-                // Nor does the hold outlast a trigger the user just ended.
+                // Nor does the hold outlast the power any more.
                 self.reason = None;
             }
         }
@@ -376,12 +369,12 @@ impl Memory {
         }
     }
 
-    /// Whether a hold goes on for a while after its triggers ended. Heat, a
+    /// Whether a hold goes on for a while after the power is gone. Heat, a
     /// low battery and the user's own changes end it at once. A missing power
     /// reading neither starts nor ends the wait, and its time counts.
     fn lingers(&mut self, i: &Inputs) -> bool {
         let last = self.linger_at.take();
-        if i.reasons.triggered(i.power).is_some() {
+        if i.power == Power::Ac && i.reasons.on_power {
             let since = *self.met_at.get_or_insert(i.now_ms);
             if i.now_ms.saturating_sub(since) >= MET_STABLE_MS {
                 self.linger_ms = 0;
@@ -390,11 +383,12 @@ impl Memory {
         }
         self.met_at = None;
         let unknown = i.power == Power::Unknown;
-        if (unknown && (i.reasons.regardless() || (last.is_none() && i.reasons.on_power)))
+        if (unknown && (i.reasons.by_hand() || (last.is_none() && i.reasons.on_power)))
             || i.slept
             || !self.holding
             || i.reasons.linger_ms == 0
-            || !self.reason.is_some_and(|r| i.reasons.wants(r))
+            || self.reason != Some(Reason::Ac)
+            || !i.reasons.on_power
         {
             return false;
         }
@@ -404,7 +398,7 @@ impl Memory {
         self.linger_ms < i.reasons.linger_ms
     }
 
-    /// Seconds until a hold that outlasts its triggers ends, for the status.
+    /// Seconds until a hold that outlasts the power ends, for the status.
     pub fn linger_left(&self, i: &Inputs) -> Option<u64> {
         self.linger_at.filter(|_| self.holding)?;
         let left = i.reasons.linger_ms.saturating_sub(self.linger_ms);
@@ -531,12 +525,15 @@ pub fn step(m: &mut Memory, i: &Inputs) -> Step {
     }
     let waited = m.linger_at.is_some();
     let lingers = m.lingers(i);
+    // The user wants a closed Mac to sleep as usual. With an external display
+    // macOS keeps it in use, so the hold goes on.
+    let shut = !i.awake_closed && i.lid_closed == Some(true) && i.clamshell_sleeps == Some(true);
     if i.power == Power::Unknown && !m.hot && !m.low {
         // Cooling before a clear succeeds must not strand our flag. Power
         // that was last seen gone stays gone. A hold that power can't
         // bring back doesn't wait for the reading either.
-        let explained = i.reasons.regardless() || (i.reasons.on_power && !waited);
-        if m.releasing() || !(lingers || explained) {
+        let explained = i.reasons.by_hand() || (i.reasons.on_power && !waited);
+        if m.releasing() || shut || !(lingers || explained) {
             release(m, i, &mut s);
             return s;
         }
@@ -566,8 +563,8 @@ pub fn step(m: &mut Memory, i: &Inputs) -> Step {
     } else {
         None
     };
-    let reason = i.reasons.on(i.power);
-    let lingers = lingers && stopped.is_none() && reason.is_none();
+    let reason = i.reasons.on(i.power).filter(|_| !shut);
+    let lingers = lingers && !shut && stopped.is_none() && reason.is_none();
     if lingers && !waited {
         s.events.push(Event::Lingering);
     }
@@ -719,9 +716,9 @@ mod tests {
             },
             battery_floor: BATTERY_FLOOR,
             closed_hours: CLOSED_HOURS,
+            awake_closed: true,
             display: true,
             lock_on_open: false,
-            lock_after_ms: 0,
             reasons: PLUGGED,
             hot: false,
             slept: false,
@@ -742,8 +739,6 @@ mod tests {
         until: None,
         off_at: None,
         on_power: false,
-        others: false,
-        met: false,
         linger_ms: 0,
     };
     const PLUGGED: Reasons = Reasons {
@@ -916,7 +911,7 @@ mod tests {
     }
 
     #[test]
-    fn startup_without_a_live_trigger_never_renews_a_cleared_hold() {
+    fn startup_without_a_live_reason_never_renews_a_cleared_hold() {
         for sd in [false, true] {
             let mut m = owned();
             let i = inp(1, Power::Battery, true, sd);
@@ -1729,15 +1724,7 @@ mod tests {
 
     #[test]
     fn protection_and_the_user_end_the_wait_at_once() {
-        for why in [
-            "heat",
-            "battery",
-            "off",
-            "slept",
-            "timer",
-            "unlimited",
-            "no wait",
-        ] {
+        for why in ["heat", "battery", "off", "slept", "timer", "unlimited"] {
             for started in [false, true] {
                 let mut m = owned();
                 let mut i = waits(0, Power::Ac, true, true);
@@ -1755,7 +1742,6 @@ mod tests {
                     "battery" => i.battery.percent = Some(BATTERY_FLOOR - 1),
                     "off" => i.reasons.on_power = false,
                     "slept" => i.slept = true,
-                    "no wait" => i.reasons.linger_ms = 0,
                     // The chosen time ends, or the user ends it.
                     _ => i.reasons = WAITS,
                 }
@@ -1772,39 +1758,56 @@ mod tests {
     }
 
     #[test]
-    fn the_wait_also_follows_the_apps_conditions_with_the_lid_open() {
-        let mut m = owned();
-        let at = |t, met, closed| {
-            let mut i = waits(t, Power::Ac, closed, true);
-            i.reasons.on_power = false;
-            i.reasons.others = true;
-            i.reasons.met = met;
-            i
-        };
-        assert_eq!(step(&mut m, &at(0, true, false)).phase, Phase::Holding);
-        assert_eq!(m.reason, Some(Reason::Trigger));
-        for t in 1..=OUT {
-            let i = at(t, false, false);
-            let s = step(&mut m, &i);
-            assert_eq!((s.phase, s.actions), (Phase::Holding, vec![]), "{t}");
-            assert_eq!(m.linger_left(&i), Some(OUT + 1 - t));
+    fn a_closed_mac_sleeps_as_usual_if_the_user_wants_that() {
+        for reasons in [ALWAYS, TIMER, PLUGGED, WAITS] {
+            for power in [Power::Ac, Power::Battery] {
+                if reasons == WAITS && power == Power::Battery {
+                    continue;
+                }
+                let mut m = owned();
+                let at = |t, closed, flag| Inputs {
+                    awake_closed: false,
+                    reasons: Reasons {
+                        unlimited: reasons.unlimited || power == Power::Battery,
+                        ..reasons
+                    },
+                    ..inp(t, power, closed, flag)
+                };
+                assert_eq!(step(&mut m, &at(0, false, true)).phase, Phase::Holding);
+                let s = release_with_ack(&mut m, &at(1, true, true));
+                assert_eq!(s.phase, Phase::Released, "{reasons:?} {power:?}");
+                assert_eq!(s.actions.last(), Some(&Action::SleepNow));
+                // A scheduled wake changes nothing, opening the lid does.
+                let mut nap = at(100, true, false);
+                nap.slept = true;
+                assert_eq!(step(&mut m, &nap).actions, []);
+                assert_eq!(step(&mut m, &at(101, true, false)).actions, []);
+                let s = step(&mut m, &at(102, false, false));
+                assert_eq!(s.phase, Phase::Holding);
+                assert_eq!(s.actions, [Action::SetSleepDisabled(true)]);
+            }
         }
-        // Met again in time: the hold goes on, and so does the count.
-        assert_eq!(
-            step(&mut m, &at(OUT + 1, true, false)).phase,
-            Phase::Holding
-        );
-        assert_eq!(m.linger_left(&at(OUT + 1, true, false)), None);
-        step(&mut m, &at(OUT + 2, false, false));
-        let s = release_with_ack(&mut m, &at(OUT + 4, false, false));
-        assert_eq!(s.phase, Phase::Released);
-        assert!(!s.actions.contains(&Action::SleepNow), "the lid is open");
-        // Closed on power, the end of a condition lets the Mac sleep.
+        // Only the lid can say so, and not while an external display is used.
+        for (lid, clamshell) in [
+            (None, Some(true)),
+            (Some(true), None),
+            (Some(true), Some(false)),
+        ] {
+            let mut m = owned();
+            let mut i = inp(0, Power::Ac, false, true);
+            i.awake_closed = false;
+            step(&mut m, &i);
+            (i.now_ms, i.lid_closed, i.clamshell_sleeps) = (1_000, lid, clamshell);
+            let s = step(&mut m, &i);
+            assert_eq!((s.phase, s.actions), (Phase::Holding, vec![]));
+        }
+        // Nor does a missing power reading keep it awake.
         let mut m = owned();
-        step(&mut m, &at(0, true, true));
-        step(&mut m, &at(1, false, true));
-        let s = release_with_ack(&mut m, &at(1 + OUT, false, true));
-        assert_eq!(s.actions.last(), Some(&Action::SleepNow));
+        let mut i = inp(0, Power::Ac, false, true);
+        (i.awake_closed, i.reasons) = (false, ALWAYS);
+        step(&mut m, &i);
+        (i.now_ms, i.power, i.lid_closed) = (1_000, Power::Unknown, Some(true));
+        assert_eq!(step(&mut m, &i).actions, [Action::SetSleepDisabled(false)]);
     }
 
     #[test]
@@ -1828,43 +1831,6 @@ mod tests {
         }
         let s = step(&mut m, &inp(5, Power::Ac, true, false));
         assert_eq!(s.actions, [Action::SetSleepDisabled(true)]);
-    }
-
-    #[test]
-    fn a_short_close_locks_only_if_chosen() {
-        for (closed_s, after_s, locks) in [
-            (3, 0, true),
-            (59, 60, false),
-            (60, 60, true),
-            (300, 60, true),
-        ] {
-            let mut m = Memory::default();
-            let at = |t, closed| {
-                let mut i = inp(t, Power::Ac, closed, true);
-                i.lock_on_open = true;
-                i.lock_after_ms = after_s * 1000;
-                i
-            };
-            step(&mut m, &at(0, false));
-            for t in 1..=closed_s {
-                step(&mut m, &at(t, true));
-            }
-            let s = step(&mut m, &at(1 + closed_s, false));
-            assert_eq!(
-                s.actions.contains(&Action::LockScreen),
-                locks,
-                "{closed_s} {after_s}"
-            );
-        }
-        // Closed since before this service started: long enough.
-        let mut m = Memory::default();
-        let mut i = inp(0, Power::Ac, true, true);
-        i.lock_on_open = true;
-        i.lock_after_ms = 3_600_000;
-        step(&mut m, &i);
-        i.now_ms += 1000;
-        i.lid_closed = Some(false);
-        assert!(step(&mut m, &i).actions.contains(&Action::LockScreen));
     }
 
     #[test]
@@ -1994,7 +1960,7 @@ mod tests {
             (off(5), Power::Battery, true),
             (off(5), Power::Ac, true),
             (off(9), Power::Ac, false),
-            // Choosing the trigger or a time again.
+            // Choosing the power or a time again.
             (WAITS, Power::Ac, true),
             // Off on battery: the next connection counts.
             (off(12), Power::Battery, true),
@@ -2019,49 +1985,33 @@ mod tests {
             ..Memory::default()
         };
         assert!(!m.mute(off(5), Power::Ac).on_power);
-        // The trigger was removed in between.
+        // The switch for power was turned off in between.
         m.mute(NONE, Power::Ac);
         assert!(m.mute(PLUGGED, Power::Ac).on_power);
     }
 
     #[test]
     fn turning_it_off_ends_a_hold_at_once_even_if_it_would_wait() {
-        for by_app in [false, true] {
-            for waiting in [false, true] {
-                let mut m = owned();
-                let mut i = waits(0, Power::Ac, true, true);
-                let wanted = Reasons {
-                    on_power: !by_app,
-                    others: by_app,
-                    met: by_app,
-                    ..WAITS
-                };
-                i.reasons = m.mute(wanted, i.power);
-                assert_eq!(step(&mut m, &i).phase, Phase::Holding);
-                let gone = if by_app { Power::Ac } else { Power::Battery };
-                if waiting {
-                    i.now_ms += 1_000;
-                    i.power = gone;
-                    i.reasons = m.mute(
-                        Reasons {
-                            met: false,
-                            ..wanted
-                        },
-                        gone,
-                    );
-                    assert_eq!(step(&mut m, &i).phase, Phase::Holding);
-                }
+        for waiting in [false, true] {
+            let mut m = owned();
+            let mut i = waits(0, Power::Ac, true, true);
+            i.reasons = m.mute(WAITS, i.power);
+            assert_eq!(step(&mut m, &i).phase, Phase::Holding);
+            if waiting {
                 i.now_ms += 1_000;
-                let ended = Reasons {
-                    off_at: Some(7),
-                    met: false,
-                    ..wanted
-                };
-                i.reasons = m.mute(ended, i.power);
-                let s = release_with_ack(&mut m, &i);
-                assert_eq!(s.phase, Phase::Released, "{by_app} {waiting}");
-                assert_eq!(s.actions.last(), Some(&Action::SleepNow));
+                i.power = Power::Battery;
+                i.reasons = m.mute(WAITS, i.power);
+                assert_eq!(step(&mut m, &i).phase, Phase::Holding);
             }
+            i.now_ms += 1_000;
+            let ended = Reasons {
+                off_at: Some(7),
+                ..WAITS
+            };
+            i.reasons = m.mute(ended, i.power);
+            let s = release_with_ack(&mut m, &i);
+            assert_eq!(s.phase, Phase::Released, "{waiting}");
+            assert_eq!(s.actions.last(), Some(&Action::SleepNow));
         }
     }
 
@@ -2109,51 +2059,28 @@ mod tests {
 
     #[test]
     fn a_long_gap_in_the_power_reading_ends_no_hold_that_needs_no_power() {
-        let met = Reasons {
-            on_power: false,
-            others: true,
-            met: true,
-            ..WAITS
-        };
-        for (reasons, waiting) in [
-            (met, false),
-            (met, true),
-            (
-                Reasons {
-                    met: false,
-                    unlimited: true,
-                    ..met
-                },
-                true,
-            ),
-            (
-                Reasons {
-                    met: false,
-                    timer: true,
-                    until: Some(9),
-                    ..met
-                },
-                true,
-            ),
-        ] {
-            let mut m = owned();
-            let mut i = waits(0, Power::Battery, true, true);
-            i.reasons = met;
-            step(&mut m, &i);
-            if waiting {
-                // The wait after a trigger has already begun.
-                i.now_ms = 1_000;
-                i.reasons.met = false;
+        for reasons in [ALWAYS, TIMER] {
+            for waiting in [false, true] {
+                let mut m = owned();
+                let mut i = waits(0, Power::Ac, true, true);
+                step(&mut m, &i);
+                if waiting {
+                    // The wait after a power cut has already begun.
+                    (i.now_ms, i.power) = (1_000, Power::Battery);
+                    assert_eq!(step(&mut m, &i).phase, Phase::Holding);
+                }
+                i.power = Power::Unknown;
+                i.reasons = Reasons {
+                    linger_ms: OUT * 1000,
+                    ..reasons
+                };
+                for _ in 0..3 * OUT {
+                    i.now_ms += 1_000;
+                    assert!(step(&mut m, &i).actions.is_empty(), "{waiting}");
+                }
+                i.power = Power::Battery;
                 assert_eq!(step(&mut m, &i).phase, Phase::Holding);
             }
-            i.power = Power::Unknown;
-            i.reasons = reasons;
-            for _ in 0..3 * OUT {
-                i.now_ms += 1_000;
-                assert!(step(&mut m, &i).actions.is_empty(), "{waiting}");
-            }
-            i.power = Power::Battery;
-            assert_eq!(step(&mut m, &i).phase, Phase::Holding);
         }
     }
 
@@ -2191,7 +2118,7 @@ mod tests {
         let s = step(&mut m, &inp(1, Power::Ac, true, true));
         assert_eq!((s.phase, m.reason), (Phase::Holding, Some(Reason::Ac)));
         assert!(s.actions.is_empty() && s.events.is_empty(), "{s:?}");
-        // Without a trigger, the same end releases.
+        // Without power, the same end releases.
         i.reasons = NONE;
         i.now_ms = 2_000;
         assert_eq!(release_with_ack(&mut m, &i).phase, Phase::Released);

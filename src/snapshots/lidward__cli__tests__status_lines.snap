@@ -30,9 +30,9 @@ starting, SleepDisabled Some(false): starting
 starting, SleepDisabled Some(true): starting
 starting, SleepDisabled None: starting: SleepDisabled is unreadable
 battery-low, no reading: battery unreadable while discharging: sleep allowed
-lingering: holding (ac): the triggers ended, staying awake 12s more
-chosen: off | stops below 20% battery, 4 h closed on battery | opened leaves the screen as it is | warm: nothing, hot: nothing, overheating: stop, after 60 s, one level sooner on battery
-chosen: while external power is connected | stops below 20% battery, 4 h closed on battery | opened leaves the screen as it is | warm: nothing, hot: nothing, overheating: stop, after 60 s, one level sooner on battery
-chosen: until turned off | stops below 20% battery, no time limit | opened leaves the screen as it is | warm: nothing, hot: nothing, overheating: stop, after 60 s, one level sooner on battery
-chosen: while external power is connected or a trigger in the app is met | stops below 20% battery, 4 h closed on battery | opened locks the screen | warm: nothing, hot: notify, overheating: stop, after 60 s, one level sooner on battery
-chosen: while a trigger in the app is met | stops below 20% battery, 4 h closed on battery | opened locks the screen after 5m 0s closed | warm: nothing, hot: nothing, overheating: stop, after 60 s
+lingering: holding (ac): the power is gone, staying awake 12s more
+chosen: off | stops below 20% battery, 4 h closed on battery | opened leaves the screen as it is | sleeps once overheating, or one level sooner on battery
+chosen: while external power is connected | stops below 20% battery, 4 h closed on battery | opened leaves the screen as it is | sleeps once overheating, or one level sooner on battery
+chosen: until turned off | stops below 20% battery, no time limit | opened leaves the screen as it is | sleeps once overheating, or one level sooner on battery
+chosen: while external power is connected, only with the lid open | stops below 20% battery, 4 h closed on battery | opened locks the screen | sleeps once hot, or one level sooner on battery
+chosen: off | stops below 20% battery, 4 h closed on battery | opened leaves the screen as it is | sleeps once warm

@@ -300,7 +300,7 @@ pub struct Protection {
     pub power_muted: bool,
     /// and when they last did, as in `Memory`.
     pub off_at: Option<i64>,
-    /// The hold to go on with, and how long it has outlasted its triggers.
+    /// The hold to go on with, and how long it has outlasted the power.
     pub held: Option<Reason>,
     pub linger_ms: u64,
 }

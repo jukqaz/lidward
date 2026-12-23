@@ -46,22 +46,6 @@ enum Samples {
         s.status.choice.until = Date(timeIntervalSinceNow: Double(minutes) * 60)
     }
 
-    /// Power, video calls and working hours.
-    static func others(_ s: inout MenuSnapshot) {
-        s.status.choice.others = true
-        for i in s.options.triggers.indices where ["meeting", "work"].contains(s.options.triggers[i].id) {
-            s.options.triggers[i].on = true
-        }
-    }
-
-    static func met(_ ids: String..., in s: inout MenuSnapshot) {
-        others(&s)
-        (s.status.met, s.status.reason) = (true, "trigger")
-        s.status.triggers = ids.compactMap { id in
-            id == "power" ? Trigger.Condition.power.title : Trigger.presets.first { $0.id == id }?.title
-        }
-    }
-
     struct Item {
         let name: String
         let sky: MenuSnapshot.Sky
@@ -86,7 +70,7 @@ enum Samples {
     /// Every state a person can meet, with what it must look like and say.
     static var all: [Item] {
         [
-            Item("power", .day, .on, on, "트리거 · 전원 연결"),
+            Item("power", .day, .on, on, "전원 연결로 켜짐"),
             Item("power-wait", .night, .off, off, "전원을 연결하면 켜짐") {
                 released(&$0)
                 onBattery(&$0)
@@ -99,22 +83,14 @@ enum Samples {
                 released(&$0)
                 $0.status.powerMuted = true
             },
-            Item("trigger", .day, .on, on, "트리거 · 화상 회의") {
-                onBattery(&$0)
-                met("meeting", in: &$0)
+            Item("open-only", .day, .on, on, "덮개를 연 동안 켜짐") {
+                ($0.status.choice.unlimited, $0.status.choice.awakeClosed) = (true, false)
             },
-            Item("triggers", .day, .on, on, "트리거 · 전원 연결 외 1개") { met("power", "meeting", in: &$0) },
-            Item("trigger-ended", .day, .on, on, "트리거 풀림 · 5분 뒤 꺼짐") {
-                onBattery(&$0)
-                others(&$0)
-                ($0.status.graceSeconds, $0.status.reason) = (290, "trigger")
-            },
-            Item("trigger-wait", .night, .off, off, "트리거가 걸리면 켜짐") {
+            Item("open-only-closed", .night, .off, off, "덮개를 열면 켜짐") {
                 released(&$0)
-                onBattery(&$0)
-                others(&$0)
+                ($0.status.lidClosed, $0.status.choice.unlimited, $0.status.choice.awakeClosed) = (true, true, false)
             },
-            Item("unlimited", .day, .on, on, "해제할 때까지 켜짐") { $0.status.choice.unlimited = true },
+            Item("unlimited", .day, .on, on, "끌 때까지 켜짐") { $0.status.choice.unlimited = true },
             Item("unlimited-battery", .day, .on, on, "배터리 20%에서 중지") {
                 onBattery(&$0)
                 $0.status.choice.unlimited = true
@@ -123,16 +99,26 @@ enum Samples {
                 released(&$0)
                 $0.status.choice.onPower = false
             },
-            Item("timer", .day, .on, on, "42분 남음 · 끝나면 트리거에 따름") {
+            Item("timer", .day, .on, on, "42분 남음 · 끝나면 꺼짐") {
                 onBattery(&$0)
                 timer(42, picked: 60, &$0)
             },
-            Item("timer-long", .day, .on, on, "3시간 58분 남음 · 끝나면 트리거에 따름") {
+            Item("timer-long", .day, .on, on, "3시간 58분 남음 · 끝나면 자동") {
                 timer(238, picked: 240, &$0)
             },
             Item("timer-off", .day, .on, on, "2시간 남음 · 끝나면 꺼짐") {
                 timer(120, picked: 120, &$0)
                 $0.status.choice.onPower = false
+            },
+            Item("timer-screen", .day, .on, on, "11시간 59분 남음 · 끝나면 화면 꺼짐") {
+                onBattery(&$0)
+                timer(719, picked: 720, &$0)
+                $0.options.ending = .screen
+            },
+            Item("timer-closed", .day, .on, on, "30분 남음 · 끝나면 절전") {
+                onBattery(&$0)
+                timer(30, picked: 30, &$0)
+                $0.status.lidClosed = true
             },
             Item("heat", .cloudy, .alert, "과열로 중지됨", "식으면 다시 켜짐") {
                 paused("thermal", &$0)
@@ -160,7 +146,7 @@ enum Samples {
                 $0.status.choice.onPower = false
                 $0.status.sleepDisabled = true
             },
-            Item("both", .day, .on, on, "트리거 · 전원 연결") { $0.status.owned = false },
+            Item("both", .day, .on, on, "전원 연결로 켜짐") { $0.status.owned = false },
             Item("display", .night, .off, off, "외장 화면 · 덮어도 켜짐") {
                 released(&$0)
                 $0.status.choice.onPower = false
@@ -204,7 +190,7 @@ enum Samples {
             },
             Item("lock", .day, .alert, "화면이 꺼질 수 있음", wait) { $0.status.displayHeld = false },
             Item("file", .day, .alert, "설정을 읽지 못함", "아래에서 다시 고르세요") { $0.status.settingsError = "bad" },
-            Item("busy", .day, .on, on, "트리거 · 전원 연결") { $0.busy = true },
+            Item("busy", .day, .on, on, "전원 연결로 켜짐") { $0.busy = true },
         ]
     }
 
@@ -216,11 +202,9 @@ enum Samples {
     /// The settings window with real-looking content.
     static var settings: MenuSnapshot {
         snapshot {
-            others(&$0)
-            $0.status.choice.linger = 300
-            $0.status.choice.heatHot = .notify
+            $0.status.choice.heat = .hot
             $0.options.wifi = true
-            $0.options.notifyPause = true
+            $0.options.notices = .important
             $0.options.countdown = true
             $0.others = ["/System/Applications/Music.app", "/usr/bin/caffeinate"]
             $0.updateNote = tr("최신 버전", "Up to date")

@@ -13,17 +13,14 @@ final class AppModel {
     private let updates = UpdateController()
     private let preferences = Preferences()
     private lazy var wifi = WiFiKeeper(preferences)
-    private lazy var watcher = TriggerWatcher(preferences)
-    private var syncedAt = ContinuousClock.now
     private var notices = Notices()
+    private var timeUp = TimeUp()
     private var options = Options() {
         didSet {
             preferences.options = options
             updates.mode = options.updates
         }
     }
-    /// Options that wait for an answer to a question. Only the windows see them.
-    private var asking: Options?
     /// CLI calls run one at a time, in the order they were made.
     private let cli = DispatchQueue(label: "io.github.jukqaz.lidward.cli")
 
@@ -35,25 +32,12 @@ final class AppModel {
     private var screenLock: ScreenLock.Answer?
     private var activity: (others: [String]?, recent: LogEvent.ReadResult?) = ([], nil)
     private var activityDue: ContinuousClock.Instant?
-    /// App Nap would let the answers to the service run out.
-    private var watching: NSObjectProtocol?
 
     var changed: ((MenuSnapshot) -> Void)?
     var busy: Bool { work != nil || updates.replacing }
     private var status: DaemonStatus { monitor.status }
     /// The status with a choice the service hasn’t reported yet.
-    private var shown: DaemonStatus {
-        named(pending.shown(over: status))
-    }
-    /// With the names of the triggers that are met.
-    private func named(_ status: DaemonStatus) -> DaemonStatus {
-        var s = status
-        let met = s.choice.others ? watcher.met(options.triggers, s) : []
-        s.met = !met.isEmpty
-        let power = s.choice.onPower && !s.powerMuted && s.power == "AC" ? [Trigger.Condition.power.title] : []
-        s.triggers = power + met.map(\.title)
-        return s
-    }
+    private var shown: DaemonStatus { pending.shown(over: status) }
 
     // MARK: Lifecycle
 
@@ -103,42 +87,14 @@ final class AppModel {
         // A service that went silent may have left the screen dark.
         if monitor.tick(urgent: !status.running && screen.ownsPanel) {
             statusChanged()
-        } else if adjustScreen() || panelVisible || status.choice.until != nil {
-            announce()
-            publish()
-        }
-        let closed = status.lidClosed == true || !options.wifiClosedOnly
-        wifi.tick(options, needed: screen.onConsole && status.holding && closed)
-        if screen.onConsole {
-            updates.tick()
-            reportTriggers()
         } else {
-            watcher.pause()
+            let adjusted = adjustScreen()
+            announce()
+            if adjusted || panelVisible || status.choice.until != nil { publish() }
         }
+        wifi.tick(options.wifi, needed: screen.onConsole && status.holding && status.lidClosed == true)
+        if screen.onConsole { updates.tick() }
         if let activityDue, .now >= activityDue { loadActivity() }
-    }
-
-    private func reportTriggers() {
-        // Nothing may follow the “off” that comes before quitting.
-        guard work != .quitting else { return }
-        if let answer = watcher.tick(options.triggers, status) { send(answer) { _ in self.watcher.failed() } }
-        // Another account of this Mac may have chosen otherwise. What its
-        // triggers still keep on ends first.
-        let kept = status.met || (status.holding && status.reason == "trigger")
-        if status.canChoose, status.settingsError == nil, status.choice.others != options.watches,
-            options.watches || !kept, syncedAt.duration(to: .now) >= .seconds(60)
-        {
-            syncedAt = .now
-            let met = options.watches && !watcher.met(options.triggers, status).isEmpty
-            send(["--others", options.watches ? "on" : "off"] + (met ? Lease.met : []))
-        }
-        if options.watches, watching == nil {
-            watching = ProcessInfo.processInfo.beginActivity(
-                options: .userInitiatedAllowingIdleSystemSleep, reason: "Checking triggers")
-        } else if !options.watches, let watching {
-            ProcessInfo.processInfo.endActivity(watching)
-            self.watching = nil
-        }
     }
 
     private func statusChanged() {
@@ -148,8 +104,18 @@ final class AppModel {
     }
 
     private func announce() {
-        let news = notices.next(named(status), options)
+        let news = notices.next(status, options)
         if !panelVisible { news.forEach(Notifier.show) }
+        // Someone at the Mac doesn't want it to go dark.
+        if timeUp.happened(status), screen.onConsole, ScreenController.idle() >= 60 { end(options.ending) }
+    }
+
+    private func end(_ ending: Ending) {
+        guard ending != .nothing else { return }
+        run {
+            LidwardCLI.exec("/usr/bin/pmset", [ending == .sleep ? "sleepnow" : "displaysleepnow"], timeout: 10)
+        } then: { _ in
+        }
     }
 
     private func adjustScreen() -> Bool {
@@ -217,8 +183,9 @@ final class AppModel {
         changed(
             MenuSnapshot(
                 status: shown, minutesLeft: shown.minutesLeft(), panel: screen.state,
-                brightnessAvailable: screen.available, lastTime: preferences.lastTime, options: asking ?? options,
+                brightnessAvailable: screen.available, lastTime: preferences.lastTime, options: options,
                 screenLock: screenLock, login: loginEnabled, noticesAllowed: noticesAllowed,
+                logoutMinutes: preferences.logoutMinutes,
                 updateReady: updates.ready, updateBusy: updates.busy, updateFound: updates.found,
                 updateTitle: updates.buttonTitle, updateNote: updates.note, adminReady: updates.canRunAdminTools,
                 serviceAvailable: LidwardCLI.bundled != nil, busy: busy, installing: work == .installing,
@@ -230,20 +197,16 @@ final class AppModel {
     func perform(_ command: MenuCommand) {
         guard live, !busy else { return }
         switch command {
-        case .manual(let minutes):
+        case .on(.power): choose(byPower, now: ["--on-power", "on"])
+        case .on(.minutes(let minutes)):
             var choice = shown.choice
             choice.until = minutes > 0 ? Date().addingTimeInterval(Double(minutes) * 60) : nil
             choice.unlimited = minutes == 0
-            // Triggers count again when the time is over.
-            if choose(choice, muted: []) { preferences.lastTime = minutes }
-        case .off:
-            var choice = shown.choice
-            (choice.until, choice.unlimited) = (nil, false)
-            choose(choice, off: true)
+            if choose(choice) { preferences.lastTime = minutes }
+        case .off: choose(byPower, now: ["--for", "off"])
         case .choose(let choice): choose(choice)
         case .set(let options): apply(options)
-        case .lockSettings: ScreenLock.openSettings()
-        case .noticeSettings: Notifier.openSettings()
+        case .open(let pane): pane.open()
         case .login: toggleLogin()
         case .update: updates.action()
         case .service: installService()
@@ -254,92 +217,68 @@ final class AppModel {
         publish()
     }
 
+    /// Without what was turned on by hand.
+    private var byPower: Choice {
+        var choice = shown.choice
+        (choice.until, choice.unlimited) = (nil, false)
+        return choice
+    }
+
     /// Runs a CLI call off the main thread and returns to it with the answer.
-    private func run(
-        on queue: DispatchQueue? = nil, _ call: @escaping () -> LidwardCLI.Result,
-        then done: @escaping (LidwardCLI.Result) -> Void
-    ) {
-        (queue ?? cli).async {
+    private func run(_ call: @escaping () -> LidwardCLI.Result, then done: @escaping (LidwardCLI.Result) -> Void) {
+        cli.async {
             let result = call()
             DispatchQueue.main.async { done(result) }
         }
     }
 
-    /// Sends an answer or a choice. The next report shows it.
-    private func send(_ arguments: [String], failed: ((String) -> Void)? = nil) {
-        run {
-            LidwardCLI.set(arguments)
-        } then: { result in
-            if !result.ok { self.pending.clear() }
-            self.refresh()
-            if !result.ok { failed?(result.output) }
-        }
-    }
-
-    /// Changes what keeps the Mac awake: the service’s choice, the app’s
-    /// options and the muted triggers together. False if the user refused.
-    @discardableResult private func choose(
-        _ choice: Choice, _ next: Options? = nil, muted: Set<String>? = nil, off: Bool = false
-    ) -> Bool {
-        let (current, old) = (shown, (options: options, muted: watcher.muted))
-        let next = next ?? old.options
-        func met() -> Set<String> { Set(watcher.allMet(next.triggers, status).map(\.id)) }
+    /// Changes what keeps the Mac awake. `now` also counts if it changes no
+    /// setting: off lasts until power is connected again, on ends that. False
+    /// if the user refused.
+    @discardableResult private func choose(_ choice: Choice, now: [String] = []) -> Bool {
+        let current = shown
         guard current.canChoose else { return false }
+        let off = now == ["--for", "off"]
+        let same = choice.manual == current.choice.manual && choice.onPower == current.choice.onPower
         var after = current
         after.choice = choice
-        after.choice.others = next.watches
-        after.met = !off && !met().isSubset(of: muted ?? old.muted)
-        after.powerMuted = off || current.powerMuted
-        // The wait after a trigger goes on, unless the user changes what counts.
-        let same =
-            choice.manual == current.choice.manual && choice.onPower == current.choice.onPower
-            && next.triggers == old.options.triggers
-        let ends = off || (status.holding && !after.wanted && !same)
+        after.powerMuted =
+            (off || (same && now.isEmpty && current.powerMuted)) && choice.onPower && current.power != "battery"
+        // The wait after a power cut goes on, unless the user changes what counts.
+        if !same || off { after.graceSeconds = nil }
+        let ends = status.holding && !after.wanted
         // The timer goes on during the question, so nothing may change before.
-        if status.holding, status.sleepsAtOnce, ends || (after.wanted && !after.keepsAwake) {
+        if status.holding, status.sleepsAtOnce, !after.keepsAwake {
             // The windows show it, so that cancelling visibly puts it back.
-            pending.set(after.choice)
-            asking = next
+            pending.set(choice, muted: after.powerMuted)
             publish()
-            defer { asking = nil }
             guard Dialogs.confirmSleep() else {
                 pending.clear()
                 return false
             }
         }
-        // Includes what was met only during the question.
-        let muted = off ? met() : muted ?? old.muted
-        if next != old.options { options = next }
-        watcher.muted = muted
-        var arguments = after.choice.arguments(from: current.choice)
-        // Also without the wait after a trigger.
-        if ends, !arguments.contains("--for") { arguments = ["--for", "off"] + arguments }
-        guard !arguments.isEmpty else { return true }
-        pending.set(after.choice)
-        syncedAt = .now
-        // The service must not see new triggers as unmet, not even for a second.
-        send(arguments + (after.choice.others && after.met ? Lease.met : [])) { output in
-            // Unless something else was chosen since.
-            if self.options == next { self.options = old.options }
-            if self.watcher.muted == muted { self.watcher.muted = old.muted }
-            self.publish()
-            Dialogs.notSaved(output)
+        var arguments = choice.arguments(from: current.choice)
+        // Also without the wait after a power cut.
+        for extra in [now, ends ? ["--for", "off"] : []] where !extra.isEmpty && !arguments.contains(extra[0]) {
+            arguments += extra
         }
-        if choice.asksForNotice, !current.choice.asksForNotice { askForNotices() }
+        guard !arguments.isEmpty else { return true }
+        pending.set(choice, muted: after.powerMuted)
+        run {
+            LidwardCLI.set(arguments)
+        } then: { result in
+            if !result.ok { self.pending.clear() }
+            self.refresh()
+            if !result.ok { Dialogs.notSaved(result.output) }
+        }
         return true
     }
 
     private func apply(_ next: Options) {
         let previous = options
         guard next != previous else { return }
-        if next.triggers != previous.triggers, status.canChoose {
-            // One that was just switched on or changed counts at once.
-            let same = next.triggers.filter { t in previous.triggers.contains { $0.on == t.on && $0.meets(as: t) } }
-            guard choose(shown.choice, next, muted: watcher.muted.intersection(same.map(\.id))) else { return }
-        } else {
-            options = next
-        }
-        if next.notifies, !previous.notifies || !noticesAllowed { askForNotices() }
+        options = next
+        if next.notices != .never, previous.notices == .never || !noticesAllowed { askForNotices() }
     }
 
     private func quit() {
@@ -383,8 +322,7 @@ final class AppModel {
             return
         }
         work = .installing
-        // The password can take a while. Triggers are reported meanwhile.
-        run(on: .global(qos: .userInitiated), LidwardCLI.install) { result in
+        run(LidwardCLI.install) { result in
             self.work = nil
             self.refresh()
             if result.cancelled { return }
@@ -432,7 +370,7 @@ final class AppModel {
 
     /// macOS asks once. After a refusal the settings show the way back.
     private func askForNotices() {
-        guard options.notifies || shown.choice.asksForNotice else { return }
+        guard options.notices != .never else { return }
         Notifier.request { [weak self] in self?.setNoticesAllowed($0) }
     }
 

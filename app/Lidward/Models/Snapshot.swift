@@ -3,14 +3,30 @@ import Foundation
 enum MenuCommand: Equatable {
     /// Install, update or repair the service.
     case service
-    /// On for this many minutes, whatever the triggers say; 0 has no end.
-    case manual(Int)
-    /// Off now, also if a trigger is met. The next one turns it on again.
+    case on(Span)
+    /// Off now, also on power. The next connection turns it on again.
     case off
     case choose(Choice)
     case set(Options)
-    case login, update, restart, lockSettings, noticeSettings, quit
+    case login, update, restart, quit
+    case open(SystemPane)
     case settings(SettingsPane?)
+}
+
+/// For how long it stays on.
+enum Span: Hashable {
+    /// While external power is connected.
+    case power
+    /// 0 has no end.
+    case minutes(Int)
+
+    var title: String {
+        switch self {
+        case .power: tr("전원 연결 동안", "While Plugged In")
+        case .minutes(0): tr("무제한", "No Limit")
+        case .minutes(let m): m % 60 == 0 ? tr("\(m / 60)시간", "\(m / 60)h") : tr("\(m)분", "\(m)m")
+        }
+    }
 }
 
 /// Everything the panel and the settings window show.
@@ -27,6 +43,8 @@ struct MenuSnapshot: Equatable {
     var screenLock: ScreenLock.Answer?
     var login = false
     var noticesAllowed = true
+    /// macOS logs out after so many minutes without input; 0 is never.
+    var logoutMinutes = 0
     var updateReady = true
     var updateBusy = false
     var updateFound = false
@@ -39,11 +57,6 @@ struct MenuSnapshot: Equatable {
     /// Other apps and tools that keep the Mac awake, as paths; nil if unreadable.
     var others: [String]? = []
     var recent: LogEvent.ReadResult?
-
-    static func timeTitle(_ minutes: Int) -> String {
-        if minutes == 0 { return tr("무제한", "No limit") }
-        return minutes % 60 == 0 ? tr("\(minutes / 60)시간", "\(minutes / 60)h") : tr("\(minutes)분", "\(minutes)m")
-    }
 
     enum Sky: CaseIterable { case day, night, cloudy }
 
@@ -64,7 +77,7 @@ struct MenuSnapshot: Equatable {
     var note: String {
         if let serviceStep { return serviceStep.note }
         guard status.holding, status.issue == nil, let minutesLeft else { return status.summary }
-        let (left, next) = (DaemonStatus.duration(minutesLeft), status.next)
+        let (left, next) = (DaemonStatus.duration(minutesLeft), status.next(options.ending))
         return tr("\(left) 남음 · 끝나면 \(next)", "\(left) left · then \(next)")
     }
 
@@ -74,16 +87,23 @@ struct MenuSnapshot: Equatable {
         return "\(minutesLeft / 60):" + (minutesLeft % 60 < 10 ? "0" : "") + "\(minutesLeft % 60)"
     }
 
-    /// The time on the button. One set elsewhere gets the closest.
-    var time: Int {
-        guard let minutesLeft else { return status.choice.unlimited ? 0 : lastTime }
-        if lastTime > 0, minutesLeft <= lastTime { return lastTime }
-        return Options.times.first { minutesLeft <= $0 } ?? 0
+    /// What the switch shows. It stays on during a pause.
+    var isOn: Bool { status.wanted }
+
+    /// The time in the menu, which is also what the switch turns on. One set
+    /// elsewhere gets the closest.
+    var span: Span {
+        if status.choice.unlimited { return .minutes(0) }
+        if let minutesLeft {
+            if lastTime > 0, minutesLeft <= lastTime { return .minutes(lastTime) }
+            return .minutes(Options.times.first { minutesLeft <= $0 } ?? 0)
+        }
+        return isOn || plugged ? .power : .minutes(lastTime)
     }
 
-    /// Which of the two buttons is lit. Neither while a trigger keeps it on.
-    var manual: Bool { status.running && status.choice.manual }
-    var off: Bool { !manual && !status.holding }
+    /// Power can keep it on right now, if the user wants that at all.
+    private var plugged: Bool { status.choice.onPower && status.power == "AC" }
+    var spans: [Span] { (plugged ? [.power] : []) + Options.times.map(Span.minutes) }
 
     var canChoose: Bool { status.canChoose && !busy }
     var canDim: Bool { brightnessAvailable && !busy }

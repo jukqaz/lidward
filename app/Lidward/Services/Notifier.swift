@@ -19,13 +19,6 @@ enum Notifier {
         }
     }
 
-    static func openSettings() {
-        guard let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") else {
-            return
-        }
-        NSWorkspace.shared.open(url)
-    }
-
     static func show(_ notice: Notice) {
         let note = UNMutableNotificationContent()
         note.title = notice.title

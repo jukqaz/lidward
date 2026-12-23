@@ -8,13 +8,11 @@ struct Preferences {
     init(_ store: UserDefaults = .standard) { self.store = store }
 
     private static let flags: [(String, WritableKeyPath<Options, Bool>)] = [
-        ("menuBarCountdown", \.countdown), ("notifyEvents", \.notifyPause), ("notifyEnd", \.notifyEnd),
-        ("notifyChange", \.notifyChange), ("reconnectWiFi", \.wifi), ("wifiClosedOnly", \.wifiClosedOnly),
+        ("menuBarCountdown", \.countdown), ("reconnectWiFi", \.wifi),
     ]
     private static let numbers: [(String, WritableKeyPath<Options, Int>, [Int])] = [
         ("idleDimMinutes", \.idleMinutes, [0] + Options.delays),
         ("idleDimFloor", \.idleFloor, Array(Options.idleFloors)),
-        ("wifiAfter", \.wifiAfter, Options.wifiAfters), ("wifiAgain", \.wifiAgain, Options.wifiAgains),
     ]
 
     var options: Options {
@@ -27,11 +25,8 @@ struct Preferences {
                 if let value = store.object(forKey: key) as? Int, allowed.contains(value) { o[keyPath: path] = value }
             }
             if let mode = store.string(forKey: "updates").flatMap(UpdateMode.init) { o.updates = mode }
-            if let data = store.data(forKey: "triggers"),
-                let triggers = try? JSONDecoder().decode([Trigger].self, from: data)
-            {
-                o.triggers = Self.checked(triggers)
-            }
+            if let level = store.string(forKey: "notices").flatMap(NoticeLevel.init) { o.notices = level }
+            if let ending = store.string(forKey: "ending").flatMap(Ending.init) { o.ending = ending }
             return o
         }
         nonmutating set {
@@ -43,9 +38,8 @@ struct Preferences {
                 store.set(newValue[keyPath: path], forKey: key)
             }
             if newValue.updates != old.updates { store.set(newValue.updates.rawValue, forKey: "updates") }
-            if newValue.triggers != old.triggers {
-                store.set(try? JSONEncoder().encode(newValue.triggers), forKey: "triggers")
-            }
+            if newValue.notices != old.notices { store.set(newValue.notices.rawValue, forKey: "notices") }
+            if newValue.ending != old.ending { store.set(newValue.ending.rawValue, forKey: "ending") }
         }
     }
 
@@ -55,12 +49,12 @@ struct Preferences {
         guard !store.bool(forKey: "asksFirst") else { return }
         store.set(true, forKey: "asksFirst")
         let automatic = store.object(forKey: "automaticUpdates") as? Bool
-        store.removeObject(forKey: "automaticUpdates")
+        let notices = store.object(forKey: "notifyEvents") as? Bool
+        for key in ["automaticUpdates", "notifyEvents"] { store.removeObject(forKey: key) }
         guard used || automatic != nil else { return }
         store.set((automatic == false ? UpdateMode.never : .install).rawValue, forKey: "updates")
-        for key in ["notifyEvents", "menuBarCountdown"] where store.object(forKey: key) == nil {
-            store.set(true, forKey: key)
-        }
+        if notices != false { store.set(NoticeLevel.important.rawValue, forKey: "notices") }
+        if store.object(forKey: "menuBarCountdown") == nil { store.set(true, forKey: "menuBarCountdown") }
     }
 
     /// When Lidward turned Wi-Fi off, until it is on again.
@@ -75,26 +69,6 @@ struct Preferences {
         nonmutating set { store.set(newValue, forKey: "timerMinutes") }
     }
 
-    /// See `TriggerWatcher`. Kept for an update of the app in between.
-    var muted: Set<String> {
-        get { Set(store.stringArray(forKey: "mutedTriggers") ?? []) }
-        nonmutating set { store.set(newValue.isEmpty ? nil : newValue.sorted(), forKey: "mutedTriggers") }
-    }
-
-    /// The last time it was turned off that `TriggerWatcher` knows about.
-    var offAt: Int? {
-        get { store.object(forKey: "offAt") as? Int }
-        nonmutating set { store.set(newValue, forKey: "offAt") }
-    }
-
-    private static func checked(_ triggers: [Trigger]) -> [Trigger] {
-        var ids: Set<String> = []
-        return triggers.filter { ids.insert($0.id).inserted }.prefix(Trigger.most).map {
-            var t = $0
-            t.name = String(t.name.prefix(Trigger.longestName))
-            t.apps = Array(t.apps.prefix(Trigger.mostApps))
-            if let h = t.hours, !h.valid { (t.on, t.hours) = (false, .init()) }
-            return t
-        }
-    }
+    /// Set by the user or an administrator in System Settings; 0 is never.
+    var logoutMinutes: Int { max(0, store.integer(forKey: "com.apple.autologout.AutoLogOutDelay")) / 60 }
 }

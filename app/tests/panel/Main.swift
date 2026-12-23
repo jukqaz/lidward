@@ -29,15 +29,14 @@ enum PanelTests {
                 dialogs()
             case "panel": panel()
             case "general": settings(.general)
-            case "triggers":
-                settings(.triggers)
-                editor()
-            case "screen": settings(.screen)
+            case "awake": settings(.awake)
             case "safety": settings(.safety)
-            case "window": window()
+            case "window":
+                settings(.status)
+                window()
             case "pictures": Pictures.save(to: CommandLine.arguments[2])
             default:
-                check("part", false, "looks, panel, general, triggers, screen, safety, window or pictures <folder>")
+                check("part", false, "looks, panel, general, awake, safety, window or pictures <folder>")
             }
         }
         exit(failed ? 1 : 0)
@@ -90,8 +89,6 @@ enum PanelTests {
         let window: NSWindow
         private let size: () -> NSSize
         private(set) var commands: [MenuCommand] = []
-        /// Sheets that opened. Each closes at once, so that the rest stays in reach.
-        private(set) var sheets = 0
         private var menus: NSObjectProtocol?
         private let picker = Picker()
 
@@ -124,10 +121,6 @@ enum PanelTests {
         /// The size the window really takes.
         @discardableResult func show(_ state: MenuSnapshot) -> NSSize {
             model.state = state
-            return fit()
-        }
-
-        @discardableResult func fit() -> NSSize {
             window.setContentSize(size())
             RunLoop.main.run(until: .now + 0.03)
             return window.frame.size
@@ -151,10 +144,6 @@ enum PanelTests {
             let left = NSApp.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true)
             left.map(window.sendEvent)
             RunLoop.main.run(until: .now + 0.004)
-            if let sheet = window.attachedSheet {
-                sheets += 1
-                window.endSheet(sheet)
-            }
         }
 
         /// Clicks along a line and returns each command once, in order. The
@@ -241,19 +230,17 @@ enum PanelTests {
         let spoken = inBoth {
             Samples.all.allSatisfy { item in
                 let s = item.state
-                let button = s.serviceStep.map { width($0.title, .systemFont(ofSize: 13)) + 38 } ?? 0
+                // The switch, or the button for the service.
+                let button = s.serviceStep.map { width($0.title, .systemFont(ofSize: 13)) + 38 } ?? 74
                 let mark: CGFloat = s.glyph == .alert && s.serviceStep == nil ? 22 : 0
                 fit(s.status.title, PanelView.title, inner - mark - button)
-                for text in [s.status.summary, s.note] { fit(text, PanelView.note, inner - button) }
+                fit(s.note, PanelView.note, inner - button)
                 return [s.status.title, s.status.summary, s.note].allSatisfy { hangul($0) == Language.korean }
             }
         }
         _ = inBoth {
-            // “Manual” with its longest time next to it, in half of the row.
-            let time = Options.times.map { width(MenuSnapshot.timeTitle($0), PanelView.note) }.max() ?? 0
-            let used = width(PanelView.manual(), PanelView.label) + 1 + time + 14 + 2 * PanelView.inset + 12
-            let half = (inner - PanelView.gap) / 2
-            if used > half { tight.insert("manual \(Int(used))>\(Int(half))") }
+            let time = Samples.named("power").spans.map { width($0.title, PanelView.label) }.max() ?? 0
+            fit(PanelView.howLong(), PanelView.text, inner - time - 50)
             return true
         }
         check("fit", tight.isEmpty, tight.isEmpty ? "두 언어의 모든 상태에서 잘리는 문구 없음" : tight.sorted().joined(separator: " / "))
@@ -272,16 +259,12 @@ enum PanelTests {
 
         let labels = inBoth {
             let titles =
-                Heat.allCases.map(\.title) + UpdateMode.allCases.map(\.title) + Trigger.Condition.allCases.map(\.title)
-                + SettingsPane.allCases.map(\.title) + Options.times.map(MenuSnapshot.timeTitle)
-                + Trigger.presets.map(\.title) + [
-                    Trigger().title, Trigger.Hours().text, Trigger.Hours(days: [1, 4]).text,
-                ]
-            let panel =
-                [PanelView.settings(), PanelView.manual(), PanelView.off(), PanelView.offHelp()]
-                + [0, 30].map { PanelView.help($0, then: Samples.holding.next) }
-            let texts = titles + panel
-            return texts.allSatisfy { hangul($0) == Language.korean }
+                Heat.allCases.map(\.title) + UpdateMode.allCases.map(\.title) + LidAction.allCases.map(\.title)
+                + Ending.allCases.map(\.title) + NoticeLevel.allCases.map(\.title)
+                + SettingsPane.allCases.map(\.title) + Samples.named("power").spans.map(\.title)
+                + Ending.allCases.map(Samples.named("off").status.next)
+                + [PanelView.settings(), PanelView.keep(), PanelView.howLong()]
+            return titles.allSatisfy { hangul($0) == Language.korean }
         }
         check("language", spoken && labels, "한국어·영어 상태 \(Samples.all.count)개와 단추 문구가 섞이지 않음")
     }
@@ -291,29 +274,25 @@ enum PanelTests {
     @MainActor static func panel() {
         let stand = Stand { PanelView(model: $0) }
         let right = PanelView.width - 1
-        // From the lower edge: the line about the Mac, a divider, the two buttons.
-        let y = PanelView.margin + 3 * PanelView.padding + PanelView.line + 1 + PanelView.button / 2
-        func row(_ name: String) -> [MenuCommand] {
+        // From the lower edge: the line about the Mac, a divider, the time, the switch.
+        let row = PanelView.margin + 3 * PanelView.padding + PanelView.line + 1 + PanelView.row / 2
+        let head = row + PanelView.row / 2 + PanelView.padding + 20
+        func press(_ name: String) -> [MenuCommand] {
             stand.show(Samples.named(name))
-            return stand.sweep(from: NSPoint(x: 30, y: y), to: NSPoint(x: right, y: y))
+            return [head, row].flatMap { stand.sweep(from: NSPoint(x: 30, y: $0), to: NSPoint(x: right, y: $0)) }
         }
 
-        // The menu gives its first time that isn't picked.
-        let buttons = [("off", 0), ("trigger", 0), ("heat", 0), ("unlimited", 0), ("timer", 60), ("timer-long", 240)]
-            .filter { name, time in row(name) != [.manual(time), .manual(15), .off] }
+        // The switch gives what it would turn on, or off. The menu gives its
+        // first time that isn't picked.
+        let (quarter, power) = (MenuCommand.on(.minutes(15)), MenuCommand.on(.power))
+        let wrongRows = [
+            ("off", .on(.minutes(0)), quarter), ("unlimited", .off, power), ("timer-off", .off, quarter),
+            ("timer-long", .off, power), ("power", .off, quarter), ("power-off", power, quarter),
+            ("power-wait", .on(.minutes(0)), quarter), ("power-cut", .off, quarter), ("heat", .off, quarter),
+        ].filter { (item: (String, MenuCommand, MenuCommand)) in press(item.0) != [item.1, item.2] }
         check(
-            "buttons", buttons.isEmpty,
-            buttons.isEmpty ? "어떤 상태에서도 수동 · 시간 고르기 · 해제" : "\(buttons.map { "\($0.0) \(row($0.0))" })")
-
-        // What is lit: by hand, off, or neither while a trigger keeps it on.
-        let lit = [
-            ("unlimited", true, false), ("timer", true, false), ("heat", true, false), ("off", false, true),
-            ("power-off", false, true), ("power-wait", false, true), ("power", false, false), ("trigger", false, false),
-        ].filter { name, manual, off in
-            let state = Samples.named(name)
-            return (state.manual, state.off) != (manual, off)
-        }
-        check("lit", lit.isEmpty, lit.isEmpty ? "수동·해제 표시 · 트리거로 켜지면 둘 다 비움" : "\(lit)")
+            "switch", wrongRows.isEmpty,
+            wrongRows.isEmpty ? "어떤 상태에서도 켜기/끄기와 시간 고르기" : "\(wrongRows.map { "\($0.0) \(press($0.0))" })")
 
         var wrong: [String] = []
         for item in Samples.all where item.state.serviceStep != nil {
@@ -335,7 +314,7 @@ enum PanelTests {
             "service", wrong.isEmpty,
             wrong.isEmpty ? "설치·다시 설치·업데이트 단추 · 할 수 없을 때 차단" : wrong.joined(separator: ", "))
 
-        let locked = ["busy", "version"].allSatisfy { row($0).isEmpty }
+        let locked = ["busy", "version"].allSatisfy { press($0).isEmpty }
         let height = stand.show(Samples.named("power")).height
         let gear = stand.sweep(from: NSPoint(x: 200, y: height - 26), to: NSPoint(x: right, y: height - 26))
         let line = PanelView.margin + PanelView.padding + PanelView.line / 2
@@ -387,75 +366,44 @@ enum PanelTests {
 
         // Every control from top to bottom; a menu gives its first other value.
         let update: [MenuCommand] = [.update, set { $0.updates = .never }]
-        let looks: [MenuCommand] = [.login, set { $0.countdown = false }]
-        let notices = [set { $0.notifyPause = false }, set { $0.notifyEnd = true }, set { $0.notifyChange = true }]
-        let rest = looks + notices
+        let rest: [MenuCommand] = [.login, set { $0.countdown = false }, set { $0.notices = .never }]
         expect("general", .general, update + rest + [.restart, .quit])
         expect("updating", .general, rest + [.restart, .quit]) { $0.updateBusy = true }
         expect("no updates", .general, rest + [.restart, .quit]) { $0.updateReady = false }
         expect("no admin", .general, update + rest + [.quit]) { $0.adminReady = false }
-        expect("notices off", .general, update + rest + [.noticeSettings, .restart, .quit]) {
+        expect("notices off", .general, update + rest + [.open(.notices), .restart, .quit]) {
             $0.noticesAllowed = false
         }
         expect("busy", .general, []) { $0.busy = true }
 
-        let switches = sample.options.triggers.indices.map { i in set { $0.triggers[i].on.toggle() } }
-        let linger = [chose { $0.linger = 0 }]
-        expect("triggers", .triggers, [chose { $0.onPower = false }] + switches + linger)
-        expect("triggers unknown", .triggers, []) { $0.status.version = nil }
-        // The first entry of the menu is a preset that was deleted.
-        expect(
-            "deleted", .triggers,
-            [chose { $0.onPower = false }]
-                + switches.dropFirst().map { command in
-                    guard case .set(var options) = command else { return command }
-                    options.triggers.removeFirst()
-                    return .set(options)
-                } + [set { $0.triggers.append($0.triggers.removeFirst()) }] + linger
-        ) { $0.options.triggers.removeFirst() }
-
-        let idle = [set { $0.idleMinutes = 0 }, set { $0.idleMinutes = 1 }]
-        let lock = [chose { $0.lockOnOpen = false }, chose { $0.lockAfter = 60 }]
-        expect("screen", .screen, idle + lock)
-        expect("no brightness", .screen, lock) { $0.brightnessAvailable = false }
-        for (answer, more) in [(.atOnce, []), (.later, [.lockSettings]), (.unknown, [.lockSettings])]
+        let first = [chose { $0.onPower = false }, set { $0.ending = .screen }]
+        let lid = [chose { $0.lid = .stay }]
+        let idle = [set { $0.idleMinutes = 0 }]
+        expect("awake", .awake, first + lid + idle)
+        for (answer, more) in [(.atOnce, []), (.later, [.open(.lock)]), (.unknown, [.open(.lock)])]
             as [(ScreenLock.Answer, [MenuCommand])]
         {
-            expect("lock \(answer)", .screen, idle + lock + more) { $0.screenLock = answer }
+            expect("lock \(answer)", .awake, first + lid + more + idle) { $0.screenLock = answer }
         }
+        expect("no brightness", .awake, first + lid + idle) { $0.brightnessAvailable = false }
         // A screen left to macOS: its menu keeps it on again.
-        expect("asleep", .screen, [.choose(sample.status.choice)] + lock.map(Self.asleep)) {
+        expect("asleep", .awake, first.map(Self.asleep) + lid.map(Self.asleep) + [.choose(sample.status.choice)]) {
             ($0.status.choice.display, $0.options.idleMinutes) = (false, 0)
         }
-        expect("screen unknown", .screen, []) { $0.status.version = nil }
+        expect("awake unknown", .awake, [first[1]]) { $0.status.version = nil }
 
-        let battery = [chose { $0.closedHours = 1 }]
-        let heat = [
-            chose { $0.heatWarm = .notify }, chose { $0.heatHot = .none }, chose { $0.heatAfter = 15 },
-            chose { $0.heatEarly = false },
-        ]
-        let wifi = [
-            set { $0.wifi = false }, set { $0.wifiAfter = 1 }, set { $0.wifiAgain = 5 },
-            set { $0.wifiClosedOnly = false },
-        ]
-        expect("safety", .safety, battery + heat + wifi)
+        let limits = [chose { $0.closedHours = 1 }, chose { $0.heat = .warm }]
+        let wifi = [set { $0.wifi = false }]
+        expect("safety", .safety, limits + wifi)
         expect("safety unknown", .safety, wifi) { $0.status.version = nil }
+        expect("logout", .status, [.open(.logout)]) { $0.logoutMinutes = 60 }
+        expect("status", .status, [])
         check(
             tested.rawValue, wrong.isEmpty,
             wrong.isEmpty ? "조작 \(count)번이 모두 제 값만 바꿈 · 할 수 없을 때는 해당 부분만 차단" : wrong.joined(separator: "\n\t"))
 
-        // Hotter never does less: the menu offers only a pause.
-        if tested == .safety {
-            var state = sample
-            state.status.choice.heatWarm = .stop
-            let less = column(.safety, edge, state).contains {
-                if case .choose(let choice) = $0 { choice.heatHot != sample.status.choice.heatHot } else { false }
-            }
-            check("heat", !less, "더 뜨거울 때 덜 멈추는 값은 고를 수 없음")
-        }
-
         // On the sliders' track, away from the sample values.
-        guard tested == .screen || tested == .safety else { return }
+        guard tested == .awake || tested == .safety else { return }
         let level = column(tested, SettingsView.width - 150, sample).lazy.compactMap { command -> Int? in
             switch command {
             case .set(let o) where o.idleFloor != sample.options.idleFloor: o.idleFloor
@@ -463,63 +411,22 @@ enum PanelTests {
             default: nil
             }
         }.first
-        let range = tested == .screen ? Options.idleFloors : Choice.floors
+        let range = tested == .awake ? Options.idleFloors : Choice.floors
         check(
             "slider", level.map { $0 % 5 == 0 && range.contains($0) } ?? false,
             "\(tested.title) \(level ?? -1)% · 5% 단위")
     }
 
-    /// The sheet for one trigger: nothing is sent before Done.
-    @MainActor static func editor() {
-        let state = Samples.settings
-        /// What the buttons between two places send, if wanted after changing everything in the form.
-        func commands(_ draft: Trigger, from a: CGFloat, to b: CGFloat, edit: Bool = false) -> [MenuCommand] {
-            let stand = Stand { TriggerEditor(model: $0, draft: draft) }
-            defer { stand.close() }
-            stand.model.pickApps = { ["com.apple.Music", "com.apple.Terminal"] }
-            let top = stand.show(state).height
-            let x = TriggerEditor.width - 40
-            let early = edit ? stand.sweep(from: NSPoint(x: x, y: top - 60), to: NSPoint(x: x, y: 60), step: 9) : []
-            stand.fit()
-            return early + stand.sweep(from: NSPoint(x: a, y: 30), to: NSPoint(x: b, y: 30))
-        }
-        let (left, cancel, done) = ((24.0, 60.0), (315.0, 335.0), (365.0, 395.0))
-        let made = commands(Trigger(id: "new", on: true), from: done.0, to: done.1, edit: true)
-        var added = false
-        if made.count == 1, case .set(let options) = made[0], let last = options.triggers.last {
-            added =
-                options.triggers.dropLast() == state.options.triggers[...] && last.id == "new" && last.active
-                && !last.apps.isEmpty
-        }
-        let meeting = state.options.triggers[1]
-        var rest = state.options
-        rest.triggers.remove(at: 1)
-        let deleted = commands(meeting, from: left.0, to: left.1) == [.set(rest)]
-        let cancelled = commands(meeting, from: cancel.0, to: cancel.1).isEmpty
-        // Without a condition, or with hours but no day, it would never be met.
-        let empty = [Trigger(id: "x", on: true), Trigger(id: "x", on: true, hours: .init(days: []))]
-            .allSatisfy { commands($0, from: left.0, to: done.1).isEmpty }
-        check(
-            "editor", added && deleted && cancelled && empty,
-            added && deleted && cancelled && empty
-                ? "완료해야 바뀜 · 새로 만들기·삭제·취소 · 조건이 없으면 완료 불가"
-                : "\(made) \(deleted) \(cancelled) \(empty)")
-
-        // The buttons next to the switches open the sheet.
-        let stand = Stand { SettingsView(pane: .triggers, model: $0) }
-        let height = stand.show(state).height
-        let sent = stand.sweep(
-            from: NSPoint(x: SettingsView.width - 86, y: height),
-            to: NSPoint(x: SettingsView.width - 86, y: height - 280),
-            step: 9)
-        stand.close()
-        check("edit", sent.isEmpty && stand.sheets > 0, "편집 단추가 트리거 창을 엶 \(stand.sheets)")
-    }
-
     private static func asleep(_ command: MenuCommand) -> MenuCommand {
-        guard case .choose(var choice) = command else { return command }
-        choice.display = false
-        return .choose(choice)
+        switch command {
+        case .choose(var choice):
+            choice.display = false
+            return .choose(choice)
+        case .set(var options):
+            options.idleMinutes = 0
+            return .set(options)
+        default: return command
+        }
     }
 
     @MainActor static func window() {
@@ -586,9 +493,6 @@ enum PanelTests {
             let texts = alerts.flatMap { [$0.messageText, $0.informativeText] + $0.buttons.map(\.title) }
             return texts.allSatisfy { hangul($0) == Language.korean }
         }
-        var watched = Samples.named("trigger").status
-        watched.choice.linger = 300
-        let wait = Dialogs.leaving(watched).messageText.contains("7분")
         let warned = Dialogs.leaving(remote).informativeText != Dialogs.leaving(Samples.holding).informativeText
         let (alert, field) = FileVaultRestart.prompt()
         let buttons = alert.buttons
@@ -597,7 +501,7 @@ enum PanelTests {
             && buttons[0].hasDestructiveAction && alert.window.defaultButtonCell === buttons[1].cell
         check(
             "restart",
-            words && wait && warned && safe && alert.accessoryView === field && field.stringValue.isEmpty
+            words && warned && safe && alert.accessoryView === field && field.stringValue.isEmpty
                 && (try? restartInput()) == true,
             "확인 창 4개 두 언어 · 덮은 채 끄기 경고 · 재시동 기본은 취소 · 두 인증 입력 분리")
     }

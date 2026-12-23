@@ -63,7 +63,7 @@ final class ScreenController {
         if onConsole { session.restore(reason: reason, sessionIdle: Self.idle) }
     }
 
-    private static func idle() -> TimeInterval {
+    static func idle() -> TimeInterval {
         CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput)
     }
 }

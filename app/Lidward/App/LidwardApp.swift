@@ -72,7 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func perform(_ command: MenuCommand) {
         switch command {
-        case .manual, .off, .choose: break
+        case .on, .off: break
         // The rest open a window of their own.
         default: panel.dismiss()
         }

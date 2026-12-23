@@ -1,19 +1,29 @@
 import Foundation
 
-/// What to do when a closed Mac gets hot. Hotter never does less.
-enum Heat: String, CaseIterable, Comparable {
-    case none, notify, stop
+/// The thermal pressure at which a closed Mac pauses.
+enum Heat: Int, CaseIterable {
+    case warm = 1
+    case hot, over
 
     var title: String {
         switch self {
-        case .none: tr("안 함", "Do Nothing")
-        case .notify: tr("알리기", "Notify")
-        case .stop: tr("중지", "Pause")
+        case .warm: tr("따뜻하면 중지", "Pause When Warm")
+        case .hot: tr("뜨거우면 중지", "Pause When Hot")
+        case .over: tr("과열되면 중지", "Pause When Overheating")
         }
     }
+}
 
-    static func < (a: Heat, b: Heat) -> Bool {
-        (allCases.firstIndex(of: a) ?? 0) < (allCases.firstIndex(of: b) ?? 0)
+/// What closing the lid does while it is on.
+enum LidAction: CaseIterable {
+    case stay, lock, sleep
+
+    var title: String {
+        switch self {
+        case .stay: tr("켜 두기", "Stay Awake")
+        case .lock: tr("켜 두고, 열 때 잠그기", "Stay Awake, Lock on Opening")
+        case .sleep: tr("절전하기", "Sleep")
+        }
     }
 }
 
@@ -22,35 +32,28 @@ struct Choice: Equatable {
     /// On until then, or without an end.
     var until: Date?
     var unlimited = false
-    /// The trigger the service checks itself.
+    /// Turns on by itself while external power is connected.
     var onPower = false
-    /// Triggers that only the app can check.
-    var others = false
-    /// Seconds to stay on after the triggers end.
-    var linger = 0
+    /// Stays on with the lid closed, too.
+    var awakeClosed = true
+    var lockOnOpen = false
     /// The display stays on too.
     var display = true
-    var lockOnOpen = false
-    /// Seconds the lid has to be closed for that.
-    var lockAfter = 0
-    var heatWarm = Heat.none
-    var heatHot = Heat.none
-    /// One level sooner on battery.
-    var heatEarly = true
-    /// Seconds the heat has to last.
-    var heatAfter = 60
+    var heat = Heat.over
     var floor = 20
     /// How long a closed Mac may stay on with battery power; 0 is no limit.
     var closedHours = 4
 
-    static let lingers = [0, 20, 60, 300, 900, 1800]
-    static let lockAfters = [0, 60, 300, 900]
-    static let heatAfters = [15, 30, 60]
     static let floors = 10...50
     static let hours = [1, 2, 4, 8, 12, 0]
 
+    /// Turned on by hand.
     var manual: Bool { until != nil || unlimited }
-    var asksForNotice: Bool { heatWarm == .notify || heatHot == .notify }
+
+    var lid: LidAction {
+        get { !awakeClosed ? .sleep : lockOnOpen ? .lock : .stay }
+        set { (awakeClosed, lockOnOpen) = (newValue != .sleep, newValue == .lock) }
+    }
 
     /// The part of the service's report about it. Anything unreadable is the default.
     static func read(_ report: [String: Any]) -> Choice {
@@ -64,17 +67,12 @@ struct Choice: Equatable {
         c.until = (report["until"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) }
         flag("unlimited", \.unlimited)
         flag("on_power", \.onPower)
-        flag("others", \.others)
-        flag("display", \.display)
+        flag("awake_closed", \.awakeClosed)
         flag("lock_on_open", \.lockOnOpen)
-        flag("heat_early", \.heatEarly)
-        number("linger_s", \.linger, 0...1800)
-        number("lock_after_s", \.lockAfter, 0...3600)
-        number("heat_after_s", \.heatAfter, 15...60)
+        flag("display", \.display)
         number("battery_floor", \.floor, floors)
         number("closed_hours", \.closedHours, 0...12)
-        c.heatWarm = (report["heat_warm"] as? String).flatMap(Heat.init) ?? .none
-        c.heatHot = (report["heat_hot"] as? String).flatMap(Heat.init) ?? .none
+        c.heat = (report["heat_stop"] as? Int).flatMap(Heat.init) ?? .over
         return c
     }
 
@@ -85,21 +83,15 @@ struct Choice: Equatable {
             if self[keyPath: path] != old[keyPath: path] { list += [name, text(self[keyPath: path])] }
         }
         func flag(_ on: Bool) -> String { on ? "on" : "off" }
-        func wait(_ seconds: Int) -> String { seconds == 0 ? "off" : "\(seconds)s" }
         if until != old.until || unlimited != old.unlimited {
             let left = until.map { "\(max(60, Int($0.timeIntervalSince(now).rounded())))s" }
             list += ["--for", unlimited ? "forever" : left ?? "off"]
         }
         add("--on-power", \.onPower, flag)
-        add("--others", \.others, flag)
-        add("--linger", \.linger, wait)
-        add("--display", \.display, flag)
+        add("--awake-closed", \.awakeClosed, flag)
         add("--lock-on-open", \.lockOnOpen, flag)
-        add("--lock-after", \.lockAfter, wait)
-        add("--heat-warm", \.heatWarm, \.rawValue)
-        add("--heat-hot", \.heatHot, \.rawValue)
-        add("--heat-early", \.heatEarly, flag)
-        add("--heat-after", \.heatAfter, String.init)
+        add("--display", \.display, flag)
+        add("--heat-stop", \.heat) { "\($0.rawValue)" }
         add("--floor", \.floor, String.init)
         add("--closed-hours", \.closedHours, String.init)
         return list
@@ -117,26 +109,26 @@ struct Choice: Equatable {
 /// Shows a choice at once instead of a second later. Whether the Mac is really
 /// kept awake always comes from the service.
 struct PendingChoice {
-    private var choice: Choice?
+    private var wanted: (choice: Choice, muted: Bool)?
     private var deadline = ContinuousClock.now
 
-    mutating func set(_ choice: Choice, now: ContinuousClock.Instant = .now) {
-        self.choice = choice
+    mutating func set(_ choice: Choice, muted: Bool = false, now: ContinuousClock.Instant = .now) {
+        wanted = (choice, muted)
         deadline = now.advanced(by: .seconds(5))
     }
 
-    mutating func clear() { choice = nil }
+    mutating func clear() { wanted = nil }
 
     /// The status with the choice on top, until the service reports the same
     /// or takes too long.
     mutating func shown(over status: DaemonStatus, now: ContinuousClock.Instant = .now) -> DaemonStatus {
-        guard let choice else { return status }
-        guard now < deadline, !choice.matches(status.choice) else {
+        guard let wanted else { return status }
+        guard now < deadline, !(wanted.choice.matches(status.choice) && wanted.muted == status.powerMuted) else {
             clear()
             return status
         }
         var s = status
-        s.choice = choice
+        (s.choice, s.powerMuted) = wanted
         return s
     }
 }

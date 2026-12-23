@@ -31,7 +31,8 @@ import SwiftUI
 
     private struct Panels: View {
         static let shown = [
-            "unlimited", "timer", "trigger", "power", "off", "unlimited-battery", "trigger-ended", "power-off", "heat",
+            "off", "unlimited", "timer-off", "power", "open-only", "power-off", "power-cut", "unlimited-battery",
+            "heat",
             "install",
         ]
         var body: some View {
@@ -51,26 +52,11 @@ import SwiftUI
     private struct Pair: View {
         var body: some View {
             HStack(spacing: 36) {
-                PanelView(model: model("timer"))
-                PanelView(model: model("trigger"))
+                PanelView(model: model("off"))
+                PanelView(model: model("timer-off"))
             }
             .padding(36)
             .background(LinearGradient(colors: [.blue, .indigo], startPoint: .topLeading, endPoint: .bottomTrailing))
-        }
-    }
-
-    /// The sheet for a trigger: a preset, one with hours, and a new one.
-    private struct Editors: View {
-        var body: some View {
-            HStack(alignment: .top, spacing: 24) {
-                ForEach(["meeting", "work", "new"], id: \.self) { id in
-                    TriggerEditor(
-                        model: model("off"), draft: Trigger.presets.first { $0.id == id } ?? Trigger(on: true)
-                    )
-                    .background(Color(nsColor: .windowBackgroundColor)).clipShape(.rect(cornerRadius: 16))
-                }
-            }
-            .padding(24).background(.black)
         }
     }
 
@@ -110,7 +96,6 @@ import SwiftUI
                 window.put()
                 windows.append((window, "settings-\(language)-\(pane.rawValue)"))
             }
-            windows.append((board(Editors()), "editors-\(language)"))
             settle(1.5)
             for (window, name) in windows { shoot(window, "\(folder)/\(name).png") }
             for (window, _) in windows { window.orderOut(nil) }

@@ -23,24 +23,17 @@ struct DaemonStatus: Equatable {
     var settingsError: String?
     var version: String?
     var thermalPressure: Int?
-    /// Why it is on: “timer”, “on” without an end, “ac”, or “trigger” for one
-    /// the app checks.
+    /// Why it is on: “timer”, “on” without an end, or “ac”.
     var reason: String?
     /// Services before 0.9 don’t report it. Nothing can be chosen there.
     var choice = Choice()
-    /// One of the app’s triggers is met, as far as the service knows.
-    var met = false
     /// The user turned it off, so power has to come back before it counts.
     var powerMuted = false
-    /// When that was, for the triggers the app checks.
-    var offAt: Int?
     /// Minutes awake on battery with the lid closed, towards the limit.
     var closedMinutes = 0
-    /// The triggers that are met, by name.
-    var triggers: [String] = []
-    /// Hot enough for the notification the user chose.
+    /// Any hotter, and it pauses.
     var heatNotice = false
-    /// Until it turns off because its triggers ended.
+    /// Until it turns off because the power is gone.
     var graceSeconds: Int?
     var charging: Bool?
     /// Until the battery is empty, or full while charging.
@@ -104,11 +97,8 @@ struct DaemonStatus: Equatable {
         s.displayRequested = o["display_requested"] as? Bool
         s.settingsError = o["settings_error"] as? String
         s.reason = o["reason"] as? String
-        let choice = o["conditions"] as? [String: Any] ?? [:]
-        s.choice = Choice.read(choice)
-        if let until = choice["met_until"] as? NSNumber { s.met = until.doubleValue > Date().timeIntervalSince1970 }
+        s.choice = Choice.read(o["conditions"] as? [String: Any] ?? [:])
         s.powerMuted = o["power_muted"] as? Bool ?? false
-        s.offAt = choice["off_at"] as? Int
         s.closedMinutes = o["closed_min"] as? Int ?? 0
         s.heatNotice = o["heat_notice"] as? Bool ?? false
         s.graceSeconds = o["grace_remaining_s"] as? Int
@@ -132,9 +122,9 @@ struct DaemonStatus: Equatable {
     /// Older services ignore the conditions file.
     var canChoose: Bool { running && !needsServiceUpdate && !serviceVersionUnknown }
     /// The user's choice asks for a hold on this supply. An unknown supply
-    /// doesn't end one.
+    /// doesn't end one, nor does a power cut that may be over in a moment.
     var wanted: Bool {
-        choice.manual || (choice.onPower && !powerMuted && power != "battery") || (choice.others && met)
+        choice.manual || (choice.onPower && !powerMuted && (power != "battery" || graceSeconds != nil))
     }
     /// Whether the service would hold with these choices.
     var keepsAwake: Bool {
@@ -142,7 +132,7 @@ struct DaemonStatus: Equatable {
         if lidClosed == true, power == "battery", choice.closedHours > 0, closedMinutes >= choice.closedHours * 60 {
             return false
         }
-        return wanted
+        return wanted && !(sleepsAtOnce && !choice.awakeClosed)
     }
     /// Letting go now puts the Mac to sleep before anyone opens the lid.
     var sleepsAtOnce: Bool { lidClosed == true && clamshellSleeps != false }
