@@ -162,7 +162,8 @@ pub enum Action {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
     PowerChanged(Power),
-    Lingering,
+    /// Seconds left: a cable that came loose moments ago already used some.
+    Lingering(u64),
     LidOpened,
     Holding(Reason),
     Conflict,
@@ -585,7 +586,8 @@ pub fn step(m: &mut Memory, i: &Inputs) -> Step {
     let reason = i.reasons.on(i.power).filter(|_| !shut);
     let lingers = lingers && !shut && stopped.is_none() && reason.is_none();
     if lingers && !waited {
-        s.events.push(Event::Lingering);
+        let left = m.linger_left(i).unwrap_or_default();
+        s.events.push(Event::Lingering(left));
     }
     let reason = reason.or(m.reason.filter(|_| lingers));
     if let (None, Some(reason)) = (stopped, reason) {
@@ -1655,7 +1657,7 @@ mod tests {
                 let s = step(&mut m, &waits(t, Power::Battery, true, true));
                 assert_eq!(s.actions, [], "{t}s");
                 assert_eq!((s.phase, s.display_hold), (Phase::Holding, Some(true)));
-                assert_eq!(s.events.contains(&Event::Lingering), t == 1);
+                assert_eq!(s.events.contains(&Event::Lingering(OUT)), t == 1);
                 assert_eq!(
                     m.linger_left(&waits(0, Power::Battery, true, true)),
                     Some(OUT + 1 - t)
@@ -1688,7 +1690,7 @@ mod tests {
     #[test]
     fn a_flickering_supply_uses_up_the_wait() {
         let mut m = owned();
-        let mut out = 0;
+        let (mut out, mut told) = (0, vec![]);
         for t in 0..200 {
             // Off for 19 s, on for 6 s, again and again.
             let power = if t % 25 < 6 {
@@ -1698,11 +1700,16 @@ mod tests {
             };
             let s = step(&mut m, &waits(t, power, true, true));
             out += u64::from(power == Power::Battery);
+            told.extend(s.events.iter().filter_map(|e| match e {
+                Event::Lingering(left) => Some(*left),
+                _ => None,
+            }));
             if s.actions.contains(&Action::SetSleepDisabled(false)) {
                 break;
             }
         }
         assert!((OUT..=OUT + 3).contains(&out), "{out}");
+        assert_eq!(told, [OUT, 2]);
     }
 
     #[test]

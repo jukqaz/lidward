@@ -1097,12 +1097,12 @@ fn emit(lv: Lv, event: &str, msg: &str, c: &Ctx) {
 fn describe(event: &Event, wanted: &Conditions) -> (Lv, &'static str, String) {
     match event {
         Event::PowerChanged(p) => (Lv::Info, "power", format!("power: {}", p.label())),
-        Event::Lingering => (
+        Event::Lingering(left) => (
             Lv::Info,
             "linger",
             format!(
-                "the power is gone: staying awake for up to {} more",
-                files::human_secs(wanted.power_wait.into())
+                "the power is gone: staying awake for {} more",
+                files::human_secs(*left)
             ),
         ),
         Event::LidOpened => (
