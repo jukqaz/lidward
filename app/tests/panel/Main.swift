@@ -74,6 +74,10 @@ enum PanelTests {
         /// Sheets that opened. Each closes at once, so that the rest stays in reach.
         private(set) var sheets = 0
         private var menus: NSObjectProtocol?
+        /// macOS 26 keeps what was picked although nothing changed, so that a
+        /// second click on the same menu would pick something else.
+        private var menu: (titles: [String], y: CGFloat)?
+        private var y: CGFloat = 0
 
         init(_ view: (AppState) -> some View) {
             window = NSWindow(
@@ -88,9 +92,12 @@ enum PanelTests {
             // A menu closes at once, with its first other value chosen.
             menus = NotificationCenter.default.addObserver(
                 forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil
-            ) { note in
+            ) { [unowned self] note in
                 guard let menu = note.object as? NSMenu else { return }
                 RunLoop.main.perform(inModes: [.eventTracking]) { menu.cancelTrackingWithoutAnimation() }
+                let titles = menu.items.map(\.title)
+                if let last = self.menu, last.titles == titles, abs(last.y - y) < 30 { return }
+                self.menu = (titles, y)
                 if let i = menu.items.firstIndex(where: { $0.state == .off && !$0.isSeparatorItem }) {
                     menu.performActionForItem(at: i)
                 }
@@ -116,6 +123,7 @@ enum PanelTests {
         }
 
         private func click(_ point: NSPoint) {
+            y = point.y
             func event(_ type: NSEvent.EventType) -> NSEvent? {
                 NSEvent.mouseEvent(
                     with: type, location: point, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
@@ -139,6 +147,7 @@ enum PanelTests {
         /// positions of single controls stay free to change.
         func sweep(from a: NSPoint, to b: NSPoint, step: CGFloat = 12) -> [MenuCommand] {
             commands = []
+            menu = nil
             let count = max(1, Int(max(abs(b.x - a.x), abs(b.y - a.y)) / step))
             for i in 0...count {
                 let t = CGFloat(i) / CGFloat(count)
@@ -471,7 +480,20 @@ enum PanelTests {
         let meeting = state.options.triggers[1]
         var rest = state.options
         rest.triggers.remove(at: 1)
-        let deleted = commands(meeting, from: left.0, to: left.1) == [.set(rest)]
+        let removal = commands(meeting, from: left.0, to: left.1)
+        let deleted = removal == [.set(rest)]
+        if !deleted {
+            let stand = Stand { TriggerEditor(model: $0, draft: meeting) }
+            let size = stand.show(state)
+            print("DBG size \(size) window \(stand.window.frame.size) got \(removal.count)")
+            for y in stride(from: 6.0, to: 90, by: 6) {
+                let found = [30.0, 45, 60].map { x in
+                    stand.window.orderFrontRegardless()
+                    return stand.sweep(from: NSPoint(x: x, y: y), to: NSPoint(x: x, y: y)).count
+                }
+                print("DBG y \(y) \(found) visible \(stand.window.isVisible)")
+            }
+        }
         let cancelled = commands(meeting, from: cancel.0, to: cancel.1).isEmpty
         // Without a condition, or with hours but no day, it would never be met.
         let empty = [Trigger(id: "x", on: true), Trigger(id: "x", on: true, hours: .init(days: []))]
