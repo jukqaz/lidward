@@ -5,7 +5,7 @@ set -eu
 cd "$(dirname "$0")/.."
 out=$(mktemp -d "${TMPDIR:-/tmp}/lidward-app-tests.XXXXXXXX")
 cleanup() {
-  for binary in panel brightness-policy brightness-session status updates; do
+  for binary in panel brightness-policy brightness-session status updates wifi; do
     rm -f "$out/$binary"
   done
   rmdir "$out"
@@ -41,8 +41,11 @@ swiftc Lidward/Services/BrightnessPolicy.swift Lidward/Services/BrightnessSessio
   tests/brightness-session/main.swift -o "$out/brightness-session"
 "$out/brightness-session"
 swiftc $status Lidward/Models/Choice.swift Lidward/Models/LogEvent.swift \
-  Lidward/Services/LidwardCLI.swift Lidward/Support/Language.swift tests/status/main.swift -o "$out/status"
+  Lidward/Services/LidwardCLI.swift Lidward/Services/ScreenLock.swift Lidward/Support/Language.swift \
+  tests/status/main.swift -o "$out/status"
 "$out/status"
+swiftc Lidward/Services/WiFi.swift tests/wifi/main.swift -o "$out/wifi"
+"$out/wifi"
 swiftc Lidward/Services/LidwardCLI.swift Lidward/Services/AppUpdate.swift Lidward/Services/FileSwap.swift \
   Lidward/Support/Language.swift tests/updates/main.swift -o "$out/updates"
 "$out/updates"

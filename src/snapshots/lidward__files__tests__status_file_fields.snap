@@ -27,6 +27,7 @@ expression: "serde_json::to_string_pretty(&s).unwrap()"
   "thermal_pressure": 0,
   "battery_floor": 20,
   "closed_hours": 4,
+  "lock_on_open": true,
   "readings": {
     "charging": false,
     "minutes": null,

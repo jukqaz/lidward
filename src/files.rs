@@ -368,6 +368,7 @@ pub struct Status {
     pub thermal_pressure: Option<u64>,
     pub battery_floor: u8,
     pub closed_hours: u8,
+    pub lock_on_open: bool,
     pub readings: Readings,
     pub display_hold: String,
     pub end_action: String,
@@ -594,6 +595,7 @@ mod tests {
             thermal_pressure: Some(0),
             battery_floor: 20,
             closed_hours: 4,
+            lock_on_open: true,
             readings: Readings {
                 charging: Some(false),
                 minutes: None,

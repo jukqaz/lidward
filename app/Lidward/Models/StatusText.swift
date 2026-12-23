@@ -116,6 +116,7 @@ extension DaemonStatus {
         }
         if let clock { return tr("\(clock)까지 · 끝나면 \(mode.next)", "Until \(clock) · then \(mode.next)") }
         if power == "AC" && discharging { return Self.weakPower }
+        if let graceSeconds { return tr("전원 끊김 · \(graceSeconds)초 뒤 절전", "Power lost · sleeps in \(graceSeconds) sec") }
         guard mode == .on else { return tr("전원 연결 중", "While plugged in") }
         return power == "AC"
             ? tr("전원을 빼도 켜짐", "Stays on when unplugged")

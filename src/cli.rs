@@ -57,6 +57,9 @@ enum Cmd {
         /// Let the Mac sleep after this many hours awake on battery with the lid closed, 1 to 12
         #[arg(long, value_name = "HOURS", value_parser = clap::value_parser!(u8).range(1..=12))]
         closed_hours: Option<u8>,
+        /// Lock the screen when the lid opens on a Mac that stayed awake
+        #[arg(long, value_name = "on|off", value_parser = clap::builder::BoolishValueParser::new())]
+        lock_on_open: Option<bool>,
     },
     /// Show the event log
     Logs {
@@ -119,7 +122,8 @@ pub fn run() -> i32 {
             timer,
             floor,
             closed_hours,
-        } => set(mode, timer.as_deref(), floor, closed_hours),
+            lock_on_open,
+        } => set(mode, timer.as_deref(), floor, closed_hours, lock_on_open),
         Cmd::Logs {
             lines,
             follow,
@@ -217,6 +221,10 @@ fn phase_text(s: &Status) -> String {
     }
     let reason = s.reason.as_deref().unwrap_or("-");
     match s.phase.as_str() {
+        "holding" if s.power == "battery" && s.grace_remaining_s.is_some() => format!(
+            "holding ({reason}): power is out, sleeping in {} unless it comes back",
+            files::human_secs(s.grace_remaining_s.unwrap_or(0))
+        ),
         "holding" => format!("holding ({reason}): the Mac stays awake, even with the lid closed"),
         "grace" => format!(
             "grace: no reason to hold, staying awake {} more",
@@ -261,6 +269,7 @@ fn set(
     timer: Option<&str>,
     floor: Option<u8>,
     closed_hours: Option<u8>,
+    lock_on_open: Option<bool>,
 ) -> i32 {
     let now = files::now_s();
     let until = match timer {
@@ -284,16 +293,18 @@ fn set(
         c.mode = mode.unwrap_or(c.mode);
         c.battery_floor = floor.unwrap_or(c.battery_floor);
         c.closed_hours = closed_hours.unwrap_or(c.closed_hours);
+        c.lock_on_open = lock_on_open.unwrap_or(c.lock_on_open);
         c.save()?;
         Ok(c)
     };
     match change() {
         Ok(c) => {
             println!(
-                "Stay awake: {}. Pause below {}% battery, or after {} h closed on battery.",
+                "Stay awake: {}. Pause below {}% battery, or after {} h closed on battery. {} when the lid opens.",
                 mode_text(c.mode.label(), c.timer(now)),
                 c.battery_floor,
-                c.closed_hours
+                c.closed_hours,
+                if c.lock_on_open { "Lock" } else { "Don't lock" }
             );
             0
         }
@@ -387,6 +398,14 @@ fn status(json: bool) -> i32 {
         println!(
             "  safety         battery floor {}% while discharging, {} h closed on battery",
             s.battery_floor, s.closed_hours
+        );
+        println!(
+            "  when opened    {}",
+            if s.lock_on_open {
+                "locks the screen"
+            } else {
+                "leaves the screen unlocked"
+            }
         );
         if let Some(t) = s.thermal_pressure {
             let name = ["nominal", "moderate", "heavy", "trapping", "sleeping"]
@@ -1263,6 +1282,7 @@ mod tests {
             &["--mode", "off"][..],
             &["--mode", "on", "--timer", "90m", "--floor", "10"],
             &["--timer", "off", "--floor", "50", "--closed-hours", "12"],
+            &["--lock-on-open", "off"],
         ] {
             assert!(parse(ok).is_ok(), "{ok:?}");
         }
@@ -1276,11 +1296,12 @@ mod tests {
             &["--floor", "51"],
             &["--closed-hours", "0"],
             &["--closed-hours", "13"],
+            &["--lock-on-open", "maybe"],
         ] {
             assert!(parse(bad).is_err(), "{bad:?}");
         }
         for bad in ["10s", "25h", "0", "-5m", "soon"] {
-            assert_eq!(set(None, Some(bad), None, None), EXIT_USAGE, "{bad}");
+            assert_eq!(set(None, Some(bad), None, None, None), EXIT_USAGE, "{bad}");
         }
     }
 

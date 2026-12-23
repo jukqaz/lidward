@@ -241,12 +241,18 @@ report["mode_until"] = 1_800_000_000
 report["battery_floor"] = 35
 report["clamshell_sleeps"] = false
 report["closed_hours"] = 8
+report["lock_on_open"] = false
+report["grace_remaining_s"] = 12
 report["readings"] = ["charging": true, "minutes": NSNull(), "celsius": 31, "watts": 19, "charger_watts": 94]
 let chosen = try loadReport()
 check(
     "read the measurements",
     chosen.closedHours == 8 && chosen.charging == true && chosen.minutes == nil && chosen.celsius == 31
         && chosen.watts == 19 && chosen.chargerWatts == 94)
+check("read the lock and the wait", !chosen.lockOnOpen && chosen.graceSeconds == 12)
+report.removeValue(forKey: "lock_on_open")
+report["grace_remaining_s"] = NSNull()
+check("locks unless turned off", try loadReport().lockOnOpen && loadReport().graceSeconds == nil)
 report["readings"] = "?"
 report["closed_hours"] = 13
 check("measurements may be missing", try loadReport().closedHours == 4 && loadReport().celsius == nil)
@@ -364,6 +370,13 @@ close.until = now.addingTimeInterval(9)
 check("the service may round the end of a timer", wanted.matches(close))
 close.until = now.addingTimeInterval(60)
 check("another timer is another choice", !wanted.matches(close))
+
+let answers: [(String, Bool?)] = [
+    ("2026-01-02 03:04:05.678 sysadminctl[1:2] screenLock delay is immediate", true),
+    ("sysadminctl[1:2] screenLock delay is 300 seconds", false), ("sysadminctl[1:2] screenLock is off", false),
+    ("Usage: sysadminctl", nil), ("", nil), ("screenLock is immediate?", nil),
+]
+check("only “immediately” locks at once", answers.allSatisfy { ScreenLock.immediate($0.0) == $0.1 })
 
 let garbled = LidwardCLI.exec("/usr/bin/printf", ["\\377"])
 check("malformed command output is not an empty success", !garbled.ok)

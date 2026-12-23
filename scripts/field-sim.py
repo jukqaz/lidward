@@ -172,21 +172,68 @@ WOULD_SLEEP = dict(action="pmset_sleepnow")
 # ---------- scenarios ----------
 
 def lid_close_unplug(s):
-    """Unplugging releases a closed Mac immediately. Plugging back in promotes wake."""
+    """A closed Mac waits 20 s for the power to come back, then sleeps. Plugging back in promotes wake."""
     s.start("power=ac lid=open")
     s.wait("awake on AC", lambda: holding(s, "ac") and s.status()["display_held"], 5)
     s.set("power=ac lid=closed")
     s.wait("closed on AC", lambda: holding(s, "ac") and s.status()["lid_closed"], 5)
     m = s.mark()
     s.set("power=battery lid=closed")
-    s.wait("immediate clear, no grace or input wait",
-           lambda: released(s) and not s.status()["display_held"] and s.has("action", since=m, **WOULD_SLEEP), 4)
-    if s.has("grace", since=m):
-        s.fail("unexpected grace", "")
+    s.wait("announced", lambda: s.has("power_grace", since=m) and s.status()["grace_remaining_s"], 4)
+    s.never("stays awake meanwhile", lambda: not holding(s, "ac") or s.has("action", since=m), 16)
+    s.wait("then clears and sleeps", lambda: released(s) and not s.status()["display_held"]
+           and s.has("action", since=m, **WOULD_SLEEP) and s.status()["grace_remaining_s"] is None, 7)
     m = s.mark()
     s.set("power=ac lid=closed")
     s.wait("reconnect and promote wake", lambda: holding(s, "ac") and
            s.has("action", since=m, action="caffeinate_promote"), 5)
+
+
+def power_cut(s):
+    """Short power cuts change nothing on a closed Mac. A low battery doesn't wait."""
+    s.start("power=ac lid=closed")
+    s.wait("awake on AC", lambda: holding(s, "ac"), 5)
+    m = s.mark()
+    for seconds in (1, 8, 14):
+        s.set("power=battery lid=closed")
+        time.sleep(seconds)
+        s.set("power=ac lid=closed")
+        time.sleep(2)
+        kept = holding(s, "ac") and not s.has("action", since=m)
+        (s.ok if kept else s.fail)(f"{seconds} s without power", str(s.phase()))
+    s.set("power=battery lid=closed battery=19")
+    s.wait("a low battery sleeps at once", lambda: s.phase() == "battery-low" and released(s)
+           and s.has("action", since=m, **WOULD_SLEEP), 4)
+
+
+def lock_on_open(s):
+    """Opening a Mac that stayed awake locks it once, also with unreadable settings, unless turned off."""
+    lock = dict(action="pmset_displaysleepnow")
+    s.start("power=ac lid=open")
+    s.wait("on by default", lambda: holding(s, "ac") and s.status()["lock_on_open"], 5)
+    s.never("not without closing first", lambda: s.has("action", **lock), 2)
+
+    def reopen(power):
+        s.set(f"power={power} lid=closed")
+        s.wait("closed", lambda: s.status()["lid_closed"] is True, 4)
+        mark = s.mark()
+        s.set(f"power={power} lid=open")
+        return mark
+
+    for power in ("ac", "unknown"):
+        m = reopen(power)
+        s.wait(f"locks, power {power}", lambda: s.has("action", since=m, **lock), 4)
+        s.never("only once", lambda: s.count("action", since=m, **lock) > 1, 3)
+    s.conditions(lock_on_open="maybe")
+    s.set("power=ac lid=closed")
+    s.wait("unreadable settings", lambda: s.status().get("settings_error") and s.status()["lid_closed"], 4)
+    m = reopen("ac")
+    s.wait("still locks", lambda: s.has("action", since=m, **lock), 4)
+    r = s.cli("set", "--lock-on-open", "off")
+    (s.ok if r.returncode == 0 else s.fail)("set --lock-on-open off", r.stdout.strip() or r.stderr.strip())
+    s.wait("turned off", lambda: s.status()["lock_on_open"] is False, 4)
+    m = reopen("ac")
+    s.never("stays unlocked", lambda: s.has("action", since=m, **lock), 4)
 
 
 def unplug_then_close(s):
@@ -336,7 +383,7 @@ def bag_check(s):
     s.wait("holding (ac)", lambda: holding(s, "ac"), 10)
     m = s.mark()
     s.set("power=battery lid=closed")
-    s.wait("released, sleep requested", lambda: s.has("sleep", "asked macOS to sleep", m), 15)
+    s.wait("released, sleep requested", lambda: s.has("sleep", "asked macOS to sleep", m), 30)
     s.once("power=unknown")
     s.wait("temporary power gap", lambda: s.status()["power"] == "unknown", 4)
     s.wait("power confirmed again", lambda: s.status()["power"] == "battery", 4)
@@ -351,7 +398,7 @@ def bag_after_sleep(s):
     s.wait("holding (ac)", lambda: holding(s, "ac"), 10)
     m = s.mark()
     s.set("power=battery lid=closed")
-    s.wait("released, sleep requested", lambda: s.has("sleep", "asked macOS to sleep", m), 15)
+    s.wait("released, sleep requested", lambda: s.has("sleep", "asked macOS to sleep", m), 30)
     time.sleep(3)
     s.once("slept")
     s.never("dark wake after a real sleep: no more sleep requests",
@@ -402,7 +449,7 @@ def foreign_flag(s):
     s.start("power=ac lid=open sd=1")
     s.wait("effective without ownership", lambda: holding(s, "ac") and not s.status()["owned"], 5)
     s.set("power=battery lid=closed sd=1")
-    s.wait("on battery, no grace on a foreign hold", lambda: s.phase() == "released", 5)
+    s.wait("on battery, the hold ends", lambda: s.phase() == "released", 26)
     s.set("power=battery lid=closed sd=0")
     s.wait("external release observed", lambda: released(s), 5)
     s.never("no pmset or sleep throughout", lambda: s.has("action"), 2)
@@ -495,7 +542,7 @@ def retired_controls(s):
     s.wait("no network controls", lambda: not any(k.startswith("wifi_") for k in s.status())
            and not s.status().get("settings_error"), 4)
     s.set("power=battery lid=closed")
-    s.wait("battery release preserved", lambda: released(s) and s.has("action", **WOULD_SLEEP), 4)
+    s.wait("battery release preserved", lambda: released(s) and s.has("action", **WOULD_SLEEP), 26)
     if not all(path.read_text() == value for path, value in files.items()):
         s.fail("old settings changed", "")
 
@@ -633,7 +680,7 @@ def heat_in_a_bag(s):
 
 
 SCENARIOS = [always_on, timer_on_battery, timer_on_power, change_conditions, closed_limit, heat_in_a_bag,
-             lid_close_unplug, unplug_then_close, legacy_settings, battery_floor, thermal_ac, thermal_battery,
+             lid_close_unplug, power_cut, lock_on_open, unplug_then_close, legacy_settings, battery_floor, thermal_ac, thermal_battery,
              weak_reconnect, thermal_unknown_power, restart_thermal, restart_drain,
              bag_check, bag_after_sleep, conflict, release_retry, foreign_flag, close_during_release,
              restart_during_release, legacy_owner, missing_owner, stale_owner, stale_clear_record,

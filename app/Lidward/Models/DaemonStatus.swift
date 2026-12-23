@@ -30,6 +30,9 @@ struct DaemonStatus: Equatable {
     var floor = 20
     /// How long a closed Mac may stay on with battery power.
     var closedHours = 4
+    var lockOnOpen = true
+    /// Until a closed Mac sleeps after its power went away.
+    var graceSeconds: Int?
     var charging: Bool?
     /// Until the battery is empty, or full while charging.
     var minutes: Int?
@@ -96,6 +99,8 @@ struct DaemonStatus: Equatable {
         s.until = (o["mode_until"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) }
         if let value = o["battery_floor"] as? Int, (10...50).contains(value) { s.floor = value }
         if let value = o["closed_hours"] as? Int, (1...12).contains(value) { s.closedHours = value }
+        s.lockOnOpen = o["lock_on_open"] as? Bool ?? true
+        s.graceSeconds = o["grace_remaining_s"] as? Int
         let readings = o["readings"] as? [String: Any] ?? [:]
         s.charging = readings["charging"] as? Bool
         s.minutes = readings["minutes"] as? Int
@@ -135,7 +140,7 @@ struct DaemonStatus: Equatable {
 
     // First release with the current service. The signing preflight verifies
     // that the service sources and dependencies still match this release.
-    static let minimumServiceVersion = "0.8.0"
+    static let minimumServiceVersion = "0.9.0"
 
     private var olderService: Bool? {
         version.flatMap { LidwardVersion.isOlder($0, than: Self.minimumServiceVersion) }

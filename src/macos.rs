@@ -465,6 +465,13 @@ pub fn sleep_now() -> Result<(), CmdError> {
     run("/usr/bin/pmset", &["sleepnow"], CMD_TIMEOUT).map(|_| ())
 }
 
+/// Lock the session on the display. macOS has no public call for it; turning
+/// the display off locks as soon as the Lock Screen settings ask for the
+/// password "immediately". No private API and no input is sent.
+pub fn lock_screen() -> Result<(), CmdError> {
+    run("/usr/bin/pmset", &["displaysleepnow"], CMD_TIMEOUT).map(|_| ())
+}
+
 /// macOS refuses `pmset sleepnow` while the kernel still has
 /// `SleepDisabled=1`, and powerd applies a just-written 0 a moment later.
 /// An unreadable flag does not confirm release.

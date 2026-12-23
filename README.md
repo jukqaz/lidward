@@ -6,7 +6,7 @@ A free, open-source menu bar app that keeps a closed MacBook awake, so you can r
 
 ![The Lidward panel while keeping the Mac awake, and while off](docs/images/panel-en.jpg)
 
-> **A new version is on its way.** There is no public release yet. You can [build it yourself](CONTRIBUTING.md).
+[Download the latest version](https://github.com/jukqaz/lidward/releases/latest) · [Build it yourself](CONTRIBUTING.md)
 
 ## When it stays on
 
@@ -18,7 +18,9 @@ Click the lighthouse in the menu bar and pick one. It stays that way until you c
 | **Auto** (at first) | On while power is connected. |
 | **Always On** | Stays on when unplugged too. |
 
-**Keep on for** 30 minutes, 1, 2 or 4 hours works on any power source and then goes back to your choice. While Lidward is on, closing the lid doesn't put the Mac to sleep, and the screen doesn't turn off or lock.
+**Keep on for** 30 minutes, 1, 2 or 4 hours works on any power source and then goes back to your choice. While Lidward is on, closing the lid doesn't put the Mac to sleep, and the screen doesn't turn off.
+
+If the power goes away on **Auto** with the lid closed, Lidward waits 20 seconds. Nothing happens if it comes back in time; otherwise the Mac goes to sleep.
 
 Lidward pauses, whatever you chose, when:
 
@@ -39,14 +41,16 @@ An external display or another app can also keep a Mac awake. If you chose **Alw
 
 ## Use
 
-Closing the lid dims the built-in screen to 0%, and opening it brings your brightness back. **A dark screen is not a locked screen.**
+Closing the lid dims the built-in screen to 0%, and opening it brings your brightness back.
+
+When you open a Mac that stayed on while closed, Lidward turns the screen off to lock it. Press any key and macOS asks for your password. This needs macOS to require the password **immediately** (System Settings › Lock Screen); Lidward tells you in its settings if it doesn't. **While closed, the Mac is not locked:** an external display or a remote session still shows your desktop. If you work closed with an external display, opening the lid doesn't lock.
 
 The last line of the panel shows the battery, temperature and lid. Click it for more, including power use. The gear opens the settings:
 
 | Tab | What's there |
 |---|---|
 | General | Updates, open at login, notify when paused, time left in the menu bar, quit. **Restart with FileVault** asks for an administrator password, restarts now and skips the disk password, just once. |
-| Keep Awake | **Dim when idle** lowers the screen to the **minimum brightness** while the lid is open and nobody uses the Mac, and brings it back when you do. Off at first. Also the battery level at which Lidward pauses, and how long it stays on when closed on battery. |
+| Keep Awake | **Dim when idle** lowers the screen to the **minimum brightness** while the lid is open and nobody uses the Mac, and brings it back when you do. Off at first. Also the battery level at which Lidward pauses, and how long it stays on when closed on battery. **Lock when the lid opens** is on at first. **Reconnect Wi-Fi** turns Wi-Fi off and on when a closed Mac has had no network for 3 minutes, at most every 10 minutes, and never turns on Wi-Fi you turned off. It is off at first and needs the app running. |
 | Status | Battery and time left, temperature, lid, power use, other apps that keep the Mac awake, and recent activity. |
 
 The power service runs without the app. If you quit while Lidward is on, it asks whether to leave it on.
@@ -59,6 +63,7 @@ The app follows your Mac's language: Korean, or English for everything else. To 
 lidward status
 lidward set --mode on --floor 30
 lidward set --timer 3h
+lidward set --lock-on-open off
 lidward others
 lidward doctor
 lidward logs --since 15m

@@ -10,6 +10,8 @@ enum MenuCommand: Equatable {
     case closedHours(Int)
     case idle(Int)
     case idleFloor(Int)
+    case lockOnOpen(Bool)
+    case wifi, lockSettings
     case login, notify, countdown, automatic, update, restart, settings, status, quit
 }
 
@@ -24,6 +26,9 @@ struct MenuSnapshot: Equatable {
     var timerMinutes: Int?
     var idleMinutes = 0
     var idleFloor = 20
+    /// macOS asks for the password as soon as the screen is off; nil if unknown.
+    var locksAtOnce: Bool?
+    var wifi = false
     var login = false
     var notify = true
     /// Show the time left next to the icon.

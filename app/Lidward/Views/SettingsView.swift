@@ -43,8 +43,11 @@ struct SettingsView: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    private func toggle(_ title: String, _ on: Bool, _ command: MenuCommand) -> some View {
-        Toggle(title, isOn: Binding(get: { on }, set: { _ in model.perform(command) }))
+    private func toggle(_ title: String, _ on: Bool, _ command: MenuCommand, note: String? = nil) -> some View {
+        Toggle(isOn: Binding(get: { on }, set: { _ in model.perform(command) })) {
+            Text(title)
+            if let note { Text(note) }
+        }
     }
 
     // MARK: General
@@ -128,6 +131,27 @@ struct SettingsView: View {
                     "Heat also pauses a closed Mac. Your choice never changes."))
         }
         .disabled(!state.canChoose)
+        Section {
+            toggle(
+                tr("덮개를 열면 화면 잠금", "Lock when the lid opens"),
+                state.status.lockOnOpen, .lockOnOpen(!state.status.lockOnOpen),
+                note: tr("덮은 동안 켜져 있던 Mac을 열면 암호를 묻습니다.", "Asks for the password if the Mac stayed on while closed.")
+            )
+            .disabled(!state.canChoose)
+            if state.status.lockOnOpen, state.locksAtOnce == false {
+                LabeledContent {
+                    Button(tr("설정 열기…", "Open Settings…")) { model.perform(.lockSettings) }
+                } label: {
+                    Text(tr("지금은 암호를 바로 묻지 않습니다", "Your Mac doesn’t ask right away"))
+                        .foregroundStyle(Palette.alert)
+                    Text(tr("macOS 잠금 화면 설정에서 ‘즉시’를 고르세요.", "Choose “Immediately” in Lock Screen settings."))
+                }
+            }
+            toggle(
+                tr("Wi-Fi 다시 연결", "Reconnect Wi-Fi"), state.wifi, .wifi,
+                note: tr(
+                    "덮은 채 3분 넘게 끊기면 Wi-Fi를 껐다 켭니다.", "Turns Wi-Fi off and on if it’s lost for 3 minutes while closed."))
+        }
     }
 
     // MARK: Status

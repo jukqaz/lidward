@@ -15,6 +15,8 @@ use tracing::{error, info, warn};
 
 const TICK_MS: u64 = 1_000;
 const VERIFY_WRITE_MS: u64 = 50;
+/// How often to look for an opening lid while the screen must lock then.
+const LID_WATCH_MS: u64 = 200;
 const STATUS_REFRESH_MS: u64 = 10_000;
 const RECENT_EVENTS: usize = 20;
 const SNAPSHOT_MS: u64 = 15 * 60_000;
@@ -352,6 +354,19 @@ fn emit(lv: Lv, event: &str, msg: &str, c: &Ctx) {
 fn describe(event: &Event, wanted: &Conditions) -> (Lv, &'static str, String) {
     match event {
         Event::PowerChanged(p) => (Lv::Info, "power", format!("power: {}", p.label())),
+        Event::PowerGrace => (
+            Lv::Info,
+            "power_grace",
+            format!(
+                "power is out with the lid closed: staying awake {} s in case it comes back",
+                state::POWER_GRACE_MS / 1000
+            ),
+        ),
+        Event::LidOpened => (
+            Lv::Info,
+            "lid_opened",
+            "the lid opened on a Mac that stayed awake: locking the screen".into(),
+        ),
         Event::Holding(why) => (Lv::Info, "holding", format!("holding ({why}) requested")),
         Event::Conflict => (
             Lv::Warn,
@@ -597,6 +612,7 @@ pub fn run(dry_run: bool) -> i32 {
                     until = c.until,
                     battery_floor = c.battery_floor,
                     closed_hours = c.closed_hours,
+                    lock_on_open = c.lock_on_open,
                     "conditions changed"
                 ),
                 Err(e) => {
@@ -605,7 +621,8 @@ pub fn run(dry_run: bool) -> i32 {
             }
             conditions = loaded;
         }
-        // A file nobody can read must not extend a hold on battery.
+        // A file nobody can read must not extend a hold on battery, nor
+        // leave the screen unlocked.
         let wanted = conditions.clone().unwrap_or_default();
         let floor = wanted.battery_floor;
         let reasons = wanted.reasons(wall);
@@ -708,6 +725,7 @@ pub fn run(dry_run: bool) -> i32 {
             battery_floor: floor,
             closed_hours: wanted.closed_hours,
             reasons,
+            lock_on_open: wanted.lock_on_open,
             hot,
             slept,
         };
@@ -846,6 +864,7 @@ pub fn run(dry_run: bool) -> i32 {
             let key = match action {
                 Action::SetSleepDisabled(_) => "pmset_disablesleep",
                 Action::SleepNow => "pmset_sleepnow",
+                Action::LockScreen => "pmset_displaysleepnow",
                 Action::PromoteWake => "caffeinate_promote",
             };
             if let Action::SetSleepDisabled(on) = action {
@@ -866,6 +885,9 @@ pub fn run(dry_run: bool) -> i32 {
                 if let Action::SetSleepDisabled(on) = action {
                     dry_sd = Some(*on);
                 }
+                if *action == Action::LockScreen {
+                    mem.lock_tries = 0;
+                }
                 info!(event = "action", action = key, detail = ?action, "[dry-run] would run");
                 continue;
             }
@@ -879,12 +901,16 @@ pub fn run(dry_run: bool) -> i32 {
             let result = match action {
                 Action::SetSleepDisabled(on) => macos::set_sleep_disabled(*on),
                 Action::SleepNow => macos::sleep_now(),
+                Action::LockScreen => macos::lock_screen(),
                 Action::PromoteWake => macos::promote_wake(state::PROMOTE_SECONDS),
             };
             match result {
                 // A command exit alone doesn't confirm the kernel value.
                 Ok(()) if matches!(action, Action::SetSleepDisabled(_)) => {}
                 Ok(()) => {
+                    if *action == Action::LockScreen {
+                        mem.lock_tries = 0;
+                    }
                     if let Some(n) = throttle.clear(key) {
                         info!(
                             event = "recovered",
@@ -897,6 +923,9 @@ pub fn run(dry_run: bool) -> i32 {
                 Err(e) => {
                     if *action == Action::PromoteWake {
                         mem.last_promotion_at = None;
+                    }
+                    if *action == Action::LockScreen {
+                        mem.lock_tries -= 1;
                     }
                     if let Action::SetSleepDisabled(on) = action {
                         // A timeout can still apply. Roll back only a failure
@@ -1024,8 +1053,8 @@ pub fn run(dry_run: bool) -> i32 {
             owned: mem.owned,
             phase: step.phase.label().into(),
             reason: held.map(Into::into),
-            grace_seconds: Some(0),
-            grace_remaining_s: None,
+            grace_seconds: Some(state::POWER_GRACE_MS / 1000),
+            grace_remaining_s: mem.grace_left(now),
             mode: wanted.mode.label().into(),
             mode_until: wanted.timer(wall),
             display_requested: step.display_hold,
@@ -1037,6 +1066,7 @@ pub fn run(dry_run: bool) -> i32 {
             thermal_pressure: thermal,
             battery_floor: floor,
             closed_hours: wanted.closed_hours,
+            lock_on_open: wanted.lock_on_open,
             readings,
             display_hold: "always".into(),
             end_action: "none".into(),
@@ -1084,10 +1114,19 @@ pub fn run(dry_run: bool) -> i32 {
 
         // A slow write can outlast the retry interval. Publish pending
         // state above even when every single tick has a write.
-        wake.wait(
-            if wrote_flag { VERIFY_WRITE_MS } else { TICK_MS },
-            &shutdown,
-        );
+        if wrote_flag {
+            wake.wait(VERIFY_WRITE_MS, &shutdown);
+        } else if lid == Some(true) && wanted.lock_on_open && sim.lid_closed.is_none() {
+            // Until the lock, the desktop is open to whoever opened the lid.
+            for _ in 0..TICK_MS / LID_WATCH_MS {
+                wake.wait(LID_WATCH_MS, &shutdown);
+                if shutdown.load(Ordering::Relaxed) || macos::lid_closed() == Some(false) {
+                    break;
+                }
+            }
+        } else {
+            wake.wait(TICK_MS, &shutdown);
+        }
     }
     0
 }
@@ -1332,6 +1371,7 @@ mod tests {
             },
             battery_floor: FLOOR,
             closed_hours: state::CLOSED_HOURS,
+            lock_on_open: true,
             reasons: Reasons {
                 mode: Mode::On,
                 timer: false,
@@ -1372,6 +1412,7 @@ mod tests {
             battery: Battery::default(),
             battery_floor: FLOOR,
             closed_hours: state::CLOSED_HOURS,
+            lock_on_open: true,
             reasons: PLUGGED_IN,
             hot: false,
             slept: false,
@@ -1391,10 +1432,12 @@ mod tests {
         assert!(owner.owned && mem.owned);
         assert_eq!(s.actions, [Action::SetSleepDisabled(true)]);
         i.power = Power::Battery;
+        i.lid_closed = Some(false);
         i.sleep_disabled = Some(true);
         let mut s = state::step(&mut mem, &i);
         assert!(sync_owner(&mut owner, &mut mem, &mut s, 14, fail).is_err());
-        assert_eq!(s.actions, [Action::SetSleepDisabled(false)]);
+        let both = [Action::LockScreen, Action::SetSleepDisabled(false)];
+        assert_eq!(s.actions, both);
         assert!(mem.owned && owner.owned);
         mem.flag_rejected(None, Some(true));
         assert_eq!(mem.pending, None);
@@ -1628,6 +1671,7 @@ mod tests {
                 },
                 battery_floor: FLOOR,
                 closed_hours: state::CLOSED_HOURS,
+                lock_on_open: true,
                 reasons: PLUGGED_IN,
                 hot: false,
                 slept,

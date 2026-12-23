@@ -26,6 +26,18 @@ struct Preferences {
         nonmutating set { store.set(newValue, forKey: "idleDimFloor") }
     }
 
+    /// Reconnect Wi-Fi while closed.
+    var keepsWiFi: Bool {
+        get { store.bool(forKey: "reconnectWiFi") }
+        nonmutating set { store.set(newValue, forKey: "reconnectWiFi") }
+    }
+
+    /// Lidward turned Wi-Fi off and still has to turn it on.
+    var wifiIsOff: Bool {
+        get { store.bool(forKey: "wifiTurnedOff") }
+        nonmutating set { store.set(newValue ? true : nil, forKey: "wifiTurnedOff") }
+    }
+
     var notifies: Bool {
         get { store.object(forKey: "notifyEvents") as? Bool ?? true }
         nonmutating set { store.set(newValue, forKey: "notifyEvents") }

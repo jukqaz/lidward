@@ -46,6 +46,8 @@ pub struct Conditions {
     pub battery_floor: u8,
     /// How long a closed Mac may stay awake on battery.
     pub closed_hours: u8,
+    /// Lock the screen when the lid opens on a Mac that stayed awake.
+    pub lock_on_open: bool,
 }
 
 /// The file as written by this version or by 0.6, which had one switch for
@@ -60,6 +62,7 @@ struct Saved {
     until: Option<i64>,
     battery_floor: u8,
     closed_hours: u8,
+    lock_on_open: bool,
 }
 
 impl Default for Saved {
@@ -71,6 +74,7 @@ impl Default for Saved {
             until: None,
             battery_floor: BATTERY_FLOOR,
             closed_hours: CLOSED_HOURS,
+            lock_on_open: true,
         }
     }
 }
@@ -83,6 +87,7 @@ impl From<Saved> for Conditions {
             until: s.until,
             battery_floor: s.battery_floor,
             closed_hours: s.closed_hours,
+            lock_on_open: s.lock_on_open,
         }
     }
 }
@@ -165,6 +170,7 @@ mod tests {
         assert_eq!(c, Conditions::default());
         assert_eq!((c.mode, c.until), (Mode::Auto, None));
         assert_eq!((c.battery_floor, c.closed_hours), (20, 4));
+        assert!(c.lock_on_open, "a file from 0.8 has no lock setting either");
     }
 
     #[test]
@@ -258,8 +264,8 @@ mod tests {
         #[test]
         fn accepted_files_round_trip(mode in prop::sample::select(vec![Mode::Off, Mode::Auto, Mode::On]),
             until in any::<Option<i64>>(), battery_floor in FLOORS,
-            closed_hours in CLOSED_LIMITS, noise in "\\PC{0,80}") {
-            let c = Conditions { mode, until, battery_floor, closed_hours };
+            closed_hours in CLOSED_LIMITS, lock_on_open: bool, noise in "\\PC{0,80}") {
+            let c = Conditions { mode, until, battery_floor, closed_hours, lock_on_open };
             let text = serde_json::to_string(&c).unwrap();
             prop_assert_eq!(Conditions::parse(&text).unwrap(), c);
             if let Ok(parsed) = Conditions::parse(&noise) {

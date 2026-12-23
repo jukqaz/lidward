@@ -84,7 +84,12 @@ struct LogEvent: Equatable {
         case "conflict": return (.trouble, tr("다른 앱이 꺼서 다시 켜짐", "Turned on again after another app"))
         case "display_lost": return (.trouble, DaemonStatus.screenMayTurnOff)
         case "settings_invalid": return (.trouble, DaemonStatus.settingsUnreadable)
-        case "action_failed": return (.trouble, tr("바꾸지 못함", "Couldn’t apply a change"))
+        case "action_failed":
+            return (
+                .trouble,
+                o["action"] as? String == "pmset_displaysleepnow"
+                    ? tr("화면을 잠그지 못함", "Couldn’t lock the screen") : tr("바꾸지 못함", "Couldn’t apply a change")
+            )
         case "panic", "watchdog", "unclean_exit": return (.trouble, tr("갑자기 종료됨", "Stopped unexpectedly"))
         default: return (o["level"] as? String) == "ERROR" ? (.trouble, tr("오류", "Error")) : nil
         }

@@ -64,7 +64,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item?.button?.image = MenuBarIcon.image(state.glyph)
         item?.length = state.timeLeft == nil ? NSStatusItem.squareLength : NSStatusItem.variableLength
         item?.button?.title = state.timeLeft ?? ""
-        item?.button?.toolTip = "\(state.status.title) · \(state.status.summary)"
         item?.button?.setAccessibilityLabel("Lidward, \(state.status.title)")
         if panel.isVisible { panel.place() }
     }

@@ -341,6 +341,20 @@ enum PanelTests {
             "sliders", levels.count == 2 && range && never == [both[1]] && none == [both[1]],
             "최소 밝기·배터리 기준 \(levels)% · 안 쓰거나 지원하지 않으면 밝기만 차단")
 
+        // Only the last section: a click on a menu further up would wait for a choice.
+        func lid(_ rows: CGFloat, _ edit: (inout MenuSnapshot) -> Void = { _ in }) -> [MenuCommand] {
+            let stand = Stand { SettingsView(pane: .awake, model: $0) }
+            stand.show(Samples.snapshot(edit))
+            defer { stand.window.orderOut(nil) }
+            return stand.sweep(from: NSPoint(x: edge, y: 20 + rows * 48), to: NSPoint(x: edge, y: 2), step: 9)
+        }
+        let secure =
+            lid(2) == [.lockOnOpen(false), .wifi] && lid(2) { $0.locksAtOnce = true } == [.lockOnOpen(false), .wifi]
+            && lid(3) { $0.locksAtOnce = false } == [.lockOnOpen(false), .lockSettings, .wifi]
+            && lid(2) { ($0.locksAtOnce, $0.status.lockOnOpen) = (false, false) } == [.lockOnOpen(true), .wifi]
+            && lid(2) { $0.status.version = nil } == [.wifi]
+        check("lid", secure, "잠금·Wi-Fi 스위치 · macOS가 암호를 바로 묻지 않을 때만 안내")
+
         let event = LogEvent(date: .now, kind: .on, title: "켜짐")
         let stand = Stand { SettingsView(pane: .status, model: $0) }
         let heights = [(0, 0), (6, 0), (6, LogEvent.limit)].map { apps, events in

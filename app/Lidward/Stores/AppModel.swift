@@ -12,6 +12,7 @@ final class AppModel {
     private let screen = ScreenController()
     private let updates = UpdateController()
     private let preferences = Preferences()
+    private lazy var wifi = WiFiKeeper(preferences)
     /// CLI calls run one at a time, in the order they were made.
     private let cli = DispatchQueue(label: "io.github.jukqaz.lidward.cli")
 
@@ -21,6 +22,7 @@ final class AppModel {
     private var wasPaused = false
     private var loginEnabled = false
     private var notificationsAllowed = true
+    private var locksAtOnce: Bool?
     private var activity: (others: [String]?, recent: LogEvent.ReadResult?) = ([], nil)
     private var activityDue: ContinuousClock.Instant?
 
@@ -42,6 +44,7 @@ final class AppModel {
         if !status.running || (status.lidClosed == false && saved == nil) {
             screen.restore(reason: "previous run left it dimmed")
         }
+        wifi.start()
         updates.changed = { [weak self] in self?.publish() }
         updates.start { [weak self] recheck in
             guard let self, self.screen.onConsole, !self.busy, NSApp.modalWindow == nil
@@ -51,8 +54,16 @@ final class AppModel {
         NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            guard let self, !self.updates.handedOff else { return }
+            guard let self else { return }
+            self.wifi.stop()
+            guard !self.updates.handedOff else { return }
             self.screen.restore(reason: "quit")
+        }
+        // Back from System Settings, the answer may be another one.
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            if self?.settingsPane != nil { self?.readScreenLock() }
         }
         let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in self?.tick() }
         timer.tolerance = 0.2
@@ -68,6 +79,8 @@ final class AppModel {
         } else if adjustScreen() || panelVisible || status.until != nil {
             publish()
         }
+        wifi.tick(
+            enabled: preferences.keepsWiFi, needed: screen.onConsole && status.holding && status.lidClosed == true)
         if screen.onConsole { updates.tick() }
         if let activityDue, .now >= activityDue { loadActivity() }
     }
@@ -113,6 +126,17 @@ final class AppModel {
             guard settingsPane != nil, oldValue == nil else { return }
             refresh()
             Notifier.allowed { [weak self] in self?.setNotificationsAllowed($0) }
+            readScreenLock()
+        }
+    }
+
+    private func readScreenLock() {
+        cli.async {
+            let immediate = ScreenLock.immediate()
+            DispatchQueue.main.async {
+                self.locksAtOnce = immediate
+                self.publish()
+            }
         }
     }
 
@@ -137,7 +161,8 @@ final class AppModel {
             MenuSnapshot(
                 status: shown, minutesLeft: shown.minutesLeft(), panel: screen.state,
                 brightnessAvailable: screen.available, timerMinutes: preferences.timerMinutes,
-                idleMinutes: preferences.idleMinutes, idleFloor: preferences.idleFloor, login: loginEnabled,
+                idleMinutes: preferences.idleMinutes, idleFloor: preferences.idleFloor,
+                locksAtOnce: locksAtOnce, wifi: preferences.keepsWiFi, login: loginEnabled,
                 notify: preferences.notifies && notificationsAllowed, countdown: preferences.showsCountdown,
                 automatic: updates.automatic,
                 updateReady: updates.ready, updateBusy: updates.busy, updateTitle: updates.buttonTitle,
@@ -159,6 +184,9 @@ final class AppModel {
         case .timer(nil): choose(["--timer", "off"]) { $0.until = nil }
         case .floor(let percent): choose(["--floor", "\(percent)"]) { $0.floor = percent }
         case .closedHours(let hours): choose(["--closed-hours", "\(hours)"]) { $0.closedHours = hours }
+        case .lockOnOpen(let on): choose(["--lock-on-open", on ? "on" : "off"]) { $0.lockOnOpen = on }
+        case .lockSettings: ScreenLock.openSettings()
+        case .wifi: preferences.keepsWiFi.toggle()
         case .idle(let minutes): preferences.idleMinutes = minutes
         case .idleFloor(let percent): preferences.idleFloor = percent
         case .login: toggleLogin()

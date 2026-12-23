@@ -73,6 +73,10 @@ enum Samples {
             released(&$0)
             onBattery(&$0)
         },
+        Item("power-cut", .day, .on, on, "전원 끊김 · 20초 뒤 절전") {
+            onBattery(&$0)
+            ($0.status.lidClosed, $0.status.graceSeconds) = (true, 20)
+        },
         Item("always", .day, .on, on, "전원을 빼도 켜짐") { $0.status.mode = .on },
         Item("always-battery", .day, .on, on, "배터리 20%에서 중지") {
             onBattery(&$0)
