@@ -1,19 +1,21 @@
 import Foundation
 
-/// When Wi-Fi may be turned off and on once: after three minutes without a
-/// connection, and then again every ten. Sleeping doesn't count.
+/// When Wi-Fi may be turned off and on once: after the chosen time without a
+/// connection, and then again every ten minutes. Sleeping doesn't count.
 struct WiFiPolicy {
     private var lostAt: SuspendingClock.Instant?
     private var triedAt: SuspendingClock.Instant?
 
-    mutating func shouldReset(needed: Bool, connected: Bool, now: SuspendingClock.Instant = .now) -> Bool {
+    mutating func shouldReset(
+        after minutes: Int, needed: Bool, connected: Bool, now: SuspendingClock.Instant = .now
+    ) -> Bool {
         guard needed, !connected else {
             lostAt = nil
             return false
         }
         let lost = lostAt ?? now
         lostAt = lost
-        guard now - lost >= .seconds(180), triedAt.map({ now - $0 >= .seconds(600) }) ?? true
+        guard now - lost >= .seconds(minutes * 60), triedAt.map({ now - $0 >= .seconds(600) }) ?? true
         else { return false }
         triedAt = now
         return true

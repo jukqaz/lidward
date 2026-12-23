@@ -146,31 +146,22 @@ struct PanelView: View {
         .opacity(state.canChoose ? 1 : 0.45)
     }
 
-    /// One line about the Mac itself. The settings window says more.
+    /// One line about the Mac itself, spread from edge to edge.
     private var vitals: some View {
-        Button {
-            model.perform(.settings(.status))
-        } label: {
-            HStack(spacing: 0) {
-                ForEach(state.status.vitals, id: \.title) { reading in
-                    HStack(spacing: 5) {
-                        Image(systemName: reading.symbol).font(.system(size: 12))
-                        Text(reading.short).font(Font(Self.note)).monospacedDigit().fixedSize()
-                    }
-                    .foregroundStyle(reading.alert ? Palette.alert : .primary.opacity(0.75))
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("\(reading.title), \(reading.full)")
-                    Spacer(minLength: 0)
+        HStack(spacing: 0) {
+            ForEach(Array(state.status.vitals.enumerated()), id: \.element.title) { i, reading in
+                if i > 0 { Spacer(minLength: 0) }
+                HStack(spacing: 5) {
+                    Image(systemName: reading.symbol).font(.system(size: 12))
+                    Text(reading.short).font(Font(Self.note)).monospacedDigit().fixedSize()
                 }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.primary.opacity(0.5)).accessibilityHidden(true)
+                .foregroundStyle(reading.alert ? Palette.alert : .primary.opacity(0.75))
+                .help("\(reading.title) \(reading.full)")
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(reading.title), \(reading.full)")
             }
-            .frame(height: Self.line)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(Press())
-        .help(state.status.vitals.map { "\($0.title) \($0.full)" }.joined(separator: "\n"))
+        .frame(height: Self.line)
     }
 
     private struct Press: ButtonStyle {

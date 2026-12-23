@@ -28,8 +28,6 @@ pub const FLOOR_HYSTERESIS: u8 = 5;
 pub const CLOSED_HOURS: u8 = 4;
 /// One stray reading in a bag must not start that count over.
 pub const CLOSED_RESET_MS: u64 = 5_000;
-/// How long a hold outlasts the power, so a short cut puts nothing to sleep.
-pub const LINGER_MS: u64 = 20_000;
 /// The power has to stay connected this long before it earns another wait,
 /// so a flickering supply can't add up to a hold without an end.
 pub const MET_STABLE_MS: u64 = 60_000;

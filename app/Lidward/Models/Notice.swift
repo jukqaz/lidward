@@ -2,7 +2,7 @@ import Foundation
 
 /// One notification. A newer one of the same kind replaces the older one.
 struct Notice: Equatable {
-    enum Kind: String, CaseIterable { case state, ending, heat, long }
+    enum Kind: String, CaseIterable { case paused, ending, heat, long }
 
     let kind: Kind
     let title: String
@@ -12,42 +12,43 @@ struct Notice: Equatable {
 /// Compares each report with the one before and picks what the user wants to
 /// hear about.
 struct Notices {
-    static let warning: TimeInterval = 5 * 60
-    static let long: TimeInterval = 8 * 3600
-
     private var last: DaemonStatus?
     /// The end of the timer that needs no warning any more.
     private var warned: Date?
     /// Since when it has been on without an end, until the user was told.
     private var endless: Date?
+    /// The user knows that a closed Mac is this hot.
+    private var warm = false
 
     mutating func next(_ s: DaemonStatus, _ options: Options, now: Date = Date()) -> [Notice] {
         // A silent service says nothing about a change.
         guard s.running else { return [] }
         defer { last = s }
-        let soon = s.choice.until.map { $0.timeIntervalSince(now) <= Self.warning } ?? false
+        let alerts = options.alerts
+        let soon = s.choice.until.map { $0.timeIntervalSince(now) <= Double(alerts.ending * 60) } ?? false
         // Nobody needs a warning for five minutes they just chose.
         defer { if soon { warned = s.choice.until } }
-        let forgotten = isForgotten(s, now)
-        guard let last, options.notices != .never else { return [] }
+        let forgotten = isForgotten(s, alerts.long, now)
+        let warmer = isWarmer(s, alerts.heat)
+        guard let last else { return [] }
         var list: [Notice] = []
-        if let pause = s.pause, last.pause == nil {
-            list.append(Notice(kind: .state, title: pause.title, body: pause.note))
-        } else if options.notices == .all, s.issue == nil, s.pause == nil, last.holding != s.holding {
-            list.append(Notice(kind: .state, title: s.title, body: s.summary))
+        if alerts.paused, let pause = s.pause, last.pause == nil {
+            list.append(Notice(kind: .paused, title: pause.title, body: pause.note))
         }
-        if s.heatNotice, !last.heatNotice {
+        if warmer, let celsius = s.celsius {
             list.append(
                 Notice(
-                    kind: .heat, title: tr("닫은 Mac이 뜨거워지고 있습니다", "Your closed Mac is getting hot"),
-                    body: tr("더 뜨거워지면 중지됩니다.", "It pauses if it gets any hotter.")))
+                    kind: .heat, title: tr("닫은 Mac의 배터리 \(celsius)°C", "Battery at \(celsius)°C with the lid closed"),
+                    body: tr("\(s.heatLimit)°C가 되면 중지합니다.", "It pauses at \(s.heatLimit)°C.")))
         }
-        if soon, last.choice.until == s.choice.until, warned != s.choice.until, let next = s.next(options.ending) {
+        if alerts.ending > 0, soon, last.choice.until == s.choice.until, warned != s.choice.until,
+            let next = s.next(options.ending)
+        {
             let title =
                 switch next {
-                case .nothing: tr("5분 뒤 꺼집니다", "Turns off in 5 minutes")
-                case .screen: tr("5분 뒤 화면이 꺼집니다", "The screen turns off in 5 minutes")
-                case .sleep: tr("5분 뒤 절전됩니다", "Your Mac sleeps in 5 minutes")
+                case .nothing: tr("\(alerts.ending)분 뒤 꺼집니다", "Turns off in \(alerts.ending) min")
+                case .screen: tr("\(alerts.ending)분 뒤 화면이 꺼집니다", "The screen turns off in \(alerts.ending) min")
+                case .sleep: tr("\(alerts.ending)분 뒤 절전됩니다", "Your Mac sleeps in \(alerts.ending) min")
                 }
             list.append(
                 Notice(
@@ -57,19 +58,30 @@ struct Notices {
         if forgotten {
             list.append(
                 Notice(
-                    kind: .long, title: tr("8시간째 켜져 있습니다", "On for 8 hours"),
+                    kind: .long, title: tr("\(alerts.long)시간째 켜져 있습니다", "On for \(alerts.long) hours"),
                     body: tr("필요 없으면 끄세요.", "Turn it off if you no longer need it.")))
         }
         return list
     }
 
-    private mutating func isForgotten(_ s: DaemonStatus, _ now: Date) -> Bool {
-        guard s.holding, s.choice.unlimited else {
+    /// Once, until it has cooled down again.
+    private mutating func isWarmer(_ s: DaemonStatus, _ before: Int) -> Bool {
+        guard before > 0, s.holding, s.lidClosed == true, let celsius = s.celsius else {
+            warm = false
+            return false
+        }
+        let known = warm
+        warm = celsius >= s.heatLimit - before - (known ? Choice.cooled : 0)
+        return warm && !known
+    }
+
+    private mutating func isForgotten(_ s: DaemonStatus, _ hours: Int, _ now: Date) -> Bool {
+        guard hours > 0, s.holding, s.choice.unlimited else {
             endless = nil
             return false
         }
         let since = endless ?? now
-        let due = now.timeIntervalSince(since) >= Self.long
+        let due = now.timeIntervalSince(since) >= Double(hours * 3600)
         // Once is enough.
         endless = due ? .distantFuture : since
         return due

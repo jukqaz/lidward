@@ -70,7 +70,7 @@ enum Samples {
     /// Every state a person can meet, with what it must look like and say.
     static var all: [Item] {
         [
-            Item("power", .day, .on, on, "전원이 끊기면 꺼짐"),
+            Item("power", .day, .on, on, "덮개를 닫아도 켜짐"),
             Item("power-wait", .night, .off, off, "전원을 연결하면 켜짐") {
                 released(&$0)
                 onBattery(&$0)
@@ -78,6 +78,10 @@ enum Samples {
             Item("power-cut", .day, .on, on, "전원 끊김 · 20초 뒤 꺼짐") {
                 onBattery(&$0)
                 ($0.status.lidClosed, $0.status.graceSeconds) = (true, 20)
+            },
+            Item("power-cut-long", .day, .on, on, "전원 끊김 · 4:12 뒤 꺼짐") {
+                onBattery(&$0)
+                ($0.status.choice.powerWait, $0.status.graceSeconds) = (300, 252)
             },
             Item("power-off", .night, .off, off, "전원을 다시 연결하면 켜짐") {
                 released(&$0)
@@ -91,7 +95,7 @@ enum Samples {
                 ($0.status.lidClosed, $0.status.choice.unlimited, $0.status.choice.awakeClosed) = (true, true, false)
             },
             Item("unlimited", .day, .on, on, "덮개를 닫아도 켜짐") { $0.status.choice.unlimited = true },
-            Item("unlimited-battery", .day, .on, on, "배터리 20%에서 중지") {
+            Item("unlimited-battery", .day, .on, on, "배터리 20% 미만이면 중지") {
                 onBattery(&$0)
                 $0.status.choice.unlimited = true
             },
@@ -120,12 +124,16 @@ enum Samples {
                 timer(9, picked: 30, &$0)
                 $0.status.lidClosed = true
             },
-            Item("heat", .cloudy, .alert, "발열로 중지됨", "식으면 다시 켜짐") {
+            Item("heat", .cloudy, .alert, "발열로 중지됨", "배터리 45°C 이상 · 42°C 미만이면 켜짐") {
                 paused("thermal", &$0)
-                ($0.status.thermalPressure, $0.status.celsius) = (3, 44)
+                $0.status.celsius = 46
             },
-            Item("low", .cloudy, .alert, "배터리 부족으로 중지됨", "전원을 연결하면 다시 켜짐") { paused("battery-low", &$0) },
-            Item("low-weak", .cloudy, .alert, "배터리 부족으로 중지됨", "충전되면 다시 켜짐") {
+            Item("heat-macos", .cloudy, .alert, "발열로 중지됨", "macOS 과열 경고 · 끝나면 켜짐") {
+                paused("thermal", &$0)
+                ($0.status.thermalPressure, $0.status.celsius) = (3, 41)
+            },
+            Item("low", .cloudy, .alert, "배터리 부족으로 중지됨", "20% 미만 · 전원을 연결하면 켜짐") { paused("battery-low", &$0) },
+            Item("low-weak", .cloudy, .alert, "배터리 부족으로 중지됨", "20% 미만 · 충전이 시작되면 켜짐") {
                 paused("battery-low", &$0)
                 $0.status.power = "AC"
             },
@@ -138,7 +146,7 @@ enum Samples {
                 paused("battery-low", &$0)
                 $0.status.choice.unlimited = false
             },
-            Item("limit", .cloudy, .alert, "시간 제한으로 중지됨", "열거나 전원을 연결하면 다시 켜짐") {
+            Item("limit", .cloudy, .alert, "시간 제한으로 중지됨", "배터리로 4시간 · 덮개를 열면 켜짐") {
                 paused("closed-limit", &$0)
             },
             Item("other", .cloudy, .alert, off, "다른 앱이 절전 방지 중") {
@@ -146,13 +154,13 @@ enum Samples {
                 $0.status.choice.onPower = false
                 $0.status.sleepDisabled = true
             },
-            Item("both", .day, .on, on, "전원이 끊기면 꺼짐") { $0.status.owned = false },
+            Item("both", .day, .on, on, "덮개를 닫아도 켜짐") { $0.status.owned = false },
             Item("display", .night, .off, off, "외장 화면 · 닫아도 켜짐") {
                 released(&$0)
                 $0.status.choice.onPower = false
                 $0.status.clamshellSleeps = false
             },
-            Item("weak", .day, .on, on, "전력 부족 · 배터리 줄어듦") {
+            Item("weak", .day, .on, on, "전원 연결됨 · 배터리는 줄어드는 중") {
                 $0.status.discharging = true
                 $0.status.battery = 60
             },
@@ -190,7 +198,7 @@ enum Samples {
             },
             Item("lock", .day, .alert, "화면이 꺼질 수 있음", wait) { $0.status.displayHeld = false },
             Item("file", .day, .alert, "설정을 읽지 못함", "아래에서 다시 고르세요") { $0.status.settingsError = "bad" },
-            Item("busy", .day, .on, on, "전원이 끊기면 꺼짐") { $0.busy = true },
+            Item("busy", .day, .on, on, "덮개를 닫아도 켜짐") { $0.busy = true },
         ]
     }
 
@@ -202,9 +210,9 @@ enum Samples {
     /// The settings window with real-looking content.
     static var settings: MenuSnapshot {
         snapshot {
-            $0.status.choice.heat = .hot
-            $0.options.wifi = true
-            $0.options.notices = .important
+            $0.status.celsiusMax = 46
+            $0.options.wifiMinutes = 3
+            $0.options.alerts = Alerts(paused: true, ending: 5, long: 8, heat: 5)
             $0.options.countdown = true
             $0.others = ["/System/Applications/Music.app", "/usr/bin/caffeinate"]
             $0.updateNote = tr("최신 버전", "Up to date")

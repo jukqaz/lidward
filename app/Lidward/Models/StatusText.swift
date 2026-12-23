@@ -24,7 +24,7 @@ extension DaemonStatus {
         if let reason = report.updateWaitReason { return reason }
         if lidClosed == true {
             guard let thermalPressure, let battery else { return Words.checking }
-            if !(0...2).contains(thermalPressure) { return tr("식기를 기다리는 중", "Waiting to cool down") }
+            if !(0...2).contains(thermalPressure) { return tr("macOS 과열 경고 중", "macOS reports overheating") }
             if battery < 20 { return tr("배터리 20% 이상 필요", "Needs 20% battery") }
         }
         return nil
@@ -55,7 +55,7 @@ extension DaemonStatus {
     static var screenMayTurnOff: String { tr("화면이 꺼질 수 있음", "Screen May Turn Off") }
     static var settingsUnreadable: String { tr("설정을 읽지 못함", "Settings Unreadable") }
     private static var sleepsClosed: String { tr("덮개를 닫으면 절전", "Sleeps when the lid closes") }
-    private static var weakPower: String { tr("전력 부족 · 배터리 줄어듦", "Weak power, battery draining") }
+    private static var weakPower: String { tr("전원 연결됨 · 배터리는 줄어드는 중", "Plugged in, battery still draining") }
 
     /// Something other than plain on, off or a safety pause.
     var issue: String? {
@@ -80,15 +80,27 @@ extension DaemonStatus {
         guard running, protecting, wanted else { return nil }
         switch phase {
         case "thermal":
-            return (SafetyStop.heat.title, tr("식으면 다시 켜짐", "Resumes when cool"))
+            let cool = heatLimit - Choice.cooled
+            return (
+                SafetyStop.heat.title,
+                // Below that, only macOS itself still calls the Mac too hot.
+                celsius.map { $0 >= cool } == true
+                    ? tr("배터리 \(heatLimit)°C 이상 · \(cool)°C 미만이면 켜짐", "At \(heatLimit)°C · resumes below \(cool)°C")
+                    : tr("macOS 과열 경고 · 끝나면 켜짐", "macOS heat warning · resumes after")
+            )
         case "battery-low":
             return (
                 SafetyStop.battery.title,
                 power == "AC"
-                    ? tr("충전되면 다시 켜짐", "Resumes when charged") : tr("전원을 연결하면 다시 켜짐", "Resumes when plugged in")
+                    ? tr("\(choice.floor)% 미만 · 충전이 시작되면 켜짐", "Below \(choice.floor)% · resumes when charging")
+                    : tr("\(choice.floor)% 미만 · 전원을 연결하면 켜짐", "Below \(choice.floor)% · plug in to resume")
             )
         default:
-            return (SafetyStop.time.title, tr("열거나 전원을 연결하면 다시 켜짐", "Open or plug in to resume"))
+            let hours = choice.closedHours
+            return (
+                SafetyStop.time.title,
+                tr("배터리로 \(hours)시간 · 덮개를 열면 켜짐", "\(hours) hr on battery · open to resume")
+            )
         }
     }
 
@@ -120,13 +132,13 @@ extension DaemonStatus {
         if let clock { return tr("\(clock)까지 켜짐", "On until \(clock)") }
         if power == "AC" && discharging { return Self.weakPower }
         if let graceSeconds {
-            return tr("전원 끊김 · \(graceSeconds)초 뒤 꺼짐", "Power lost · off in \(graceSeconds) sec")
+            let left = graceSeconds < 60 ? tr("\(graceSeconds)초", "\(graceSeconds) sec") : Self.countdown(graceSeconds)
+            return tr("전원 끊김 · \(left) 뒤 꺼짐", "Power lost · off in \(left)")
         }
         if !choice.awakeClosed { return Self.sleepsClosed }
-        guard choice.unlimited else { return tr("전원이 끊기면 꺼짐", "Turns off when unplugged") }
         return power == "AC"
             ? tr("덮개를 닫아도 켜짐", "Stays on with the lid closed")
-            : tr("배터리 \(choice.floor)%에서 중지", "Pauses at \(choice.floor)% battery")
+            : tr("배터리 \(choice.floor)% 미만이면 중지", "Pauses below \(choice.floor)% battery")
     }
 
     /// What follows a timer; nil if external power keeps it on.
@@ -158,7 +170,7 @@ extension DaemonStatus {
     static func duration(_ minutes: Int) -> String {
         let (hours, rest) = (minutes / 60, minutes % 60)
         let parts = [
-            hours > 0 ? tr("\(hours)시간", "\(hours) hr") : nil, rest > 0 ? tr("\(rest)분", "\(rest) min") : nil,
+            hours > 0 ? tr("\(hours)시간", "\(hours)h") : nil, rest > 0 ? tr("\(rest)분", "\(rest)m") : nil,
         ]
         return parts.compactMap { $0 }.joined(separator: " ")
     }

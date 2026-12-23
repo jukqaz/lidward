@@ -395,8 +395,6 @@ pub struct Status {
     pub display_held: bool,
     pub display_requested: Option<bool>,
     pub thermal_pressure: Option<u64>,
-    /// Hot enough for a notification, as chosen.
-    pub heat_notice: bool,
     pub readings: Readings,
     // The installer still checks an older daemon's settings error before a handoff.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -624,11 +622,11 @@ mod tests {
             display_held: true,
             display_requested: Some(true),
             thermal_pressure: Some(0),
-            heat_notice: false,
             readings: Readings {
                 charging: Some(false),
                 minutes: None,
                 celsius: Some(31),
+                celsius_max: Some(46),
                 watts: Some(19),
                 charger_watts: Some(94),
             },

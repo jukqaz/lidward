@@ -286,7 +286,7 @@ pub fn battery() -> BatteryInfo {
     }
 }
 
-/// What the app shows about the Mac. No decision depends on these.
+/// What the app shows about the Mac. Decisions depend only on `celsius`.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(default)]
 pub struct Readings {
@@ -295,6 +295,8 @@ pub struct Readings {
     pub minutes: Option<i64>,
     /// Of the battery.
     pub celsius: Option<i64>,
+    /// The highest the battery has recorded in its life.
+    pub celsius_max: Option<i64>,
     /// What the whole Mac uses.
     pub watts: Option<i64>,
     pub charger_watts: Option<i64>,
@@ -307,17 +309,17 @@ pub fn readings() -> Readings {
     let inside =
         |holder: Option<CFType>, key: &str| ffi::dictionary_value(&holder?, &CFString::new(key));
     // macOS 27 keeps the temperature in the pack.
-    let celsius = get("Temperature").or_else(|| {
-        inside(
-            registry_property("AppleSmartBatteryPack", "BatteryData"),
-            "Temperature",
-        )
-    });
+    let pack = |key: &str| {
+        let data = registry_property("AppleSmartBatteryPack", "BatteryData");
+        inside(data.or_else(|| get("BatteryData")), key)
+    };
+    let celsius = get("Temperature").or_else(|| pack("Temperature"));
     Readings {
         charging: get("IsCharging").and_then(|v| as_bool(&v)),
         // 65535 is unknown.
         minutes: number(get("TimeRemaining"), 65_535),
         celsius: number(celsius, 10_000).map(|n| (n + 50) / 100),
+        celsius_max: number(inside(pack("LifetimeData"), "MaximumTemperature"), 100),
         watts: number(inside(get("PowerTelemetryData"), "SystemLoad"), 1_000_000)
             .map(|n| (n + 500) / 1_000),
         charger_watts: number(inside(get("AdapterDetails"), "Watts"), 1_000),

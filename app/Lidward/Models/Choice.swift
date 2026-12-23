@@ -1,19 +1,5 @@
 import Foundation
 
-/// The thermal pressure at which a closed Mac pauses.
-enum Heat: Int, CaseIterable {
-    case warm = 1
-    case hot, over
-
-    var title: String {
-        switch self {
-        case .warm: tr("따뜻하면 중지", "Pause When Warm")
-        case .hot: tr("뜨거우면 중지", "Pause When Hot")
-        case .over: tr("과열되면 중지", "Pause When Too Hot")
-        }
-    }
-}
-
 /// What closing the lid does while it is on.
 enum LidAction: CaseIterable {
     case stay, lock, sleep
@@ -39,13 +25,25 @@ struct Choice: Equatable {
     var lockOnOpen = false
     /// The display stays on too.
     var display = true
-    var heat = Heat.over
+    /// The battery temperature at which a closed Mac pauses, in °C, once it
+    /// lasted this long. On battery that may be 5 °C less.
+    var heat = 50
+    var heatSeconds = 60
+    var heatSooner = true
+    /// How long it stays on after the power is gone, in seconds.
+    var powerWait = 20
     var floor = 20
     /// How long a closed Mac may stay on with battery power; 0 is no limit.
     var closedHours = 4
 
     static let floors = 10...50
     static let hours = [1, 2, 4, 8, 12, 0]
+    static let heats = 40...55
+    static let heatTimes = [30, 60, 120, 180]
+    static let powerWaits = [0, 20, 60, 300, 600]
+    /// How much sooner it pauses on battery, and how far it cools down before
+    /// it goes on.
+    static let (sooner, cooled) = (5, 3)
 
     /// Turned on by hand.
     var manual: Bool { until != nil || unlimited }
@@ -72,7 +70,10 @@ struct Choice: Equatable {
         flag("display", \.display)
         number("battery_floor", \.floor, floors)
         number("closed_hours", \.closedHours, 0...12)
-        c.heat = (report["heat_stop"] as? Int).flatMap(Heat.init) ?? .over
+        number("heat_stop", \.heat, heats)
+        number("heat_secs", \.heatSeconds, 30...180)
+        flag("heat_sooner", \.heatSooner)
+        number("power_wait", \.powerWait, 0...600)
         return c
     }
 
@@ -91,7 +92,10 @@ struct Choice: Equatable {
         add("--awake-closed", \.awakeClosed, flag)
         add("--lock-on-open", \.lockOnOpen, flag)
         add("--display", \.display, flag)
-        add("--heat-stop", \.heat) { "\($0.rawValue)" }
+        add("--power-wait", \.powerWait, String.init)
+        add("--heat-stop", \.heat, String.init)
+        add("--heat-secs", \.heatSeconds, String.init)
+        add("--heat-sooner", \.heatSooner, flag)
         add("--floor", \.floor, String.init)
         add("--closed-hours", \.closedHours, String.init)
         return list

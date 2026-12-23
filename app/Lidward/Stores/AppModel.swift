@@ -48,7 +48,7 @@ final class AppModel {
         monitor.changed = { [weak self] in self?.statusChanged() }
         monitor.watch()
         monitor.reload()
-        preferences.keepEarlierDefaults(used: status.installed)
+        preferences.upgrade(used: status.installed)
         options = preferences.options
         screen.returned = { [weak self] in self?.refresh() }
         if let saved { screen.inherit(saved, status: status) }
@@ -92,7 +92,7 @@ final class AppModel {
             announce()
             if adjusted || panelVisible || status.choice.until != nil { publish() }
         }
-        wifi.tick(options.wifi, needed: screen.onConsole && status.holding && status.lidClosed == true)
+        wifi.tick(after: options.wifiMinutes, needed: screen.onConsole && status.holding && status.lidClosed == true)
         if screen.onConsole { updates.tick() }
         if let activityDue, .now >= activityDue { loadActivity() }
     }
@@ -282,7 +282,7 @@ final class AppModel {
         let previous = options
         guard next != previous else { return }
         options = next
-        if next.notices != .never, previous.notices == .never || !noticesAllowed { askForNotices() }
+        if next.alerts != previous.alerts { askForNotices() }
     }
 
     private func quit() {
@@ -374,7 +374,7 @@ final class AppModel {
 
     /// macOS asks once. After a refusal the settings show the way back.
     private func askForNotices() {
-        guard options.notices != .never else { return }
+        guard options.alerts.isOn else { return }
         Notifier.request { [weak self] in self?.setNoticesAllowed($0) }
     }
 

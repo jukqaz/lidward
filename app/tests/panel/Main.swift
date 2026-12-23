@@ -269,8 +269,9 @@ enum PanelTests {
         // The widest line about the Mac still leaves a gap between its parts.
         var worst = Samples.holding
         (worst.battery, worst.thermalPressure, worst.celsius, worst.lidClosed) = (100, 3, 45, true)
+        (worst.power, worst.minutes) = ("battery", 12 * 60 + 45)
         let vitals = inBoth {
-            let used = worst.vitals.reduce(10) { $0 + 23 + 10 + width($1.short, PanelView.note) }
+            let used = worst.vitals.reduce(-10) { $0 + 23 + 10 + width($1.short, PanelView.note) }
             let texts = [worst, Samples.named("unlimited-battery").status].flatMap {
                 $0.vitals.dropFirst() + [$0.usage!]
             }
@@ -280,8 +281,8 @@ enum PanelTests {
 
         let labels = inBoth {
             let titles =
-                Heat.allCases.map(\.title) + UpdateMode.allCases.map(\.title) + LidAction.allCases.map(\.title)
-                + Ending.allCases.map(\.title) + NoticeLevel.allCases.map(\.title)
+                UpdateMode.allCases.map(\.title) + LidAction.allCases.map(\.title)
+                + Ending.allCases.map(\.title)
                 + SettingsPane.allCases.map(\.title) + Samples.named("power").spans.map(\.title)
                 + [PanelView.settings(), PanelView.keep(), PanelView.howLong()]
             return titles.allSatisfy { hangul($0) == Language.korean }
@@ -340,8 +341,8 @@ enum PanelTests {
         let line = PanelView.margin + PanelView.padding + PanelView.line / 2
         let details = stand.sweep(from: NSPoint(x: 30, y: line), to: NSPoint(x: right - 24, y: line), step: 40)
         check(
-            "safety", locked && gear == [.settings(nil)] && details == [.settings(.status)],
-            "작업 중이거나 버전을 모를 때 고르기 차단 · 톱니와 상태 줄은 늘 동작")
+            "safety", locked && gear == [.settings(nil)] && details.isEmpty,
+            "작업 중이거나 버전을 모를 때 고르기 차단 · 톱니만 설정으로 이어짐")
         stand.close()
     }
 
@@ -386,7 +387,10 @@ enum PanelTests {
 
         // Every control from top to bottom; a menu gives its first other value.
         let update: [MenuCommand] = [.update, set { $0.updates = .never }]
-        let rest: [MenuCommand] = [.login, set { $0.countdown = false }, set { $0.notices = .never }]
+        let rest: [MenuCommand] = [
+            .login, set { $0.countdown = false }, set { $0.alerts.paused = false }, set { $0.alerts.ending = 0 },
+            set { $0.alerts.long = 0 }, set { $0.alerts.heat = 0 },
+        ]
         expect("general", .general, update + rest + [.restart, .quit])
         expect("updating", .general, rest + [.restart, .quit]) { $0.updateBusy = true }
         expect("no updates", .general, rest + [.restart, .quit]) { $0.updateReady = false }
@@ -396,26 +400,39 @@ enum PanelTests {
         }
         expect("busy", .general, []) { $0.busy = true }
 
-        let first = [chose { $0.onPower = false }, set { $0.ending = .screen }]
+        let first = [chose { $0.onPower = false }, chose { $0.powerWait = 0 }, set { $0.ending = .screen }]
         let lid = [chose { $0.lid = .stay }]
+        let wifi = [set { $0.wifiMinutes = 0 }]
         let idle = [set { $0.idleMinutes = 0 }]
-        expect("awake", .awake, first + lid + idle)
+        expect("awake", .awake, first + lid + wifi + idle)
         for (answer, more) in [(.atOnce, []), (.later, [.open(.lock)]), (.unknown, [.open(.lock)])]
             as [(ScreenLock.Answer, [MenuCommand])]
         {
-            expect("lock \(answer)", .awake, first + lid + more + idle) { $0.screenLock = answer }
+            expect("lock \(answer)", .awake, first + lid + more + wifi + idle) { $0.screenLock = answer }
         }
-        expect("no brightness", .awake, first + lid + idle) { $0.brightnessAvailable = false }
+        expect("no brightness", .awake, first + lid + wifi + idle) { $0.brightnessAvailable = false }
         // A screen left to macOS: its menu keeps it on again.
-        expect("asleep", .awake, first.map(Self.asleep) + lid.map(Self.asleep) + [.choose(sample.status.choice)]) {
+        expect("asleep", .awake, (first + lid + wifi).map(Self.asleep) + [.choose(sample.status.choice)]) {
             ($0.status.choice.display, $0.options.idleMinutes) = (false, 0)
         }
-        expect("awake unknown", .awake, [first[1]]) { $0.status.version = nil }
+        // What has nothing to add is not there.
+        var bare = sample
+        (bare.status.choice.onPower, bare.status.choice.awakeClosed) = (false, false)
+        expect(
+            "awake bare", .awake,
+            [
+                chose { ($0.onPower, $0.awakeClosed) = (true, false) }, first[2],
+                chose { ($0.onPower, $0.lid) = (false, .stay) },
+            ]
+                + idle
+        ) { $0 = bare }
+        expect("awake unknown", .awake, [first[2]] + wifi) { $0.status.version = nil }
 
-        let limits = [chose { $0.closedHours = 1 }, chose { $0.heat = .warm }]
-        let wifi = [set { $0.wifi = false }]
-        expect("safety", .safety, limits + wifi)
-        expect("safety unknown", .safety, wifi) { $0.status.version = nil }
+        let limits = [
+            chose { $0.closedHours = 1 }, chose { $0.heatSeconds = 30 }, chose { $0.heatSooner = false },
+        ]
+        expect("safety", .safety, limits)
+        expect("safety unknown", .safety, []) { $0.status.version = nil }
         expect("logout", .status, [.open(.logout)]) { $0.logoutMinutes = 60 }
         expect("status", .status, [])
         check(
@@ -424,17 +441,27 @@ enum PanelTests {
 
         // On the sliders' track, away from the sample values.
         guard tested == .awake || tested == .safety else { return }
-        let level = column(tested, SettingsView.width - 150, sample).lazy.compactMap { command -> Int? in
-            switch command {
-            case .set(let o) where o.idleFloor != sample.options.idleFloor: o.idleFloor
-            case .choose(let c) where c.floor != sample.status.choice.floor: c.floor
-            default: nil
-            }
-        }.first
-        let range = tested == .awake ? Options.idleFloors : Choice.floors
+        let moved = column(tested, SettingsView.width - 150, sample)
+        func level(_ pick: (MenuCommand) -> Int?, _ range: ClosedRange<Int>, _ step: Int) -> String? {
+            moved.lazy.compactMap(pick).first { range.contains($0) && $0 % step == 0 }.map { "\($0) (\(step) 단위)" }
+        }
+        let options = sample.options
+        let choice = sample.status.choice
+        let levels =
+            tested == .awake
+            ? [
+                level(
+                    { if case .set(let o) = $0, o.idleFloor != options.idleFloor { o.idleFloor } else { nil } },
+                    Options.idleFloors, 5)
+            ]
+            : [
+                level(
+                    { if case .choose(let c) = $0, c.floor != choice.floor { c.floor } else { nil } }, Choice.floors, 5),
+                level({ if case .choose(let c) = $0, c.heat != choice.heat { c.heat } else { nil } }, Choice.heats, 1),
+            ]
         check(
-            "slider", level.map { $0 % 5 == 0 && range.contains($0) } ?? false,
-            "\(tested.title) \(level ?? -1)% · 5% 단위")
+            "slider", levels.allSatisfy { $0 != nil },
+            "\(tested.title) " + levels.map { $0 ?? "없음" }.joined(separator: ", "))
     }
 
     private static func asleep(_ command: MenuCommand) -> MenuCommand {

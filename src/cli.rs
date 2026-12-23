@@ -1,6 +1,6 @@
 //! Command-line interface.
 
-use crate::conditions::{Conditions, PLUGGED_IN, TIMER_MAX_S};
+use crate::conditions::{Conditions, OVERHEATED, PLUGGED_IN, TIMER_MAX_S};
 use crate::daemon;
 use crate::files::{self, Status};
 use crate::logging::{self, Filter, Level};
@@ -132,10 +132,19 @@ struct Choices {
     /// Lock the screen when the lid opens on a Mac that stayed awake
     #[arg(long, value_name = "on|off", value_parser = BoolishValueParser::new())]
     lock_on_open: Option<bool>,
-    /// With the lid closed, let the Mac sleep once it is warm (1), hot (2) or
-    /// too hot (3). One level sooner on battery
-    #[arg(long, value_name = "LEVEL", value_parser = clap::value_parser!(u8).range(1..=3))]
+    /// With the lid closed, let the Mac sleep once the battery reaches this
+    /// temperature, 40 to 55. It always sleeps if macOS reports overheating
+    #[arg(long, value_name = "CELSIUS", value_parser = clap::value_parser!(u8).range(40..=55))]
     heat_stop: Option<u8>,
+    /// How long the heat has to last, 30 to 180 seconds
+    #[arg(long, value_name = "SECONDS", value_parser = clap::value_parser!(u16).range(30..=180))]
+    heat_secs: Option<u16>,
+    /// On battery, let the Mac sleep 5 °C sooner
+    #[arg(long, value_name = "on|off", value_parser = BoolishValueParser::new())]
+    heat_sooner: Option<bool>,
+    /// Stay awake this long after the power is gone, 0 to 600 seconds
+    #[arg(long, value_name = "SECONDS", value_parser = clap::value_parser!(u16).range(0..=600))]
+    power_wait: Option<u16>,
     /// Let the Mac sleep below this battery level, 10 to 50
     #[arg(long, value_name = "PERCENT", value_parser = clap::value_parser!(u8).range(10..=50))]
     floor: Option<u8>,
@@ -165,6 +174,9 @@ impl Choices {
             display: self.display.unwrap_or(c.display),
             lock_on_open: self.lock_on_open.unwrap_or(c.lock_on_open),
             heat_stop: self.heat_stop.unwrap_or(c.heat_stop),
+            heat_secs: self.heat_secs.unwrap_or(c.heat_secs),
+            heat_sooner: self.heat_sooner.unwrap_or(c.heat_sooner),
+            power_wait: self.power_wait.unwrap_or(c.power_wait),
             battery_floor: self.floor.unwrap_or(c.battery_floor),
             closed_hours: self.closed_hours.unwrap_or(c.closed_hours),
         }
@@ -333,23 +345,17 @@ fn limits_text(c: &Conditions) -> String {
     format!("below {}% battery, {closed}", c.battery_floor)
 }
 
-fn heat_name(pressure: u64) -> &'static str {
-    match pressure {
-        0 => "normal",
-        1 => "warm",
-        2 => "hot",
-        3 | 4 => "too hot",
-        _ => "unknown",
-    }
-}
-
 fn heat_text(c: &Conditions) -> String {
-    let sooner = if c.heat_stop > 1 {
-        ", or one level sooner on battery"
+    let sooner = if c.heat_sooner {
+        ", 5 °C sooner on battery"
     } else {
         ""
     };
-    format!("sleeps once {}{sooner}", heat_name(c.heat_stop.into()))
+    let lasting = files::human_secs(c.heat_secs.into());
+    format!(
+        "sleeps after {lasting} at {} °C or more{sooner}",
+        c.heat_stop
+    )
 }
 
 fn lock_text(c: &Conditions) -> &'static str {
@@ -466,8 +472,12 @@ fn status(json: bool) -> i32 {
         println!("  stops          {}", limits_text(&s.conditions));
         println!("  when opened    {}", lock_text(&s.conditions));
         println!("  when closed    {}", heat_text(&s.conditions));
+        if let Some(c) = s.readings.celsius {
+            println!("  battery        {c} °C");
+        }
         if let Some(t) = s.thermal_pressure {
-            println!("  thermal        {} ({t})", heat_name(t));
+            let word = if t < OVERHEATED { "" } else { ", overheated" };
+            println!("  pressure       {t} of 4{word}");
         }
         if let Some(e) = &s.settings_error {
             println!("  CONTROL        rejected: {e}");
@@ -641,7 +651,7 @@ fn plist_text(label: &str, args: &[&str], keep_alive: bool) -> String {
 }
 
 fn stable_for_handoff(thermal: Option<u64>, percent: Option<u8>) -> bool {
-    thermal.is_some_and(|t| t < daemon::HOT_LEVEL)
+    thermal.is_some_and(|t| t < OVERHEATED)
         && percent.is_some_and(|p| (crate::state::BATTERY_FLOOR..=100).contains(&p))
 }
 
@@ -1360,8 +1370,16 @@ mod tests {
             &["--for", "off", "--floor", "50", "--closed-hours", "12"],
             &["--for", "forever", "--closed-hours", "0"],
             &["--awake-closed", "off"],
-            &["--lock-on-open", "off", "--heat-stop", "1"],
-            &["--heat-stop", "3", "--display", "off"],
+            &["--lock-on-open", "off", "--heat-stop", "40"],
+            &[
+                "--heat-stop",
+                "55",
+                "--heat-secs",
+                "30",
+                "--heat-sooner",
+                "off",
+            ],
+            &["--power-wait", "0", "--display", "off"],
         ] {
             assert!(parse(ok).is_ok(), "{ok:?}");
         }
@@ -1379,8 +1397,10 @@ mod tests {
             &["--awake-closed", "maybe"],
             &["--others", "on"],
             &["--linger", "20s"],
-            &["--heat-stop", "0"],
-            &["--heat-stop", "4"],
+            &["--heat-stop", "3"],
+            &["--heat-stop", "56"],
+            &["--heat-secs", "29"],
+            &["--power-wait", "601"],
             &["--floor", "9"],
             &["--floor", "51"],
             &["--closed-hours", "13"],
@@ -1432,10 +1452,10 @@ mod tests {
         };
         assert_eq!(choose(old, &["--floor", "30"]).until, None);
         // What the app sends survives the file.
-        let c = choose(start, &["--awake-closed", "off", "--heat-stop", "2"]);
+        let c = choose(start, &["--awake-closed", "off", "--heat-stop", "45"]);
         let text = serde_json::to_string(&c).unwrap();
         assert_eq!(Conditions::parse(&text).unwrap(), c);
-        assert_eq!((c.awake_closed, c.heat_stop), (false, 2));
+        assert_eq!((c.awake_closed, c.heat_stop), (false, 45));
     }
 
     #[test]
@@ -1871,13 +1891,14 @@ mod tests {
             },
             Conditions {
                 awake_closed: false,
-                heat_stop: 2,
+                heat_stop: 45,
                 lock_on_open: true,
                 ..plugged
             },
             Conditions {
                 on_power: false,
-                heat_stop: 1,
+                heat_stop: 40,
+                heat_sooner: false,
                 ..plugged
             },
         ] {

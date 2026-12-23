@@ -31,8 +31,6 @@ struct DaemonStatus: Equatable {
     var powerMuted = false
     /// Minutes awake on battery with the lid closed, towards the limit.
     var closedMinutes = 0
-    /// Any hotter, and it pauses.
-    var heatNotice = false
     /// Until it turns off because the power is gone.
     var graceSeconds: Int?
     var charging: Bool?
@@ -40,6 +38,8 @@ struct DaemonStatus: Equatable {
     var minutes: Int?
     /// Of the battery.
     var celsius: Int?
+    /// The highest it ever recorded.
+    var celsiusMax: Int?
     var watts: Int?
     var chargerWatts: Int?
 
@@ -100,12 +100,12 @@ struct DaemonStatus: Equatable {
         s.choice = Choice.read(o["conditions"] as? [String: Any] ?? [:])
         s.powerMuted = o["power_muted"] as? Bool ?? false
         s.closedMinutes = o["closed_min"] as? Int ?? 0
-        s.heatNotice = o["heat_notice"] as? Bool ?? false
         s.graceSeconds = o["grace_remaining_s"] as? Int
         let readings = o["readings"] as? [String: Any] ?? [:]
         s.charging = readings["charging"] as? Bool
         s.minutes = readings["minutes"] as? Int
         s.celsius = readings["celsius"] as? Int
+        s.celsiusMax = readings["celsius_max"] as? Int
         s.watts = readings["watts"] as? Int
         s.chargerWatts = readings["charger_watts"] as? Int
         return s
@@ -134,6 +134,8 @@ struct DaemonStatus: Equatable {
         }
         return wanted && !(sleepsAtOnce && !choice.awakeClosed)
     }
+    /// The battery temperature at which a closed Mac pauses on this supply.
+    var heatLimit: Int { choice.heat - (choice.heatSooner && power == "battery" ? Choice.sooner : 0) }
     /// Letting go now puts the Mac to sleep before anyone opens the lid.
     var sleepsAtOnce: Bool { lidClosed == true && clamshellSleeps != false }
     func secondsLeft(at now: Date = Date()) -> Int? {
@@ -145,7 +147,7 @@ struct DaemonStatus: Equatable {
 
     // First release with the current service. The signing preflight verifies
     // that the service sources and dependencies still match this release.
-    static let minimumServiceVersion = "0.9.0"
+    static let minimumServiceVersion = "0.10.0"
 
     private var olderService: Bool? {
         version.flatMap { LidwardVersion.isOlder($0, than: Self.minimumServiceVersion) }

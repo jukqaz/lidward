@@ -33,9 +33,10 @@ final class WiFiKeeper {
         _ = done.wait(timeout: .now() + 5)
     }
 
-    func tick(_ on: Bool, needed: Bool) {
-        watch(on)
-        guard policy.shouldReset(needed: on && needed, connected: connected) else { return }
+    /// `minutes` without a connection; 0 is never.
+    func tick(after minutes: Int, needed: Bool) {
+        watch(minutes > 0)
+        guard policy.shouldReset(after: minutes, needed: minutes > 0 && needed, connected: connected) else { return }
         queue.async {
             Self.logger.notice("no connection; turning Wi-Fi off and on")
             self.reset.turnOff()

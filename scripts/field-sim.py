@@ -3,7 +3,7 @@
 
 Each scenario runs its own `lidward daemon --dry-run` under a private
 LIDWARD_ROOT and drives it through `<run dir>/simulate` (power, lid,
-battery, thermal) and `<run dir>/simulate-once` (another tool
+battery, thermal, celsius) and `<run dir>/simulate-once` (another tool
 clearing the flag, a wake from sleep). Dry runs change nothing on the
 system: actions are only logged as "would run".
 
@@ -245,25 +245,49 @@ def manual_and_off(s):
     s.wait("choosing the power counts too", lambda: holding(s, "ac"), 4)
 
 
-def heat_notice(s):
-    """A notice comes one level before the chosen stop, after a minute."""
-    s.conditions(unlimited=True, heat_stop=2)
-    s.start("power=ac lid=closed thermal=1")
-    s.wait("holding", lambda: holding(s, "on"), 5)
-    s.never("not at once", lambda: s.status()["heat_notice"], 50)
-    s.wait("notice", lambda: s.status()["heat_notice"] and holding(s, "on"), 17)
-
-
 def heat_choice(s):
-    """The chosen level stops a closed Mac after a minute. A higher one lets it go on."""
-    s.conditions(unlimited=True, heat_stop=1)
-    s.start("power=ac lid=closed thermal=1")
-    s.wait("holding", lambda: holding(s, "on"), 5)
-    s.never("not at once", lambda: s.phase() == "thermal", 50)
-    s.wait("then stops", lambda: s.phase() == "thermal" and released(s) and not s.status()["heat_notice"]
-           and s.has("action", **WOULD_SLEEP), 17)
-    s.choose("--heat-stop", "3")
-    s.wait("a higher level holds again", lambda: holding(s, "on"), 9)
+    """The chosen temperature stops a closed Mac after the chosen time, and it goes on 3 degrees below."""
+    s.conditions(on_power=True, heat_stop=45, heat_secs=30)
+    s.start("power=ac lid=closed celsius=44")
+    s.wait("holding", lambda: holding(s, "ac"), 5)
+    s.never("a degree less is fine", lambda: s.phase() == "thermal", 33)
+    s.set("power=ac lid=closed celsius=45")
+    s.never("not at once", lambda: s.phase() == "thermal", 25)
+    s.wait("then stops", lambda: s.phase() == "thermal" and released(s) and s.has("action", **WOULD_SLEEP), 10)
+    s.set("power=ac lid=closed celsius=42")
+    s.never("still too warm", lambda: s.phase() != "thermal", 8)
+    s.set("power=ac lid=closed celsius=41")
+    s.wait("cool enough", lambda: holding(s, "ac"), 9)
+    s.set("power=ac lid=closed celsius=46")
+    s.wait("hot again", lambda: s.phase() == "thermal", 36)
+    s.choose("--heat-stop", "55")
+    s.wait("a higher temperature holds again", lambda: holding(s, "ac"), 9)
+
+
+def heat_from_0_9(s):
+    """The hottest of the old levels becomes 50 degrees, 45 on battery unless turned off."""
+    s.conditions(unlimited=True, on_power=False, heat_stop=3)
+    s.start("power=battery lid=closed celsius=46")
+    s.wait("holding", lambda: holding(s, "on") and s.chosen()["heat_stop"] == 50, 5)
+    s.wait("stops at 45 on battery", lambda: s.phase() == "thermal", 67)
+    s.choose("--heat-sooner", "off")
+    s.wait("unless turned off", lambda: holding(s, "on"), 9)
+
+
+def power_wait(s):
+    """The wait after a power cut is as long as chosen, or none."""
+    s.conditions(on_power=True, power_wait=0)
+    s.start("power=ac lid=closed")
+    s.wait("awake on AC", lambda: holding(s, "ac"), 5)
+    m = s.mark()
+    s.set("power=battery lid=closed")
+    s.wait("sleeps at once", lambda: released(s) and s.has("action", since=m, **WOULD_SLEEP), 4)
+    s.choose("--power-wait", "45")
+    s.set("power=ac lid=closed")
+    s.wait("back on AC", lambda: holding(s, "ac"), 5)
+    s.set("power=battery lid=closed")
+    s.never("then it waits", lambda: not holding(s, "ac"), 40)
+    s.wait("and ends", lambda: released(s), 9)
 
 
 def lid_close_unplug(s):
@@ -796,7 +820,7 @@ def closed_limit(s):
 
 
 def heat_in_a_bag(s):
-    """On battery with the lid closed, one thermal level less is enough to stop."""
+    """On battery with the lid closed, macOS's warning counts one level sooner."""
     s.conditions(unlimited=True)
     s.start("power=battery lid=closed thermal=2")
     s.wait("holds on battery", lambda: holding(s, "on"), 5)
@@ -804,7 +828,7 @@ def heat_in_a_bag(s):
     s.wait("stop and sleep", lambda: s.phase() == "thermal" and released(s) and s.has("action", **WOULD_SLEEP), 17)
 
 
-SCENARIOS = [fresh_install, manual_and_off, open_only, heat_notice, heat_choice, heat_in_a_bag, always_on,
+SCENARIOS = [fresh_install, manual_and_off, open_only, heat_choice, heat_from_0_9, heat_in_a_bag, power_wait, always_on,
              timer_on_battery, timer_on_power, change_conditions, closed_limit, lid_close_unplug, power_cut, flickering_power, lock_on_open, unplug_then_close, legacy_settings,
              battery_floor, thermal_ac, thermal_battery,
              weak_reconnect, thermal_unknown_power, restart_thermal, restart_drain,
