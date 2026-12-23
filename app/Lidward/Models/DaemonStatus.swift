@@ -10,6 +10,8 @@ struct DaemonStatus: Equatable {
     var phase = "unknown"
     var sleepDisabled: Bool?
     var pendingSleepDisabled: Bool?
+    /// macOS just turned the change down. The service keeps trying.
+    var refused = false
     var owned: Bool?
     var power = "?"
     var battery: Int?
@@ -76,6 +78,9 @@ struct DaemonStatus: Equatable {
             && processExists(s.pid) && o["dry_run"] as? Bool == false && o["discharging"] is Bool
         s.sleepDisabled = o["sleep_disabled"] as? Bool
         s.pendingSleepDisabled = o["pending_sleep_disabled"] as? Bool
+        if let error = o["last_error"] as? String, let at = o["last_error_at"] as? NSNumber {
+            s.refused = error.contains("disablesleep") && updated - at.doubleValue <= 10
+        }
         if let owned = o["owned"] as? NSNumber, CFGetTypeID(owned) == CFBooleanGetTypeID() {
             s.owned = owned.boolValue
         }

@@ -76,7 +76,9 @@ enum Dialogs {
     static func notInstalled() {
         tell(
             tr("설치하지 못했습니다", "Couldn’t install"),
-            tr("전원을 연결하고 다시 시도하세요.", "Connect power and try again."))
+            tr(
+                "전원을 연결하고 다시 시도하세요. 그래도 안 되면 덮개를 열고 하세요.",
+                "Connect power and try again. If that doesn’t help, open the lid first."))
     }
 
     static func stillChecking() {

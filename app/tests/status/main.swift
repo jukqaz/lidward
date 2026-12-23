@@ -42,6 +42,14 @@ let pending = status {
     $0.pendingSleepDisabled = true
 }
 check("a request alone is not a confirmed hold", !pending.holding && pending.issue == "켜는 중")
+let refused = status {
+    $0.sleepDisabled = false
+    $0.refused = true
+}
+check(
+    "a change macOS turned down doesn’t ask to wait",
+    refused.title == "켜지 못함" && refused.summary.contains("거부함"))
+check("an earlier refusal says nothing about a hold that works", status { $0.refused = true }.title == ready.title)
 let effective = status { $0.owned = false }
 check(
     "effective external hold keeps display management without claiming ownership",

@@ -185,6 +185,9 @@ enum Samples {
                 $0.status.sleepDisabled = false
                 $0.status.pendingSleepDisabled = true
             },
+            Item("refused", .night, .alert, "켜지 못함", "macOS가 거부함 · 다시 시도하는 중") {
+                ($0.status.sleepDisabled, $0.status.refused) = (false, true)
+            },
             Item("ending", .night, .alert, "끄는 중", wait) {
                 released(&$0)
                 $0.status.sleepDisabled = true

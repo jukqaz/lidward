@@ -52,6 +52,8 @@ extension DaemonStatus {
     private static var unknown: String { tr("상태를 알 수 없음", "Status Unknown") }
     private static var turningOn: String { tr("켜는 중", "Turning On") }
     private static var turningOff: String { tr("끄는 중", "Turning Off") }
+    private static var notOn: String { tr("켜지 못함", "Couldn’t Turn On") }
+    private static var notOff: String { tr("끄지 못함", "Couldn’t Turn Off") }
     static var screenMayTurnOff: String { tr("화면이 꺼질 수 있음", "Screen May Turn Off") }
     static var settingsUnreadable: String { tr("설정을 읽지 못함", "Settings Unreadable") }
     private static var sleepsClosed: String { tr("덮개를 닫으면 절전", "Sleeps when the lid closes") }
@@ -62,9 +64,9 @@ extension DaemonStatus {
         guard running else { return nil }
         if phase == "unknown-power" || (power != "AC" && power != "battery" && !protecting) { return Self.unknown }
         guard let sleepDisabled, !serviceVersionUnknown else { return Self.unknown }
-        if wantsHold && !sleepDisabled { return Self.turningOn }
+        if wantsHold && !sleepDisabled { return refused ? Self.notOn : Self.turningOn }
         if sleepDisabled && pendingSleepDisabled == nil && owned == nil { return Self.unknown }
-        if !wantsHold && sleepDisabled && !externalHold { return Self.turningOff }
+        if !wantsHold && sleepDisabled && !externalHold { return refused ? Self.notOff : Self.turningOff }
         if !displayHeld && (displayRequested ?? holding) {
             return Self.screenMayTurnOff
         }
@@ -118,7 +120,11 @@ extension DaemonStatus {
     var summary: String {
         guard running, !needsServiceUpdate else { return tr("관리자 암호 한 번 입력", "Needs your password once") }
         if settingsError != nil { return tr("아래에서 다시 고르세요", "Choose again below") }
-        if issue != nil { return tr("잠시 기다려 주세요", "Just a moment") }
+        if let issue {
+            return issue == Self.notOn || issue == Self.notOff
+                ? tr("macOS가 거부함 · 다시 시도하는 중", "macOS refused · trying again")
+                : tr("잠시 기다려 주세요", "Just a moment")
+        }
         if let pause { return pause.note }
         guard holding else {
             if wanted, !keepsAwake { return tr("덮개를 열면 켜짐", "Turns on when the lid opens") }
