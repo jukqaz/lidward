@@ -42,7 +42,7 @@ extension DaemonStatus {
             return tr("다른 앱의 절전 방지를 끄세요", "Turn off the other app")
         }
         guard pendingSleepDisabled == nil, issue == nil,
-            lidClosed ? (phase == "holding" && displayHeld) : ["holding", "released", "off"].contains(phase)
+            lidClosed ? (phase == "holding" && displaySettled) : ["holding", "released", "off"].contains(phase)
         else { return Self.checking }
         return nil
     }
@@ -65,7 +65,7 @@ extension DaemonStatus {
         if wantsHold && !sleepDisabled { return Self.turningOn }
         if sleepDisabled && pendingSleepDisabled == nil && owned == nil { return Self.unknown }
         if !wantsHold && sleepDisabled && !externalHold { return Self.turningOff }
-        if !displayHeld && (holding || displayRequested == true) {
+        if !displayHeld && (displayRequested ?? holding) {
             return Self.screenMayTurnOff
         }
         if displayHeld && displayRequested == false { return Self.turningOff }
@@ -111,25 +111,52 @@ extension DaemonStatus {
         guard holding else {
             if externalHold { return tr("다른 앱이 절전 방지 중", "Another app keeps it awake") }
             if clamshellSleeps == false { return tr("외장 화면 · 덮어도 켜짐", "External display: stays on") }
-            return mode == .auto && power == "battery"
-                ? tr("전원을 연결하면 켜짐", "Turns on when plugged in") : tr("덮으면 절전", "Sleeps when closed")
+            guard choice.onPower || choice.others else { return tr("덮으면 절전", "Sleeps when closed") }
+            if choice.others { return tr("트리거가 걸리면 켜짐", "Turns on with the next trigger") }
+            return powerMuted
+                ? tr("전원을 다시 연결하면 켜짐", "Turns on when plugged in again")
+                : tr("전원을 연결하면 켜짐", "Turns on when plugged in")
         }
-        if let clock { return tr("\(clock)까지 · 끝나면 \(mode.next)", "Until \(clock) · then \(mode.next)") }
+        if let clock { return tr("\(clock)까지 · 끝나면 \(next)", "Until \(clock) · then \(next)") }
         if power == "AC" && discharging { return Self.weakPower }
-        if let graceSeconds { return tr("전원 끊김 · \(graceSeconds)초 뒤 절전", "Power lost · sleeps in \(graceSeconds) sec") }
-        guard mode == .on else { return tr("전원 연결 중", "While plugged in") }
+        if let graceSeconds {
+            let left = Self.span(graceSeconds)
+            return reason == "ac"
+                ? tr("전원 끊김 · \(left) 뒤 꺼짐", "Power lost · off in \(left)")
+                : tr("트리거 풀림 · \(left) 뒤 꺼짐", "Trigger ended · off in \(left)")
+        }
+        guard choice.unlimited else {
+            let names = triggers.isEmpty && reason == "ac" ? [Trigger.Condition.power.title] : triggers
+            guard let first = names.first else { return tr("트리거로 켜짐", "On by a trigger") }
+            return names.count == 1
+                ? tr("트리거 · \(first)", "Trigger · \(first)")
+                : tr("트리거 · \(first) 외 \(names.count - 1)개", "Triggers · \(first) and \(names.count - 1) more")
+        }
         return power == "AC"
-            ? tr("전원을 빼도 켜짐", "Stays on when unplugged")
-            : tr("배터리 \(floor)%에서 중지", "Pauses at \(floor)% battery")
+            ? tr("해제할 때까지 켜짐", "On until you turn it off")
+            : tr("배터리 \(choice.floor)%에서 중지", "Pauses at \(choice.floor)% battery")
+    }
+
+    /// Read after “then”, when a timer ends.
+    var next: String {
+        choice.onPower || choice.others ? tr("트리거에 따름", "as triggered") : tr("꺼짐", "off")
     }
 
     /// When the timer ends, like “오후 3:20”. It never runs longer than a day.
     var clock: String? {
-        guard let until else { return nil }
+        choice.until.map(Self.time)
+    }
+
+    static func time(_ date: Date) -> String {
         var parts = Locale.Components(locale: .current)
         parts.languageComponents = .init(languageCode: Language.korean ? .korean : .english)
         parts.hourCycle = Locale.current.hourCycle
-        return until.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: Locale(components: parts)))
+        return date.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: Locale(components: parts)))
+    }
+
+    /// “20초” or “5분”; a started minute counts.
+    static func span(_ seconds: Int) -> String {
+        seconds < 60 ? tr("\(seconds)초", "\(seconds) sec") : duration((seconds + 59) / 60)
     }
 
     /// “3시간 20분”.

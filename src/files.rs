@@ -1,14 +1,16 @@
 //! Paths and the small files lidward keeps on disk.
 
+use crate::conditions::{Conditions, Reason};
 use crate::macos::Readings;
 use serde::{Deserialize, Serialize};
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const MAX_FILE_BYTES: u64 = 4096;
+const LOCK_WAIT_MS: u64 = 3_000;
 pub const LABEL: &str = "io.github.jukqaz.lidward";
 pub const GUARD_LABEL: &str = "io.github.jukqaz.lidward.guard";
 
@@ -70,8 +72,15 @@ pub fn lock_path() -> PathBuf {
 /// One change at a time, so two writers can't drop each other's choice.
 pub fn control_lock() -> io::Result<File> {
     let dir = File::open(control_dir())?;
-    dir.lock()?;
-    Ok(dir)
+    // Others may hold it for a moment, but not keep the user waiting.
+    for _ in 0..LOCK_WAIT_MS / 25 {
+        match dir.try_lock() {
+            Ok(()) => return Ok(dir),
+            Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(25)),
+            Err(TryLockError::Error(e)) => return Err(e),
+        }
+    }
+    Err(io::Error::from(io::ErrorKind::TimedOut))
 }
 /// Guard and teardown must own the daemon's lifetime lock to change ownership.
 pub fn daemon_lock() -> io::Result<File> {
@@ -287,6 +296,13 @@ pub struct Protection {
     /// The lid closed on a Mac that stayed awake: lock it when it opens, even
     /// if the service restarts in between.
     pub closed_awake: bool,
+    /// Turned off by the user on external power,
+    pub power_muted: bool,
+    /// and when they last did, as in `Memory`.
+    pub off_at: Option<i64>,
+    /// The hold to go on with, and how long it has outlasted its triggers.
+    pub held: Option<Reason>,
+    pub linger_ms: u64,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone, Debug)]
@@ -311,9 +327,16 @@ impl RunState {
 
     pub fn resume(&mut self, boot: String, previous: Option<RunState>) {
         if let Some(prev) = previous {
-            if prev.same_boot(&boot) {
-                self.protection = prev.protection;
-            }
+            self.protection = if prev.same_boot(&boot) {
+                prev.protection
+            } else {
+                // The user's choice outlasts a reboot, measurements don't.
+                Protection {
+                    power_muted: prev.protection.power_muted,
+                    off_at: prev.protection.off_at,
+                    ..Protection::default()
+                }
+            };
             self.unclean_exits = prev
                 .unclean_exits
                 .saturating_add(u64::from(!prev.clean_exit));
@@ -363,18 +386,18 @@ pub struct Status {
     pub phase: String,
     pub reason: Option<String>,
     pub grace_remaining_s: Option<u64>,
-    pub grace_seconds: Option<u64>,
-    pub mode: String,
-    pub mode_until: Option<i64>,
+    /// The user turned it off, so connected power doesn't count for now.
+    pub power_muted: bool,
+    /// Minutes awake on battery with the lid closed, towards `closed_hours`.
+    pub closed_min: u64,
+    /// What the user chose, with only a timer that is still running.
+    pub conditions: Conditions,
     pub display_held: bool,
     pub display_requested: Option<bool>,
     pub thermal_pressure: Option<u64>,
-    pub battery_floor: u8,
-    pub closed_hours: u8,
-    pub lock_on_open: bool,
+    /// Hot enough for a notification, as chosen.
+    pub heat_notice: bool,
     pub readings: Readings,
-    pub display_hold: String,
-    pub end_action: String,
     // The installer still checks an older daemon's settings error before a handoff.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub settings_error: Option<String>,
@@ -431,7 +454,16 @@ mod tests {
             hot: true,
             low: true,
             sampled_ms: 42,
+            power_muted: true,
+            off_at: Some(7),
             ..Protection::default()
+        };
+        // What the user turned off stays off.
+        let rebooted = Protection {
+            hot: false,
+            low: false,
+            sampled_ms: 0,
+            ..protection
         };
         for clean_exit in [true, false] {
             for boot in ["boot", "next", ""] {
@@ -446,11 +478,7 @@ mod tests {
                 state.resume(boot.into(), serde_json::from_slice(&bytes).unwrap());
                 assert_eq!(
                     state.protection,
-                    if boot == "boot" {
-                        protection
-                    } else {
-                        Protection::default()
-                    }
+                    if boot == "boot" { protection } else { rebooted }
                 );
                 assert_eq!(state.unclean_exits, u64::from(!clean_exit));
             }
@@ -590,15 +618,13 @@ mod tests {
             phase: "holding".into(),
             reason: Some("ac".into()),
             grace_remaining_s: None,
-            grace_seconds: Some(0),
-            mode: "auto".into(),
-            mode_until: None,
+            power_muted: false,
+            closed_min: 12,
+            conditions: Conditions::plugged_in(),
             display_held: true,
             display_requested: Some(true),
             thermal_pressure: Some(0),
-            battery_floor: 20,
-            closed_hours: 4,
-            lock_on_open: true,
+            heat_notice: false,
             readings: Readings {
                 charging: Some(false),
                 minutes: None,
@@ -606,8 +632,6 @@ mod tests {
                 watts: Some(19),
                 charger_watts: Some(94),
             },
-            display_hold: "always".into(),
-            end_action: "none".into(),
             settings_error: None,
             conflicts: 1,
             last_conflict_at: Some(1_799_999_000),

@@ -4,10 +4,11 @@ import SwiftUI
 final class AppState: ObservableObject {
     @Published var state = MenuSnapshot()
     var perform: (MenuCommand) -> Void = { _ in }
+    var pickApps: () -> [String] = Dialogs.pickApps
 }
 
-/// Only what people need every day: the state, the lasting choice, the timer
-/// and what limits them. Everything else is in the settings window.
+/// Only what people need every day: the state, on by hand, and off.
+/// Everything else is in the settings window.
 struct PanelView: View {
     static let width: CGFloat = 344
     static let margin: CGFloat = 10
@@ -15,6 +16,8 @@ struct PanelView: View {
     static let radius: CGFloat = 26
     /// The height of the last row.
     static let line: CGFloat = 16
+    static let button: CGFloat = 36
+    static let gap: CGFloat = 8
 
     @ObservedObject var model: AppState
     @Environment(\.accessibilityReduceMotion) private var still
@@ -25,9 +28,12 @@ struct PanelView: View {
         VStack(spacing: 0) {
             HStack {
                 Spacer()
-                Button(Self.settings(), systemImage: "gearshape") { model.perform(.settings) }
+                Button(gear, systemImage: "gearshape") { model.perform(.settings(state.updateFound ? .general : nil)) }
                     .labelStyle(.iconOnly).buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.large)
-                    .help(Self.settings())
+                    .overlay(alignment: .topTrailing) {
+                        if state.updateFound { Circle().fill(Palette.alert).frame(width: 8, height: 8) }
+                    }
+                    .help(gear)
             }
             .padding(12)
             .frame(height: SkyView.horizon + 30, alignment: .top)
@@ -43,21 +49,23 @@ struct PanelView: View {
     }
 
     static let settings = { tr("설정", "Settings") }
-    static let timer = { tr("잠깐 켜기", "Keep on for") }
-    static let keepAwake = { tr("절전 방지", "Keep Awake") }
+    static let manual = { tr("수동", "Manual") }
+    static let off = { tr("해제", "Off") }
+    private var gear: String {
+        state.updateFound ? tr("설정 · 새 버전 있음", "Settings · New version") : Self.settings()
+    }
 
     // The panel tests measure text with these same fonts.
     static let title = NSFont.systemFont(ofSize: 17, weight: .bold)
     static let note = NSFont.systemFont(ofSize: 12)
-    static let chip = NSFont.systemFont(ofSize: 12, weight: .medium)
+    static let label = NSFont.systemFont(ofSize: 13, weight: .semibold)
 
     /// The control layer: one sheet of glass, nothing glass on it.
     private var controls: some View {
         VStack(spacing: Self.padding) {
             header
             if state.serviceStep == nil {
-                modes
-                timers
+                buttons
                 Divider()
                 vitals
             }
@@ -95,51 +103,71 @@ struct PanelView: View {
         .frame(height: 40)
     }
 
-    private var modes: some View {
-        let choice = Binding(get: { state.status.mode }, set: { model.perform(.mode($0)) })
-        // A running timer outranks the choice, which waits without colour.
-        let on = state.status.holding && state.pickedTimer == nil
-        return Picker(Self.keepAwake(), selection: choice) {
-            ForEach(KeepMode.allCases, id: \.self) { Text($0.title).help($0.help).tag($0) }
-        }
-        .pickerStyle(.segmented).labelsHidden().controlSize(.large).buttonSizing(.flexible)
-        .tint(on ? Palette.sun : Palette.plain)
-        // On macOS 26 its own height is not always the same.
-        .frame(height: 28)
-        .disabled(!state.canChoose)
-    }
-
-    private var timers: some View {
-        HStack(spacing: 6) {
-            Text(Self.timer()).font(Font(Self.note)).fixedSize().padding(.trailing, 6)
-            ForEach(MenuSnapshot.timers, id: \.self) { minutes in
-                let picked = minutes == state.pickedTimer
+    /// Neither is lit while a trigger keeps it on; the line above names it.
+    private var buttons: some View {
+        HStack(spacing: Self.gap) {
+            HStack(spacing: 0) {
+                let help = Self.help(state.time, then: state.status.next)
                 Button {
-                    model.perform(.timer(picked ? nil : minutes))
+                    model.perform(.manual(state.time))
                 } label: {
-                    HStack(spacing: 4) {
-                        Text(MenuSnapshot.timerTitle(minutes)).font(Font(Self.chip)).fixedSize()
-                        if picked { Image(systemName: "xmark").font(.system(size: 8, weight: .bold)) }
-                    }
-                    .foregroundStyle(picked ? .black : .primary)
-                    .frame(maxWidth: .infinity).frame(height: 26)
-                    .background(Capsule().fill(picked ? Palette.sun : .primary.opacity(0.09)))
-                    .contentShape(Capsule())
-                    .contentShape(.focusEffect, Capsule())
+                    Text(Self.manual()).font(Font(Self.label)).fixedSize()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
                 }
                 .buttonStyle(Press())
-                .help(Self.timerHelp(minutes, picked: picked, then: state.status.mode))
-                .accessibilityLabel(Self.timerHelp(minutes, picked: picked, then: state.status.mode))
-                .accessibilityAddTraits(picked ? .isSelected : [])
+                .help(help).accessibilityLabel("\(Self.manual()), \(help)")
+                .accessibilityAddTraits(state.manual ? .isSelected : [])
+                Rectangle().fill(.primary.opacity(0.2)).frame(width: 1, height: 16)
+                time
             }
+            .foregroundStyle(state.manual ? .black : .primary)
+            .environment(\.colorScheme, state.manual ? .light : .dark)
+            .frame(maxWidth: .infinity).frame(height: Self.button)
+            .background(Capsule().fill(state.manual ? Palette.sun : .white.opacity(0.1)))
+            .clipShape(Capsule())
+            Button {
+                model.perform(.off)
+            } label: {
+                Text(Self.off()).font(Font(Self.label)).fixedSize()
+                    .foregroundStyle(state.off ? .black : .primary)
+                    .frame(maxWidth: .infinity).frame(height: Self.button)
+                    .background(Capsule().fill(state.off ? Palette.plain : .white.opacity(0.1)))
+                    .contentShape(Capsule()).contentShape(.focusEffect, Capsule())
+            }
+            .buttonStyle(Press())
+            .help(Self.offHelp())
+            .accessibilityAddTraits(state.off ? .isSelected : [])
         }
         .disabled(!state.canChoose)
+        .opacity(state.canChoose ? 1 : 0.45)
     }
+
+    /// Picking a time turns it on at once.
+    private var time: some View {
+        Menu {
+            ForEach(Options.times, id: \.self) { minutes in
+                if minutes == 0 { Divider() }
+                Toggle(
+                    MenuSnapshot.timeTitle(minutes),
+                    isOn: Binding(get: { minutes == state.time }, set: { _ in model.perform(.manual(minutes)) }))
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(MenuSnapshot.timeTitle(state.time)).font(Font(Self.note)).fixedSize()
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
+            }
+            .padding(.horizontal, Self.inset).frame(maxHeight: .infinity).contentShape(Rectangle())
+        }
+        .menuStyle(.button).buttonStyle(Press()).menuIndicator(.hidden)
+        .help(tr("시간 고르기", "Choose how long"))
+        .accessibilityLabel(tr("시간", "Time")).accessibilityValue(MenuSnapshot.timeTitle(state.time))
+    }
+    static let inset: CGFloat = 12
 
     /// One line about the Mac itself. The settings window says more.
     private var vitals: some View {
         Button {
-            model.perform(.status)
+            model.perform(.settings(.status))
         } label: {
             HStack(spacing: 0) {
                 ForEach(state.status.vitals, id: \.title) { reading in
@@ -163,11 +191,12 @@ struct PanelView: View {
         .help(state.status.vitals.map { "\($0.title) \($0.full)" }.joined(separator: "\n"))
     }
 
-    static func timerHelp(_ minutes: Int, picked: Bool, then mode: KeepMode) -> String {
-        if picked { return tr("지금 끝내기", "End now") }
-        let time = MenuSnapshot.timerTitle(minutes)
-        return tr("\(time) 동안 켜기 · 끝나면 \(mode.next)", "On for \(time), then \(mode.next)")
+    static func help(_ minutes: Int, then next: String) -> String {
+        if minutes == 0 { return tr("해제할 때까지 켜기", "On until you turn it off") }
+        let time = MenuSnapshot.timeTitle(minutes)
+        return tr("\(time) 동안 켜기 · 끝나면 \(next)", "On for \(time), then \(next)")
     }
+    static let offHelp = { tr("지금 끄기 · 트리거가 다시 걸리면 켜짐", "Turn off until the next trigger") }
 
     private struct Press: ButtonStyle {
         @Environment(\.isEnabled) private var enabled
@@ -176,7 +205,7 @@ struct PanelView: View {
         func makeBody(configuration: Configuration) -> some View {
             configuration.label
                 .brightness(over && enabled ? 0.06 : 0)
-                .opacity(configuration.isPressed ? 0.7 : enabled ? 1 : 0.45)
+                .opacity(configuration.isPressed ? 0.7 : 1)
                 .onHover { over = $0 }
         }
     }

@@ -10,12 +10,18 @@ func check(_ name: String, _ ok: Bool) {
 let t = SuspendingClock.now
 func at(_ seconds: Int) -> SuspendingClock.Instant { t.advanced(by: .seconds(seconds)) }
 /// The seconds at which a policy asked every second starts over.
-func resets(_ range: Range<Int>, needed: (Int) -> Bool = { _ in true }, connected: (Int) -> Bool) -> [Int] {
+func resets(
+    _ range: Range<Int>, after: Int = 3, again: Int = 10, needed: (Int) -> Bool = { _ in true },
+    connected: (Int) -> Bool
+) -> [Int] {
     var policy = WiFiPolicy()
-    return range.filter { policy.shouldReset(needed: needed($0), connected: connected($0), now: at($0)) }
+    return range.filter {
+        policy.shouldReset(needed: needed($0), connected: connected($0), after: after, again: again, now: at($0))
+    }
 }
 check("nothing to do while connected", resets(0..<4000) { _ in true }.isEmpty)
 check("after 3 minutes, then every 10", resets(0..<1500) { _ in false } == [180, 780, 1380])
+check("the times the user chose", resets(0..<800, after: 1, again: 5) { _ in false } == [60, 360, 660])
 check("a short gap starts over", resets(0..<400) { $0 == 100 } == [281])
 check("an open lid, no hold or the setting off", resets(0..<4000, needed: { _ in false }) { _ in false }.isEmpty)
 check("closing the lid starts the 3 minutes", resets(0..<700, needed: { $0 >= 500 }) { _ in false } == [680])

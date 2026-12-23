@@ -61,6 +61,11 @@ final class Rig {
         tick(0, false)
         tick(301, false, idle: 310)
     }
+    /// The user leaves an idle screen to macOS.
+    func sleepingDisplay() {
+        status.choice.display = false
+        (status.displayHeld, status.displayRequested) = (false, false)
+    }
     func close() {
         tick(0, false)
         tick(1)
@@ -132,14 +137,14 @@ test("two remote adjustments stay dark and reopen with the latest") { r in
     r.tick(36, false)
     return r.panel.writes == [0, 0, 0, 0.42] && !r.session.ownsPanel
 }
-test("unknown lid preserves the dim until a legacy service disables its display hold") { r in
+test("a missing lid reading keeps the dim of a display that may sleep") { r in
     r.close()
     r.adjust()
+    r.sleepingDisplay()
     r.tick(15, nil)
     guard r.panel.value == 0 else { return false }
-    r.status.displayHold = "off"
-    r.tick(16, nil)
-    return r.panel.value == 0.42 && !r.session.ownsPanel && r.status.holding && r.status.displayHeld
+    r.tick(16, false)
+    return r.panel.value == 0.42 && !r.session.ownsPanel
 }
 test("unknown lid preserves an idle dim until the idle timer is disabled") { r in
     r.tick(0, false)
@@ -395,12 +400,14 @@ test("a change arriving just after a dark restart is not lost during settling") 
     r.tick(20, false)
     return r.panel.value == 0.42
 }
-test("restart cannot resume a dark hold if an older service disabled its display hold") { r in
+test("a restart resumes a dark hold of a display that may sleep") { r in
     r.close()
     r.adjust()
-    r.status.displayHold = "off"
+    r.sleepingDisplay()
     r.session = r.start()
     r.tick(16)
+    guard r.panel.value == 0, r.session.ownsPanel else { return false }
+    r.tick(17, false)
     return r.panel.value == 0.42 && !r.session.ownsPanel
 }
 test("post-close input in the first second changes the restore level") { r in
@@ -555,32 +562,33 @@ test("first dark reading invalidates the old sample for a later adjustment") { r
     r.tick(9, false)
     return r.panel.writes == [0, 0.16]
 }
-test("no brightness work when display control is off, even if release is pending") { r in
-    r.status.displayHold = "off"
-    r.status.displayRequested = false
+test("an idle screen left to macOS is never dimmed") { r in
+    r.sleepingDisplay()
     r.tick(0, false)
     r.tick(301, false, idle: 310)
-    r.tick(302)
-    r.tick(305)
-    return r.panel.reads == 0 && r.idleReads == 0 && r.panel.writes.isEmpty
+    return r.idleReads == 0 && r.panel.writes.isEmpty
 }
-test("lid-only ignores stored idle time and restores on disable before release completes") { r in
-    r.status.displayHold = "lid-closed"
-    r.status.displayRequested = false
+test("a display that may sleep still goes dark with the lid and comes back") { r in
+    r.sleepingDisplay()
     r.tick(0, false)
-    r.tick(301, false, idle: 310)
-    guard r.idleReads == 0, r.panel.writes.isEmpty else { return false }
-    r.status.displayRequested = true
     r.tick(302)
     r.tick(305)
-    r.status.displayHold = "off"
-    r.status.displayRequested = false
-    r.tick(306)
+    guard r.panel.writes == [0] else { return false }
+    r.tick(306, false)
     return r.panel.writes == [0, 0.64] && !r.session.ownsPanel
+}
+test("leaving the screen to macOS ends an idle dim") { r in
+    r.tick(0, false)
+    r.tick(301, false, idle: 310)
+    guard r.session.ownsPanel else { return false }
+    r.sleepingDisplay()
+    r.tick(302, false, idle: 311)
+    return r.panel.value == 0.64 && !r.session.ownsPanel
 }
 test("opening bypasses a pending restore retry from the closed state") { r in
     r.close()
-    r.status.displayHold = "off"
+    (r.status.phase, r.status.sleepDisabled) = ("released", false)
+    (r.status.displayHeld, r.status.displayRequested) = (false, false)
     r.panel.readable = false
     r.tick(10)
     r.tick(11)

@@ -2,7 +2,7 @@ import CoreWLAN
 import Network
 import os
 
-/// Reconnects Wi-Fi for a closed Mac that stays on. macOS reports the
+/// Reconnects Wi-Fi for a Mac that stays on. macOS reports the
 /// connection and joins the network: nothing is sent, and no network name,
 /// password or location is read.
 final class WiFiKeeper {
@@ -33,9 +33,13 @@ final class WiFiKeeper {
         _ = done.wait(timeout: .now() + 5)
     }
 
-    func tick(enabled: Bool, needed: Bool) {
-        watch(enabled)
-        guard policy.shouldReset(needed: enabled && needed, connected: connected) else { return }
+    func tick(_ options: Options, needed: Bool) {
+        watch(options.wifi)
+        guard
+            policy.shouldReset(
+                needed: options.wifi && needed, connected: connected, after: options.wifiAfter,
+                again: options.wifiAgain)
+        else { return }
         queue.async {
             Self.logger.notice("no connection; turning Wi-Fi off and on")
             self.reset.turnOff()

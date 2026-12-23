@@ -23,13 +23,15 @@ final class UpdateController {
         didSet { if busy != oldValue { changed?() } }
     }
     private(set) var message = ""
-    var automatic = UserDefaults.standard.object(forKey: "automaticUpdates") as? Bool ?? true {
+    var mode = UpdateMode.never {
         didSet {
-            guard oldValue != automatic else { return }
-            defaults.set(automatic, forKey: "automaticUpdates")
-            if let pending { showAvailable(pending, reason: waitReason?(false)) } else if automatic { tick() }
+            guard oldValue != mode else { return }
+            if let pending { showAvailable(pending, reason: waitReason?(false)) } else { tick() }
         }
     }
+    private var automatic: Bool { mode == .install }
+    /// A new version waits for the user.
+    var found: Bool { pending != nil && !automatic && !busy }
 
     /// While the app is being swapped or a rollback failed, the binary at
     /// the install path may belong to a different version.
@@ -73,7 +75,7 @@ final class UpdateController {
     func tick() {
         guard ready, !busy else { return }
         let remaining = nextCheck.timeIntervalSinceNow
-        if automatic && (remaining <= 0 || remaining > 86_400) {
+        if mode != .never && (remaining <= 0 || remaining > 86_400) {
             check(manual: false)
         } else if let pending {
             // Only an explicit action may retry a rolled-back release.

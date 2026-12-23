@@ -80,6 +80,7 @@ struct LogEvent: Equatable {
             return message.hasPrefix("thermal stop cleared") ? nil : (.paused, SafetyStop.heat.title)
         case "battery_low":
             return message.hasPrefix("battery is safe") ? nil : (.paused, SafetyStop.battery.title)
+        case "heat": return o["notice"] as? Bool == true ? (.trouble, tr("덮은 채 뜨거워짐", "Got hot while closed")) : nil
         case "closed_limit": return (.paused, SafetyStop.time.title)
         case "conflict": return (.trouble, tr("다른 앱이 꺼서 다시 켜짐", "Turned on again after another app"))
         case "display_lost": return (.trouble, DaemonStatus.screenMayTurnOff)

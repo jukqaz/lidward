@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 import os
 
 /// Every question and notice that needs its own window: what happened, then
@@ -31,17 +32,35 @@ enum Dialogs {
     enum Leaving { case keep, turnOff, stay }
 
     /// The service goes on without the app, which nobody would notice later.
+    /// Only the triggers the app checks end with it.
     static func leaving(_ status: DaemonStatus) -> NSAlert {
+        let ends = status.holding && status.reason == "trigger"
         var text = [tr("화면 밝기 조절과 알림은 멈춥니다.", "Dimming and notifications stop.")]
+        if ends {
+            text = [
+                tr(
+                    "이 트리거는 Lidward가 실행 중일 때만 확인합니다.",
+                    "This trigger is only checked while Lidward runs.")
+            ]
+        }
         if status.sleepsAtOnce {
             text.append(
-                tr(
-                    "덮개가 닫혀 있어 끄면 바로 절전되고 원격 연결도 끊깁니다.",
-                    "The lid is closed, so turning off sleeps right away and ends any remote session."))
+                ends
+                    ? tr("덮개가 닫혀 있어 절전되면 원격 연결도 끊깁니다.", "The lid is closed, so any remote session ends too.")
+                    : tr(
+                        "덮개가 닫혀 있어 해제하면 바로 절전되고 원격 연결도 끊깁니다.",
+                        "The lid is closed, so turning off sleeps right away and ends any remote session."))
         }
+        // The last answer of the app has to run out first, then the chosen wait.
+        let last = DaemonStatus.duration(Lease.seconds / 60 + (status.choice.linger + 59) / 60)
+        let title =
+            ends
+            ? tr("종료하면 \(last) 안에 절전 방지가 꺼집니다", "Keep Awake turns off within \(last)")
+            : tr("종료해도 절전 방지는 켜져 있습니다", "Your Mac stays awake after you quit")
         let alert = make(
-            tr("종료해도 절전 방지는 켜져 있습니다", "Your Mac stays awake after you quit"), text.joined(separator: "\n"),
-            tr("켠 채로 종료", "Quit and Keep On"), tr("끄고 종료", "Turn Off and Quit"), tr("취소", "Cancel"))
+            title, text.joined(separator: "\n"),
+            ends ? tr("종료", "Quit") : tr("켠 채로 종료", "Quit and Keep On"),
+            tr("해제하고 종료", "Turn Off and Quit"), tr("취소", "Cancel"))
         alert.buttons.last?.keyEquivalent = "\u{1b}"
         return alert
     }
@@ -54,12 +73,12 @@ enum Dialogs {
         }
     }
 
-    /// Turning off with the lid closed sleeps at once.
+    /// A choice that lets a closed Mac sleep at once.
     static func sleeping() -> NSAlert {
         let alert = make(
-            tr("끄면 바로 절전됩니다", "Your Mac will sleep right away"),
+            tr("절전 방지가 꺼지고 바로 절전됩니다", "Your Mac will sleep right away"),
             tr("덮개가 닫혀 있습니다. 원격 연결도 끊깁니다.", "The lid is closed. Any remote session ends too."),
-            tr("취소", "Cancel"), tr("끄기", "Turn Off"))
+            tr("취소", "Cancel"), tr("계속", "Continue"))
         alert.buttons.last?.hasDestructiveAction = true
         return alert
     }
@@ -70,6 +89,19 @@ enum Dialogs {
     static func allowInSettings(_ title: String, _ text: String, open: () -> Void) {
         let alert = make(title, text, tr("설정 열기", "Open Settings"), tr("취소", "Cancel"))
         if run(alert) == .alertFirstButtonReturn { open() }
+    }
+
+    static func pickApps() -> [String] {
+        let panel = NSOpenPanel()
+        panel.appearance = .lidward
+        panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+        panel.allowedContentTypes = [.application]
+        panel.allowsMultipleSelection = true
+        panel.message = tr("트리거로 쓸 앱을 고르세요.", "Choose the apps for this trigger.")
+        panel.prompt = tr("고르기", "Choose")
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK else { return [] }
+        return panel.urls.compactMap { Bundle(url: $0)?.bundleIdentifier }
     }
 
     // MARK: Failures

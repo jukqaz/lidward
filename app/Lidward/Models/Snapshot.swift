@@ -3,16 +3,14 @@ import Foundation
 enum MenuCommand: Equatable {
     /// Install, update or repair the service.
     case service
-    case mode(KeepMode)
-    /// Stay on for this many minutes; `nil` ends the timer early.
-    case timer(Int?)
-    case floor(Int)
-    case closedHours(Int)
-    case idle(Int)
-    case idleFloor(Int)
-    case lockOnOpen(Bool)
-    case wifi, lockSettings
-    case login, notify, countdown, automatic, update, restart, settings, status, quit
+    /// On for this many minutes, whatever the triggers say; 0 has no end.
+    case manual(Int)
+    /// Off now, also if a trigger is met. The next one turns it on again.
+    case off
+    case choose(Choice)
+    case set(Options)
+    case login, update, restart, lockSettings, noticeSettings, quit
+    case settings(SettingsPane?)
 }
 
 /// Everything the panel and the settings window show.
@@ -22,20 +20,16 @@ struct MenuSnapshot: Equatable {
     var minutesLeft: Int?
     var panel: BrightnessSession.State = .normal
     var brightnessAvailable = true
-    /// The timer button the user pressed.
-    var timerMinutes: Int?
-    var idleMinutes = 0
-    var idleFloor = 20
+    /// The time the user picked last.
+    var lastTime = 0
+    var options = Options()
     /// When macOS asks for the password once the screen is off; nil until read.
     var screenLock: ScreenLock.Answer?
-    var wifi = false
     var login = false
-    var notify = true
-    /// Show the time left next to the icon.
-    var countdown = true
-    var automatic = true
+    var noticesAllowed = true
     var updateReady = true
     var updateBusy = false
+    var updateFound = false
     var updateTitle = tr("업데이트 확인", "Check for Updates")
     var updateNote: String?
     var adminReady = true
@@ -46,21 +40,10 @@ struct MenuSnapshot: Equatable {
     var others: [String]? = []
     var recent: LogEvent.ReadResult?
 
-    static let delays = [0, 1, 5, 10, 15]
-    static let floors = 10...50
-    static let idleFloors = 0...50
-    static let closedHours = [1, 2, 4, 8, 12]
-    static let timers = [30, 60, 120, 240]
-
-    static func delayTitle(_ minutes: Int) -> String {
-        minutes == 0 ? tr("안 함", "Never") : tr("\(minutes)분 후", "After \(minutes) min")
+    static func timeTitle(_ minutes: Int) -> String {
+        if minutes == 0 { return tr("무제한", "No limit") }
+        return minutes % 60 == 0 ? tr("\(minutes / 60)시간", "\(minutes / 60)h") : tr("\(minutes)분", "\(minutes)m")
     }
-
-    static func timerTitle(_ minutes: Int) -> String {
-        minutes < 60 ? tr("\(minutes)분", "\(minutes)m") : tr("\(minutes / 60)시간", "\(minutes / 60)h")
-    }
-
-    static func hoursTitle(_ hours: Int) -> String { tr("\(hours)시간 후", "After \(hours) hr") }
 
     enum Sky: CaseIterable { case day, night, cloudy }
 
@@ -81,22 +64,26 @@ struct MenuSnapshot: Equatable {
     var note: String {
         if let serviceStep { return serviceStep.note }
         guard status.holding, status.issue == nil, let minutesLeft else { return status.summary }
-        let (left, next) = (DaemonStatus.duration(minutesLeft), status.mode.next)
+        let (left, next) = (DaemonStatus.duration(minutesLeft), status.next)
         return tr("\(left) 남음 · 끝나면 \(next)", "\(left) left · then \(next)")
     }
 
     /// “0:42” next to the menu bar icon.
     var timeLeft: String? {
-        guard countdown, status.holding, let minutesLeft else { return nil }
+        guard options.countdown, status.holding, let minutesLeft else { return nil }
         return "\(minutesLeft / 60):" + (minutesLeft % 60 < 10 ? "0" : "") + "\(minutesLeft % 60)"
     }
 
-    /// The timer button to highlight. One set elsewhere gets the closest.
-    var pickedTimer: Int? {
-        guard status.running, let minutesLeft else { return nil }
-        if let timerMinutes, minutesLeft <= timerMinutes { return timerMinutes }
-        return Self.timers.first { minutesLeft <= $0 } ?? Self.timers.last
+    /// The time on the button. One set elsewhere gets the closest.
+    var time: Int {
+        guard let minutesLeft else { return status.choice.unlimited ? 0 : lastTime }
+        if lastTime > 0, minutesLeft <= lastTime { return lastTime }
+        return Options.times.first { minutesLeft <= $0 } ?? 0
     }
+
+    /// Which of the two buttons is lit. Neither while a trigger keeps it on.
+    var manual: Bool { status.running && status.choice.manual }
+    var off: Bool { !manual && !status.holding }
 
     var canChoose: Bool { status.canChoose && !busy }
     var canDim: Bool { brightnessAvailable && !busy }

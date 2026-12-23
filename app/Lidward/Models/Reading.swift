@@ -31,7 +31,7 @@ extension DaemonStatus {
             symbol: charging == true ? "battery.100percent.bolt" : "battery.\(steps)percent",
             title: tr("배터리", "Battery"), short: level,
             full: [level, detail].compactMap { $0 }.joined(separator: " · "),
-            alert: discharging && battery < floor)
+            alert: discharging && battery < choice.floor)
     }
 
     private var heat: Reading? {

@@ -1,10 +1,8 @@
 import AppKit
 import UserNotifications
 
-/// Tells the user why keeping awake paused. They may only see it later, when
-/// they open the lid.
+/// Shows the notices. The user may only see them later, when they open the lid.
 enum Notifier {
-    private static let id = "paused"
     private static var center: UNUserNotificationCenter { .current() }
 
     /// macOS asks the user once and remembers the answer.
@@ -28,13 +26,14 @@ enum Notifier {
         NSWorkspace.shared.open(url)
     }
 
-    static func paused(_ pause: (title: String, note: String)) {
+    static func show(_ notice: Notice) {
         let note = UNMutableNotificationContent()
-        note.title = pause.title
-        note.body = pause.note
-        // One notice at a time: a newer pause replaces the older one.
-        center.add(UNNotificationRequest(identifier: id, content: note, trigger: nil))
+        note.title = notice.title
+        note.body = notice.body
+        center.add(UNNotificationRequest(identifier: notice.kind.rawValue, content: note, trigger: nil))
     }
 
-    static func clear() { center.removeDeliveredNotifications(withIdentifiers: [id]) }
+    static func clear() {
+        center.removeDeliveredNotifications(withIdentifiers: Notice.Kind.allCases.map(\.rawValue))
+    }
 }

@@ -2,20 +2,21 @@ import Foundation
 
 /// When Wi-Fi may be turned off and on once. Sleeping doesn't count.
 struct WiFiPolicy {
-    static let patience = Duration.seconds(180)
-    static let pause = Duration.seconds(600)
-
     private var lostAt: SuspendingClock.Instant?
     private var triedAt: SuspendingClock.Instant?
 
-    mutating func shouldReset(needed: Bool, connected: Bool, now: SuspendingClock.Instant = .now) -> Bool {
+    /// After so many minutes without a connection, and then again after more.
+    mutating func shouldReset(
+        needed: Bool, connected: Bool, after: Int, again: Int, now: SuspendingClock.Instant = .now
+    ) -> Bool {
         guard needed, !connected else {
             lostAt = nil
             return false
         }
         let lost = lostAt ?? now
         lostAt = lost
-        guard now - lost >= Self.patience, triedAt.map({ now - $0 >= Self.pause }) ?? true else { return false }
+        guard now - lost >= .seconds(after * 60), triedAt.map({ now - $0 >= .seconds(again * 60) }) ?? true
+        else { return false }
         triedAt = now
         return true
     }

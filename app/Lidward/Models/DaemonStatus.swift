@@ -20,19 +20,27 @@ struct DaemonStatus: Equatable {
     var clamshellSleeps: Bool?
     var displayHeld = false
     var displayRequested: Bool?
-    var displayHold = "always"
     var settingsError: String?
     var version: String?
     var thermalPressure: Int?
-    var mode = KeepMode.auto
-    /// The end of a running timer, which outranks the mode.
-    var until: Date?
-    var floor = 20
-    /// How long a closed Mac may stay on with battery power.
-    var closedHours = 4
-    /// Services before 0.9 don’t report it and don’t lock.
-    var lockOnOpen = false
-    /// Until a closed Mac sleeps after its power went away.
+    /// Why it is on: “timer”, “on” without an end, “ac”, or “trigger” for one
+    /// the app checks.
+    var reason: String?
+    /// Services before 0.9 don’t report it. Nothing can be chosen there.
+    var choice = Choice()
+    /// One of the app’s triggers is met, as far as the service knows.
+    var met = false
+    /// The user turned it off, so power has to come back before it counts.
+    var powerMuted = false
+    /// When that was, for the triggers the app checks.
+    var offAt: Int?
+    /// Minutes awake on battery with the lid closed, towards the limit.
+    var closedMinutes = 0
+    /// The triggers that are met, by name.
+    var triggers: [String] = []
+    /// Hot enough for the notification the user chose.
+    var heatNotice = false
+    /// Until it turns off because its triggers ended.
     var graceSeconds: Int?
     var charging: Bool?
     /// Until the battery is empty, or full while charging.
@@ -94,13 +102,15 @@ struct DaemonStatus: Equatable {
         s.clamshellSleeps = o["clamshell_sleeps"] as? Bool
         s.displayHeld = o["display_held"] as? Bool ?? false
         s.displayRequested = o["display_requested"] as? Bool
-        s.displayHold = o["display_hold"] as? String ?? s.displayHold
         s.settingsError = o["settings_error"] as? String
-        s.mode = (o["mode"] as? String).flatMap(KeepMode.init) ?? .auto
-        s.until = (o["mode_until"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) }
-        if let value = o["battery_floor"] as? Int, (10...50).contains(value) { s.floor = value }
-        if let value = o["closed_hours"] as? Int, (1...12).contains(value) { s.closedHours = value }
-        s.lockOnOpen = o["lock_on_open"] as? Bool ?? false
+        s.reason = o["reason"] as? String
+        let choice = o["conditions"] as? [String: Any] ?? [:]
+        s.choice = Choice.read(choice)
+        if let until = choice["met_until"] as? NSNumber { s.met = until.doubleValue > Date().timeIntervalSince1970 }
+        s.powerMuted = o["power_muted"] as? Bool ?? false
+        s.offAt = choice["off_at"] as? Int
+        s.closedMinutes = o["closed_min"] as? Int ?? 0
+        s.heatNotice = o["heat_notice"] as? Bool ?? false
         s.graceSeconds = o["grace_remaining_s"] as? Int
         let readings = o["readings"] as? [String: Any] ?? [:]
         s.charging = readings["charging"] as? Bool
@@ -112,10 +122,9 @@ struct DaemonStatus: Equatable {
     }
 
     var running: Bool { installed && fresh }
-    var showsLidDimming: Bool { displayHold == "always" || displayHold == "lid-closed" }
-    var showsIdleDimming: Bool { displayHold == "always" }
-    var canSetIdleDimming: Bool { running && showsIdleDimming && phase != "off" }
     var wantsHold: Bool { phase == "holding" || phase == "grace" }
+    /// The display is as the user wants it: kept on, or free to sleep.
+    var displaySettled: Bool { displayHeld || (wantsHold && displayRequested == false) }
     // The global flag can be effective while a different setting owns it.
     // Display management follows the service's own display assertion.
     var holding: Bool { running && wantsHold && sleepDisabled == true }
@@ -124,16 +133,21 @@ struct DaemonStatus: Equatable {
     var canChoose: Bool { running && !needsServiceUpdate && !serviceVersionUnknown }
     /// The user's choice asks for a hold on this supply. An unknown supply
     /// doesn't end one.
-    var wanted: Bool { until != nil || mode == .on || (mode == .auto && power != "battery") }
+    var wanted: Bool {
+        choice.manual || (choice.onPower && !powerMuted && power != "battery") || (choice.others && met)
+    }
     /// Whether the service would hold with these choices.
     var keepsAwake: Bool {
-        if discharging, let battery, battery < floor { return false }
+        if discharging, let battery, battery < choice.floor { return false }
+        if lidClosed == true, power == "battery", choice.closedHours > 0, closedMinutes >= choice.closedHours * 60 {
+            return false
+        }
         return wanted
     }
     /// Letting go now puts the Mac to sleep before anyone opens the lid.
     var sleepsAtOnce: Bool { lidClosed == true && clamshellSleeps != false }
     func minutesLeft(at now: Date = Date()) -> Int? {
-        guard let until, until > now else { return nil }
+        guard let until = choice.until, until > now else { return nil }
         // A minute that has started still counts.
         return Int((until.timeIntervalSince(now) / 60).rounded(.up))
     }

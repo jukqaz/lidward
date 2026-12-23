@@ -6,8 +6,8 @@ var failed = 0
 
 func base(_ f: (inout P.Inputs) -> Void = { _ in }) -> P.Inputs {
     var i = P.Inputs(
-        holding: true, displayHeld: true, lidClosed: false, dimOnLidClose: true,
-        idleDimMinutes: 5, lidAge: 3600, inputIdle: 1, dimmedByUs: false,
+        holding: true, displayHeld: true, lidClosed: false, idleDimMinutes: 5, lidAge: 3600, inputIdle: 1,
+        dimmedByUs: false,
         brightness: 0.5)
     f(&i)
     return i
@@ -64,12 +64,6 @@ check(
         $0.brightness = nil
     }, .none)
 check(
-    "lid closed, dimming off: nothing",
-    base {
-        $0.lidClosed = true
-        $0.dimOnLidClose = false
-    }, .none)
-check(
     "lid closed, display not held: nothing",
     base {
         $0.lidClosed = true
@@ -99,12 +93,6 @@ for invalid in [Double.nan, .infinity, -1, 2] {
     uncertain.inputIdle = invalid
     check("stale or invalid input with an unknown lid: \(invalid)", uncertain, .none)
 }
-uncertain.dimmedForLid = true
-uncertain.dimOnLidClose = false
-check(
-    "disabling lid dimming releases it even with no sensor reading",
-    uncertain, .restore(reason: "dimming off"))
-uncertain.dimOnLidClose = true
 uncertain.dimmedForLid = false
 uncertain.idleDimMinutes = 0
 check(
@@ -273,14 +261,13 @@ check(
     },
     .restore(reason: "hold ended"))
 check(
-    "dimming turned off while lid-dimmed: restore",
+    "idle dimming turned off while closed: still dark",
     base {
         $0.dimmedByUs = true
         $0.brightness = 0
         $0.lidClosed = true
-        $0.dimOnLidClose = false
-    },
-    .restore(reason: "dimming off"))
+        $0.idleDimMinutes = 0
+    }, .none)
 
 func restore(
     _ name: String, _ samples: [Float?], saved: Float = 0.6, previous: Float? = nil, succeeds: Bool = true,
