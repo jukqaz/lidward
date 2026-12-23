@@ -6,7 +6,7 @@ let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionS
 /// Connects the parts: readings go in, one snapshot for the windows comes out,
 /// and each command goes to whoever carries it out.
 final class AppModel {
-    private enum Work { case installing, restarting, quitting }
+    private enum Work { case installing, quitting }
 
     private let monitor = StatusMonitor()
     private let screen = ScreenController()
@@ -227,7 +227,6 @@ final class AppModel {
         case .login: toggleLogin()
         case .update: updates.action()
         case .service: installService()
-        case .restart: restart()
         case .quit: quit()
         case .settings: break  // The app delegate owns the windows.
         }
@@ -361,16 +360,6 @@ final class AppModel {
             } else {
                 Dialogs.stillChecking()
             }
-        }
-    }
-
-    private func restart() {
-        guard screen.onConsole, updates.canRunAdminTools else { return }
-        work = .restarting
-        Task { @MainActor in
-            await FileVaultRestart.begin()
-            work = nil
-            publish()
         }
     }
 

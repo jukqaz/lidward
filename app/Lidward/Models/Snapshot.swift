@@ -8,7 +8,7 @@ enum MenuCommand: Equatable {
     case off
     case choose(Choice)
     case set(Options)
-    case login, update, restart, quit
+    case login, update, quit
     case open(SystemPane)
     case settings(SettingsPane?)
 }

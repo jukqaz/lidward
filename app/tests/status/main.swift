@@ -203,12 +203,6 @@ let oldNetworkEvents = LogEvent.read(
         separator: "\n"))
 check("ignore retired network events", oldNetworkEvents.complete && oldNetworkEvents.events.isEmpty)
 
-check("FileVault unavailable", FileVault.read { _ in "permission denied" } == .unavailable)
-check("cannot confirm authenticated restart", FileVault.read { $0 == "isactive" ? "true" : "" } == .unavailable)
-check("FileVault off", FileVault.read { _ in "false" } == .off)
-check("FileVault supported", FileVault.read { _ in "true" } == .supported)
-check("FileVault unsupported", FileVault.read { $0 == "isactive" ? "true" : "false" } == .unsupported)
-
 let settingsFile = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 if mkfifo(settingsFile.path, 0o600) != 0 { fatalError("fixture") }
 check("never block the menu on a pipe", !DaemonStatus.load(path: settingsFile.path, cliPath: settingsFile.path).fresh)

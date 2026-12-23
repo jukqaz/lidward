@@ -120,22 +120,3 @@ enum LidwardCLI {
             output: text.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 }
-
-/// fdesetup prints a Boolean for each query. Any other output (including a
-/// timeout or a permission error) means the state is still unknown.
-enum FileVault {
-    case off, unsupported, supported, unavailable
-
-    static func read(query: (String) -> String = { LidwardCLI.exec("/usr/bin/fdesetup", [$0]).output }) -> Self {
-        switch query("isactive") {
-        case "false": return .off
-        case "true":
-            switch query("supportsauthrestart") {
-            case "true": return .supported
-            case "false": return .unsupported
-            default: return .unavailable
-            }
-        default: return .unavailable
-        }
-    }
-}

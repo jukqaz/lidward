@@ -391,11 +391,10 @@ enum PanelTests {
             .login, set { $0.countdown = false }, set { $0.alerts.paused = false }, set { $0.alerts.ending = 0 },
             set { $0.alerts.long = 0 }, set { $0.alerts.heat = 0 },
         ]
-        expect("general", .general, update + rest + [.restart, .quit])
-        expect("updating", .general, rest + [.restart, .quit]) { $0.updateBusy = true }
-        expect("no updates", .general, rest + [.restart, .quit]) { $0.updateReady = false }
-        expect("no admin", .general, update + rest + [.quit]) { $0.adminReady = false }
-        expect("notices off", .general, update + rest + [.open(.notices), .restart, .quit]) {
+        expect("general", .general, update + rest + [.quit])
+        expect("updating", .general, rest + [.quit]) { $0.updateBusy = true }
+        expect("no updates", .general, rest + [.quit]) { $0.updateReady = false }
+        expect("notices off", .general, update + rest + [.open(.notices), .quit]) {
             $0.noticesAllowed = false
         }
         expect("busy", .general, []) { $0.busy = true }
@@ -533,40 +532,11 @@ enum PanelTests {
         var remote = Samples.holding
         remote.lidClosed = true
         let words = inBoth {
-            let alerts = [
-                Dialogs.leaving(Samples.holding), Dialogs.leaving(remote), Dialogs.sleeping(),
-                FileVaultRestart.prompt().0,
-            ]
+            let alerts = [Dialogs.leaving(Samples.holding), Dialogs.leaving(remote), Dialogs.sleeping()]
             let texts = alerts.flatMap { [$0.messageText, $0.informativeText] + $0.buttons.map(\.title) }
             return texts.allSatisfy { hangul($0) == Language.korean }
         }
         let warned = Dialogs.leaving(remote).informativeText != Dialogs.leaving(Samples.holding).informativeText
-        let (alert, field) = FileVaultRestart.prompt()
-        let buttons = alert.buttons
-        let safe =
-            buttons.map(\.title) == ["재시동", "취소"] && buttons[0].keyEquivalent != "\r" && !buttons[0].isEnabled
-            && buttons[0].hasDestructiveAction && alert.window.defaultButtonCell === buttons[1].cell
-        check(
-            "restart",
-            words && warned && safe && alert.accessoryView === field && field.stringValue.isEmpty
-                && (try? restartInput()) == true,
-            "확인 창 4개 두 언어 · 덮은 채 끄기 경고 · 재시동 기본은 취소 · 두 인증 입력 분리")
-    }
-
-    static func restartInput() throws -> Bool {
-        let sample = UUID().uuidString + " 테스트 & <>"
-        for invalid in ["", "a\nb", "a\rb", "a\0b", String(repeating: "x", count: 1024)] {
-            if (try? FileVaultRestart.prepare(user: "fixture", password: invalid)) != nil { return false }
-        }
-        // Read only the prepared inputs. Never launch sudo or fdesetup in a test.
-        let request = try FileVaultRestart.prepare(user: "fixture", password: sample)
-        guard let admin = request.standardInput as? FileHandle, let vault = request.standardOutput as? FileHandle,
-            admin.fileDescriptor != vault.fileDescriptor, request.arguments?.contains("-k") == true,
-            request.arguments?.allSatisfy({ !$0.contains(sample) }) == true,
-            request.environment?.values.allSatisfy({ !$0.contains(sample) }) == true,
-            try admin.readToEnd() == Data((sample + "\n").utf8), let data = try vault.readToEnd()
-        else { return false }
-        let value = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: String]
-        return value == ["Username": "fixture", "Password": sample]
+        check("dialogs", words && warned, "확인 창 3개 두 언어 · 덮은 채 끄기 경고")
     }
 }

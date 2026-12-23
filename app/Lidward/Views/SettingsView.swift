@@ -148,19 +148,11 @@ struct SettingsView: View {
             }
         } header: {
             Text(tr("알림", "Notifications"))
-        }
-        .disabled(state.busy)
-        Section {
-            LabeledContent {
-                Button(tr("재시동…", "Restart…")) { model.perform(.restart) }.disabled(!state.adminReady || state.busy)
-            } label: {
-                Text(FileVaultRestart.title())
-                Text(FileVaultRestart.effect())
-            }
         } footer: {
-            Button(tr("Lidward 종료", "Quit Lidward")) { model.perform(.quit) }.disabled(state.busy)
+            Button(tr("Lidward 종료", "Quit Lidward")) { model.perform(.quit) }
                 .frame(maxWidth: .infinity, alignment: .trailing).padding(.top, 6)
         }
+        .disabled(state.busy)
     }
 
     /// Something macOS decides, and the way there.

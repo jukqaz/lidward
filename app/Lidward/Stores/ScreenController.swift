@@ -47,7 +47,7 @@ final class ScreenController {
         }
     }
 
-    static func sessionOnConsole() -> Bool {
+    private static func sessionOnConsole() -> Bool {
         let d = CGSessionCopyCurrentDictionary() as? [String: Any]
         return d?[kCGSessionOnConsoleKey] as? Bool == true
     }

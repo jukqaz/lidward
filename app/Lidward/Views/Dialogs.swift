@@ -3,7 +3,7 @@ import AppKit
 /// Every question and notice that needs its own window: what happened, then
 /// what to do.
 enum Dialogs {
-    static func make(_ title: String, _ text: String, _ buttons: String...) -> NSAlert {
+    private static func make(_ title: String, _ text: String, _ buttons: String...) -> NSAlert {
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = text
