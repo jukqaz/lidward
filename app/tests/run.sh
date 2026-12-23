@@ -56,5 +56,7 @@ build status $status Lidward/Models/LogEvent.swift Lidward/Models/Notice.swift \
 build wifi Lidward/Services/WiFi.swift tests/wifi/main.swift
 build updates Lidward/Services/LidwardCLI.swift Lidward/Services/AppUpdate.swift Lidward/Services/FileSwap.swift \
   Lidward/Support/Language.swift tests/updates/main.swift
+sh tests/handoff.sh compile &
+pids="$pids $!"
 for pid in $pids; do wait "$pid"; done
 for name in brightness-policy brightness-session status wifi updates; do "$out/$name"; done

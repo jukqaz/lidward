@@ -55,13 +55,4 @@ extension DaemonStatus {
         let word = lidClosed ? tr("닫힘", "Closed") : tr("열림", "Open")
         return Reading(symbol: "macbook", title: tr("덮개", "Lid"), short: word, full: word)
     }
-
-    /// How hard the Mac works.
-    var usage: Reading? {
-        guard running, let watts else { return nil }
-        let charger = power == "AC" ? chargerWatts : nil
-        return Reading(
-            symbol: "bolt", title: tr("Mac 전체 전력", "Power the Mac uses"), short: "\(watts)W",
-            full: charger.map { tr("\(watts)W · 충전기 최대 \($0)W", "\(watts)W · charger up to \($0)W") } ?? "\(watts)W")
-    }
 }

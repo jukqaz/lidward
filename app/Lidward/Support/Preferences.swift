@@ -14,8 +14,7 @@ struct Preferences {
         ("idleDimMinutes", \.idleMinutes, [0] + Options.delays),
         ("idleDimFloor", \.idleFloor, Array(Options.idleFloors)),
         ("reconnectMinutes", \.wifiMinutes, [0] + Options.wifiDelays),
-        ("alertEnding", \.alerts.ending, [0] + Alerts.endings), ("alertLong", \.alerts.long, [0] + Alerts.longs),
-        ("alertHeat", \.alerts.heat, [0] + Alerts.heats),
+        ("alertEnding", \.alerts.ending, [0] + Alerts.endings), ("alertHeat", \.alerts.heat, [0] + Alerts.heats),
     ]
 
     var options: Options {
@@ -44,29 +43,14 @@ struct Preferences {
         }
     }
 
-    /// Carries over what an earlier version saved, once.
-    func upgrade(used: Bool) {
-        keepEarlierDefaults(used: used)
-        // 0.9 had one level for all notices, and one delay for Wi-Fi.
+    /// Carries over what 0.9 saved, once: one level for all notices, and one
+    /// delay for Wi-Fi.
+    func upgrade() {
         if let level = store.object(forKey: "notices") as? String, level != "never" {
-            options.alerts = Alerts(paused: true, ending: 5, long: 8, heat: 5)
+            options.alerts = Alerts(paused: true, ending: 5, heat: 5)
         }
         if store.object(forKey: "reconnectWiFi") as? Bool == true { options.wifiMinutes = 3 }
         for key in ["notices", "reconnectWiFi"] { store.removeObject(forKey: key) }
-    }
-
-    /// Before 0.9 some settings were on without being asked. Someone who used
-    /// Lidward then keeps them; a new user starts with nothing on.
-    private func keepEarlierDefaults(used: Bool) {
-        guard !store.bool(forKey: "asksFirst") else { return }
-        store.set(true, forKey: "asksFirst")
-        let automatic = store.object(forKey: "automaticUpdates") as? Bool
-        let notices = store.object(forKey: "notifyEvents") as? Bool
-        for key in ["automaticUpdates", "notifyEvents"] { store.removeObject(forKey: key) }
-        guard used || automatic != nil else { return }
-        store.set((automatic == false ? UpdateMode.never : .install).rawValue, forKey: "updates")
-        if notices != false { store.set("important", forKey: "notices") }
-        if store.object(forKey: "menuBarCountdown") == nil { store.set(true, forKey: "menuBarCountdown") }
     }
 
     /// When Lidward turned Wi-Fi off, until it is on again.
@@ -80,7 +64,4 @@ struct Preferences {
         get { (store.object(forKey: "timerMinutes") as? Int).flatMap { Options.times.contains($0) ? $0 : nil } ?? 0 }
         nonmutating set { store.set(newValue, forKey: "timerMinutes") }
     }
-
-    /// Set by the user or an administrator in System Settings; 0 is never.
-    var logoutMinutes: Int { max(0, store.integer(forKey: "com.apple.autologout.AutoLogOutDelay")) / 60 }
 }

@@ -18,15 +18,12 @@ struct Alerts: Equatable {
     var paused = false
     /// So many minutes before the chosen time is over; 0 is never.
     var ending = 0
-    /// On without an end for so many hours; 0 is never.
-    var long = 0
     /// A closed Mac is so many degrees below the stop; 0 is never.
     var heat = 0
 
     var isOn: Bool { self != Alerts() }
 
     static let endings = [1, 5, 10]
-    static let longs = [4, 8, 12, 24]
     static let heats = [3, 5, 10]
 }
 

@@ -24,7 +24,6 @@ struct DaemonStatus: Equatable {
     var thermalPressure: Int?
     /// Why it is on: “timer”, “on” without an end, or “ac”.
     var reason: String?
-    /// Services before 0.9 don’t report it. Nothing can be chosen there.
     var choice = Choice()
     /// The user turned it off, so power has to come back before it counts.
     var powerMuted = false
@@ -39,8 +38,6 @@ struct DaemonStatus: Equatable {
     var celsius: Int?
     /// The highest it ever recorded.
     var celsiusMax: Int?
-    var watts: Int?
-    var chargerWatts: Int?
 
     /// Status is polled on the main thread. A pipe or huge status file
     /// must not freeze the menu while the service is being repaired.
@@ -105,13 +102,11 @@ struct DaemonStatus: Equatable {
         s.minutes = readings["minutes"] as? Int
         s.celsius = readings["celsius"] as? Int
         s.celsiusMax = readings["celsius_max"] as? Int
-        s.watts = readings["watts"] as? Int
-        s.chargerWatts = readings["charger_watts"] as? Int
         return s
     }
 
     var running: Bool { installed && fresh }
-    var wantsHold: Bool { phase == "holding" || phase == "grace" }
+    var wantsHold: Bool { phase == "holding" }
     /// The display is as the user wants it: kept on, or free to sleep.
     var displaySettled: Bool { displayHeld || (wantsHold && displayRequested == false) }
     // The global flag can be effective while a different setting owns it.
@@ -134,7 +129,7 @@ struct DaemonStatus: Equatable {
         return wanted && !(sleepsAtOnce && !choice.awakeClosed)
     }
     /// The battery temperature at which a closed Mac pauses on this supply.
-    var heatLimit: Int { choice.heat - (choice.heatSooner && power == "battery" ? Choice.sooner : 0) }
+    var heatLimit: Int { choice.heat - (power == "battery" ? Choice.sooner : 0) }
     /// Letting go now puts the Mac to sleep before anyone opens the lid.
     var sleepsAtOnce: Bool { lidClosed == true && clamshellSleeps != false }
     func secondsLeft(at now: Date = Date()) -> Int? {

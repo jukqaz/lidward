@@ -2,7 +2,7 @@ import Foundation
 
 /// One notification. A newer one of the same kind replaces the older one.
 struct Notice: Equatable {
-    enum Kind: String, CaseIterable { case paused, ending, heat, long }
+    enum Kind: String, CaseIterable { case paused, ending, heat }
 
     let kind: Kind
     let title: String
@@ -15,8 +15,6 @@ struct Notices {
     private var last: DaemonStatus?
     /// The end of the timer that needs no warning any more.
     private var warned: Date?
-    /// Since when it has been on without an end, until the user was told.
-    private var endless: Date?
     /// The user knows that a closed Mac is this hot.
     private var warm = false
 
@@ -28,7 +26,6 @@ struct Notices {
         let soon = s.choice.until.map { $0.timeIntervalSince(now) <= Double(alerts.ending * 60) } ?? false
         // Nobody needs a warning for five minutes they just chose.
         defer { if soon { warned = s.choice.until } }
-        let forgotten = isForgotten(s, alerts.long, now)
         let warmer = isWarmer(s, alerts.heat)
         guard let last else { return [] }
         var list: [Notice] = []
@@ -55,12 +52,6 @@ struct Notices {
                     kind: .ending, title: title,
                     body: tr("더 쓰려면 켜 둘 시간을 다시 고르세요.", "To keep it on, choose a time again.")))
         }
-        if forgotten {
-            list.append(
-                Notice(
-                    kind: .long, title: tr("\(alerts.long)시간째 켜져 있습니다", "On for \(alerts.long) hours"),
-                    body: tr("필요 없으면 끄세요.", "Turn it off if you no longer need it.")))
-        }
         return list
     }
 
@@ -73,18 +64,6 @@ struct Notices {
         let known = warm
         warm = celsius >= s.heatLimit - before - (known ? Choice.cooled : 0)
         return warm && !known
-    }
-
-    private mutating func isForgotten(_ s: DaemonStatus, _ hours: Int, _ now: Date) -> Bool {
-        guard hours > 0, s.holding, s.choice.unlimited else {
-            endless = nil
-            return false
-        }
-        let since = endless ?? now
-        let due = now.timeIntervalSince(since) >= Double(hours * 3600)
-        // Once is enough.
-        endless = due ? .distantFuture : since
-        return due
     }
 }
 

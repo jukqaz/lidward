@@ -4,7 +4,7 @@ import AppKit
 
 let info = Bundle.main.infoDictionary!
 let appVersion = info["CFBundleShortVersionString"] as! String
-let mode = info["TestMode"] as! String
+let testMode = info["TestMode"] as! String
 let base = URL(fileURLWithPath: info["Fixture"] as! String)
 let log = base.appendingPathComponent("events")
 
@@ -26,8 +26,8 @@ extension UpdateController {
         nextCheck = Date().addingTimeInterval(86_000)
         try consider(release, manual: false)
         precondition(pending == nil && message == AppUpdate.Failure.launch.message)
-        for enabled in [false, true] {
-            automatic = enabled
+        for choice in [UpdateMode.notify, .install] {
+            mode = choice
             try consider(release, manual: true)
             precondition(buttonTitle == "0.5.0 다시 설치" && message == AppUpdate.Failure.launch.message)
             for _ in 0..<60 { tick() }
@@ -43,7 +43,6 @@ extension UpdateController {
         AppUpdate.block(release.version)
         try consider(release, manual: true)
         precondition(pending == nil && message.contains("건너뜀"))
-        defaults.removeObject(forKey: "automaticUpdates")
     }
 
     fileprivate func checkSchedule() {
@@ -67,9 +66,9 @@ extension UpdateController {
         let relaunched = UpdateController()
         relaunched.restoreSchedule()
         precondition(relaunched.message.isEmpty && relaunched.nextCheck < Date())
-        automatic = false
+        mode = .notify
         precondition(buttonTitle == "0.5.0 설치" && message.hasPrefix("업데이트 0.5.0 있음"))
-        automatic = true
+        mode = .install
         precondition(buttonTitle == "다시 확인" && !busy)
         var rechecks = 0
         waitReason = { recheck in
@@ -82,7 +81,6 @@ extension UpdateController {
         waitReason = { _ in "전원을 연결하세요" }
         tick()
         precondition(!busy && message.hasPrefix("업데이트 0.5.0 있음") && message.contains("전원"))
-        defaults.removeObject(forKey: "automaticUpdates")
         pending = nil
         defer {
             for key in ["updateCheckedVersion", "nextUpdateCheck", "updateResult"] {
@@ -100,10 +98,9 @@ extension UpdateController {
         same.restoreSchedule()
         precondition(same.message == message && same.nextCheck > Date())
         same.waitReason = { _ in nil }
-        same.automatic = false
-        same.automatic = true
+        same.mode = .notify
+        same.mode = .install
         precondition(!same.busy && same.message == message)
-        defaults.removeObject(forKey: "automaticUpdates")
         defaults.removeObject(forKey: "updateCheckedVersion")
         let legacy = UpdateController()
         legacy.restoreSchedule()
@@ -122,10 +119,9 @@ extension UpdateController {
         precondition(warning?.contains("다시 설치") == true)
         tick()
         action()
-        automatic = false
-        automatic = true
+        mode = .notify
+        mode = .install
         precondition(!busy && note == warning)
-        UserDefaults.standard.removeObject(forKey: "automaticUpdates")
     }
 }
 
@@ -133,7 +129,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         Task { @MainActor in
             if appVersion == "0.5.0" {
-                if mode == "earlyCrash" {
+                if testMode == "earlyCrash" {
                     try? await Task.sleep(for: .milliseconds(180))
                     exit(4)
                 }
@@ -145,16 +141,16 @@ final class Delegate: NSObject, NSApplicationDelegate {
                 }
                 return
             }
-            if mode == "normal" { UpdateController().checkSchedule() }
+            if testMode == "normal" { UpdateController().checkSchedule() }
             let installed = base.appendingPathComponent("installed/Test.app")
-            let staged = base.appendingPathComponent(mode == "missing" ? "missing/Test.app" : "candidate/Test.app")
+            let staged = base.appendingPathComponent(testMode == "missing" ? "missing/Test.app" : "candidate/Test.app")
             do {
                 try await AppUpdate.replace(installed: installed, candidate: staged, version: "0.5.0") {
-                    if mode == "restore" {
+                    if testMode == "restore" {
                         try FileManager.default.moveItem(at: staged, to: base.appendingPathComponent("saved.app"))
                         throw AppUpdate.Failure.launch
                     }
-                    try await AppHandoff.launch(installed, version: mode == "wrong" ? "0.6.0" : "0.5.0")
+                    try await AppHandoff.launch(installed, version: testMode == "wrong" ? "0.6.0" : "0.5.0")
                 }
                 record("retiring")
             } catch {
@@ -178,7 +174,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
     @MainActor static func main() {
         guard Bundle.main.bundleIdentifier?.hasPrefix("io.github.jukqaz.lidward.handoff-test-") == true else { exit(1) }
         if appVersion == "0.5.0" {
-            guard AppHandoff.predecessor() != nil, mode != "noStart" else { exit(5) }
+            guard AppHandoff.predecessor() != nil, testMode != "noStart" else { exit(5) }
         }
         // The fixture bundle declares no languages; the checks read Korean.
         Language.korean = true

@@ -20,7 +20,7 @@ What you switch yourself always comes first. A time you chose goes on when you u
 Lidward pauses, whatever you chose, when:
 
 - the battery drops below 20% while draining. You can choose 10% to 50%, but not turn it off.
-- the battery stays at 50 °C or more for a minute with the lid closed. You can choose 40 to 55 °C and 30 seconds to 3 minutes. It resumes more than 3 °C below that. On battery the limit is 5 °C lower, because a closed Mac may be in a bag; you can turn that off. If macOS itself reports overheating, Lidward pauses at any temperature, and that can't be turned off.
+- the battery stays at 50 °C or more for a minute with the lid closed. You can choose 40 to 55 °C. It resumes more than 3 °C below that. On battery the limit is 5 °C lower, because a closed Mac may be in a bag. If macOS itself reports overheating, Lidward pauses at any temperature, and that can't be turned off.
 - it has been awake on battery with the lid closed for 4 hours. You can choose 1 to 12, or no limit. Open the lid or connect power to start over.
 
 A pause never changes your choice: Lidward resumes when the cause is gone.
@@ -42,10 +42,10 @@ The last line of the panel shows the battery and its time left, its temperature 
 
 | Tab | What you can choose |
 |---|---|
-| General | Updates, open at login, how long in the menu bar (the time left to the second, ∞ for no limit, a plug while plugged in), and notifications (when it pauses by itself, 1, 5 or 10 minutes before the time is up, after 4 to 24 hours without a limit, and at a battery temperature with the lid closed). |
+| General | Updates, open at login, how long in the menu bar (the time left to the second, ∞ for no limit, a plug while plugged in), and notifications (when it pauses by itself, 1, 5 or 10 minutes before the time is up, and at a battery temperature with the lid closed). |
 | Keep Awake | Turn on while plugged in, and how long to wait after unplugging. When the time is up: only turn off Keep Awake, turn off the screen, or sleep. When the lid closes: stay awake, stay awake and lock on opening, or sleep. If Wi-Fi drops while closed: turn it off and on after 1 to 10 minutes, but never turn on Wi-Fi you turned off. Without input: keep the screen on, dim it to a minimum brightness, or turn it off as set in macOS. **Lock on opening** turns the screen off to lock the Mac, so macOS must require the password **immediately**; the settings tell you if it doesn't. |
-| Auto Pause | The battery level, the time closed on battery, and the battery temperature and how long it has to last. It shows the temperature now and the highest this battery ever recorded. |
-| Status | The power the Mac uses, other apps that keep the Mac awake, and recent activity. It also tells you if macOS is set to log you out automatically. |
+| Auto Pause | The battery level, the time closed on battery, and the battery temperature. It shows the temperature now and the highest this battery ever recorded. |
+| Status | Other apps that keep the Mac awake, and recent activity. |
 
 At first the screen stays on, it tells you about updates and the limits for pausing are set. Everything else is off. Lidward never changes Low Power or High Power Mode.
 
@@ -59,12 +59,11 @@ The app follows your Mac's language: Korean, or English for everything else. To 
 lidward status
 lidward set --for 3h
 lidward set --for forever --floor 30
-lidward set --heat-stop 45 --heat-secs 30
+lidward set --heat-stop 45
 lidward set --for off
 lidward set --on-power on --awake-closed on
 lidward set --help
 lidward others
-lidward doctor
 lidward logs --since 15m
 ```
 

@@ -43,8 +43,6 @@ struct MenuSnapshot: Equatable {
     var screenLock: ScreenLock.Answer?
     var login = false
     var noticesAllowed = true
-    /// macOS logs out after so many minutes without input; 0 is never.
-    var logoutMinutes = 0
     var updateReady = true
     var updateBusy = false
     var updateFound = false

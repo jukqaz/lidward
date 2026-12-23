@@ -448,19 +448,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn upgrade_preserves_stop_history_without_inheriting_network_actions() {
-        let old = serde_json::json!({
-            "pid": 42, "version": "0.5.3", "boot_id": "boot", "started_at": 1,
-            "clean_exit": false, "unclean_exits": 3, "wifi_restore": "en0", "wifi_cycle_ms": 42
-        });
-        let mut state = RunState::default();
-        state.resume("boot".into(), Some(serde_json::from_value(old).unwrap()));
-        assert!(state.same_boot("boot"));
-        assert_eq!(state.unclean_exits, 4);
-        assert!(!serde_json::to_string(&state).unwrap().contains("wifi_"));
-    }
-
-    #[test]
     fn only_a_confirmed_same_boot_resumes_protection() {
         let protection = Protection {
             hot: true,
@@ -641,8 +628,6 @@ mod tests {
                 minutes: None,
                 celsius: Some(31),
                 celsius_max: Some(46),
-                watts: Some(19),
-                charger_watts: Some(94),
             },
             settings_error: None,
             conflicts: 1,

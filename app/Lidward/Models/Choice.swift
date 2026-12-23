@@ -26,10 +26,8 @@ struct Choice: Equatable {
     /// The display stays on too.
     var display = true
     /// The battery temperature at which a closed Mac pauses, in °C, once it
-    /// lasted this long. On battery that may be 5 °C less.
+    /// lasted a minute. On battery it is `sooner` less.
     var heat = 50
-    var heatSeconds = 60
-    var heatSooner = true
     /// How long it stays on after the power is gone, in seconds.
     var powerWait = 20
     var floor = 20
@@ -39,7 +37,6 @@ struct Choice: Equatable {
     static let floors = 10...50
     static let hours = [1, 2, 4, 8, 12, 0]
     static let heats = 40...55
-    static let heatTimes = [30, 60, 120, 180]
     static let powerWaits = [0, 20, 60, 300, 600]
     /// How much sooner it pauses on battery, and how far it cools down before
     /// it goes on.
@@ -71,8 +68,6 @@ struct Choice: Equatable {
         number("battery_floor", \.floor, floors)
         number("closed_hours", \.closedHours, 0...12)
         number("heat_stop", \.heat, heats)
-        number("heat_secs", \.heatSeconds, 30...180)
-        flag("heat_sooner", \.heatSooner)
         number("power_wait", \.powerWait, 0...600)
         return c
     }
@@ -94,8 +89,6 @@ struct Choice: Equatable {
         add("--display", \.display, flag)
         add("--power-wait", \.powerWait, String.init)
         add("--heat-stop", \.heat, String.init)
-        add("--heat-secs", \.heatSeconds, String.init)
-        add("--heat-sooner", \.heatSooner, flag)
         add("--floor", \.floor, String.init)
         add("--closed-hours", \.closedHours, String.init)
         return list

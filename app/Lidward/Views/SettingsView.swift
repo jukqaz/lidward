@@ -136,12 +136,10 @@ struct SettingsView: View {
             menu(tr("켜 둘 시간이 끝나기 전", "Before the time is up"), option(\.alerts.ending), [0] + Alerts.endings) {
                 $0 == 0 ? Self.never() : tr("\($0)분", "\($0) min")
             }
-            menu(tr("무제한으로 켜 둔 지", "On without a limit"), option(\.alerts.long), [0] + Alerts.longs) {
-                $0 == 0 ? Self.never() : tr("\($0)시간", "After \($0) hr")
-            }
             menu(
                 tr("닫은 Mac의 배터리 온도", "Battery temperature while closed"), option(\.alerts.heat), [0] + Alerts.heats,
-                note: state.options.alerts.heat > 0 ? soonerNote : nil
+                note: state.options.alerts.heat > 0
+                    ? tr("배터리로 쓸 때는 \(Choice.sooner)°C 낮습니다.", "\(Choice.sooner)°C less on battery.") : nil
             ) { $0 == 0 ? Self.never() : Self.degrees(state.status.choice.heat - $0, over: true) }
             if !state.noticesAllowed, state.options.alerts.isOn {
                 refused(tr("macOS가 Lidward 알림을 막고 있습니다", "macOS blocks notifications from Lidward"), .notices)
@@ -169,11 +167,6 @@ struct SettingsView: View {
 
     private static func degrees(_ value: Int, over: Bool = false) -> String {
         over ? tr("\(value)°C 이상", "\(value)°C or More") : "\(value)°C"
-    }
-
-    private var soonerNote: String? {
-        state.status.choice.heatSooner
-            ? tr("배터리로 쓸 때는 \(Choice.sooner)°C 낮습니다.", "\(Choice.sooner)°C less on battery.") : nil
     }
 
     // MARK: Keep Awake
@@ -289,22 +282,14 @@ struct SettingsView: View {
                 title: tr("중지할 배터리 온도", "Pause at"), note: temperatureNote, value: chosen(\.heat),
                 range: Choice.heats, step: 1
             ) { Self.degrees($0) }
-            menu(tr("이 온도가 이어지면", "Once it lasts"), chosen(\.heatSeconds), Choice.heatTimes) {
-                tr("\(Self.time($0)) 뒤 중지", "Pause After \(Self.time($0))")
-            }
-            toggle(
-                tr("배터리로 쓸 때 \(Choice.sooner)°C 낮게", "\(Choice.sooner)°C less on battery"), chosen(\.heatSooner),
-                note: state.status.choice.heatSooner
-                    ? tr(
-                        "\(state.status.choice.heat - Choice.sooner)°C에서 중지합니다.",
-                        "Pauses at \(state.status.choice.heat - Choice.sooner)°C.") : nil)
         } header: {
             Text(tr("발열 · 덮개를 닫은 동안", "Heat while the lid is closed"))
         } footer: {
             Text(
                 tr(
-                    "macOS가 과열로 경고하면 이 온도보다 낮아도 중지합니다.",
-                    "If macOS itself reports overheating, it pauses below that, too.")
+                    "1분 동안 이어지면 중지합니다. 배터리로 쓸 때는 \(state.status.choice.heat - Choice.sooner)°C가 기준입니다. macOS가 과열로 경고하면 더 낮아도 중지합니다.",
+                    "It pauses once this lasts a minute, on battery at \(state.status.choice.heat - Choice.sooner)°C. If macOS itself reports overheating, it pauses below that, too."
+                )
             )
             .font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -323,27 +308,7 @@ struct SettingsView: View {
     // MARK: Status
 
     @ViewBuilder private var status: some View {
-        if state.logoutMinutes > 0 {
-            Section {
-                refused(
-                    tr(
-                        "\(state.logoutMinutes)분 동안 입력이 없으면 macOS가 로그아웃합니다",
-                        "macOS logs you out after \(state.logoutMinutes) min"),
-                    note: tr(
-                        "원격 연결도 끊깁니다. ‘개인정보 보호 및 보안’의 ‘고급’에서 끄세요.",
-                        "That ends remote sessions. See Advanced in Privacy & Security."),
-                    .logout)
-            }
-        }
         Section {
-            // The rest is in the panel.
-            if let usage = state.status.usage {
-                LabeledContent {
-                    Text(usage.full).monospacedDigit()
-                } label: {
-                    label(Image(systemName: usage.symbol).foregroundStyle(.secondary), usage.title)
-                }
-            }
             LabeledContent {
                 otherApps
             } label: {

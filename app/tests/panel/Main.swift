@@ -273,7 +273,7 @@ enum PanelTests {
         let vitals = inBoth {
             let used = worst.vitals.reduce(-10) { $0 + 23 + 10 + width($1.short, PanelView.note) }
             let texts = [worst, Samples.named("unlimited-battery").status].flatMap {
-                $0.vitals.dropFirst() + [$0.usage!]
+                $0.vitals.dropFirst()
             }
             return used <= inner && texts.allSatisfy { hangul($0.title) == Language.korean }
         }
@@ -389,7 +389,7 @@ enum PanelTests {
         let update: [MenuCommand] = [.update, set { $0.updates = .never }]
         let rest: [MenuCommand] = [
             .login, set { $0.countdown = false }, set { $0.alerts.paused = false }, set { $0.alerts.ending = 0 },
-            set { $0.alerts.long = 0 }, set { $0.alerts.heat = 0 },
+            set { $0.alerts.heat = 0 },
         ]
         expect("general", .general, update + rest + [.quit])
         expect("updating", .general, rest + [.quit]) { $0.updateBusy = true }
@@ -427,12 +427,8 @@ enum PanelTests {
         ) { $0 = bare }
         expect("awake unknown", .awake, [first[2]] + wifi) { $0.status.version = nil }
 
-        let limits = [
-            chose { $0.closedHours = 1 }, chose { $0.heatSeconds = 30 }, chose { $0.heatSooner = false },
-        ]
-        expect("safety", .safety, limits)
+        expect("safety", .safety, [chose { $0.closedHours = 1 }])
         expect("safety unknown", .safety, []) { $0.status.version = nil }
-        expect("logout", .status, [.open(.logout)]) { $0.logoutMinutes = 60 }
         expect("status", .status, [])
         check(
             tested.rawValue, wrong.isEmpty,

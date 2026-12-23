@@ -297,9 +297,6 @@ pub struct Readings {
     pub celsius: Option<i64>,
     /// The highest the battery has recorded in its life.
     pub celsius_max: Option<i64>,
-    /// What the whole Mac uses.
-    pub watts: Option<i64>,
-    pub charger_watts: Option<i64>,
 }
 
 pub fn readings() -> Readings {
@@ -320,9 +317,6 @@ pub fn readings() -> Readings {
         minutes: number(get("TimeRemaining"), 65_535),
         celsius: number(celsius, 10_000).map(|n| (n + 50) / 100),
         celsius_max: number(inside(pack("LifetimeData"), "MaximumTemperature"), 100),
-        watts: number(inside(get("PowerTelemetryData"), "SystemLoad"), 1_000_000)
-            .map(|n| (n + 500) / 1_000),
-        charger_watts: number(inside(get("AdapterDetails"), "Watts"), 1_000),
     }
 }
 

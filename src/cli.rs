@@ -1,17 +1,15 @@
 //! Command-line interface.
 
 use crate::apps;
-use crate::conditions::{Conditions, OVERHEATED, TIMER_MAX_S};
+use crate::conditions::{Conditions, HEAT_SECS, OVERHEATED, SOONER, TIMER_MAX_S};
 use crate::daemon;
-use crate::files::{self, Status};
+use crate::files::{self, RunState, Status};
 use crate::guard;
 use crate::install;
 use crate::logging::{self, Filter, Level};
 use crate::macos;
-use crate::state::Power;
 use clap::builder::BoolishValueParser;
 use clap::{Args, Parser, Subcommand};
-use std::fmt::Write as _;
 use std::fs;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::os::unix::fs::MetadataExt;
@@ -73,8 +71,6 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Check the service and active power assertions
-    Doctor,
     /// Install or update the `LaunchDaemons` from this binary (sudo)
     Install,
     /// Remove lidward (sudo)
@@ -133,15 +129,10 @@ struct Choices {
     #[arg(long, value_name = "on|off", value_parser = BoolishValueParser::new())]
     lock_on_open: Option<bool>,
     /// With the lid closed, let the Mac sleep once the battery reaches this
-    /// temperature, 40 to 55. It always sleeps if macOS reports overheating
+    /// temperature, 40 to 55, or 5 less without external power. It always
+    /// sleeps if macOS reports overheating
     #[arg(long, value_name = "CELSIUS", value_parser = clap::value_parser!(u8).range(40..=55))]
     heat_stop: Option<u8>,
-    /// How long the heat has to last, 30 to 180 seconds
-    #[arg(long, value_name = "SECONDS", value_parser = clap::value_parser!(u16).range(30..=180))]
-    heat_secs: Option<u16>,
-    /// On battery, let the Mac sleep 5 °C sooner
-    #[arg(long, value_name = "on|off", value_parser = BoolishValueParser::new())]
-    heat_sooner: Option<bool>,
     /// Stay awake this long after the power is gone, 0 to 600 seconds
     #[arg(long, value_name = "SECONDS", value_parser = clap::value_parser!(u16).range(0..=600))]
     power_wait: Option<u16>,
@@ -174,8 +165,6 @@ impl Choices {
             display: self.display.unwrap_or(c.display),
             lock_on_open: self.lock_on_open.unwrap_or(c.lock_on_open),
             heat_stop: self.heat_stop.unwrap_or(c.heat_stop),
-            heat_secs: self.heat_secs.unwrap_or(c.heat_secs),
-            heat_sooner: self.heat_sooner.unwrap_or(c.heat_sooner),
             power_wait: self.power_wait.unwrap_or(c.power_wait),
             battery_floor: self.floor.unwrap_or(c.battery_floor),
             closed_hours: self.closed_hours.unwrap_or(c.closed_hours),
@@ -200,7 +189,6 @@ pub fn run() -> i32 {
             json,
         } => logs(lines, follow, since, level, grep, json),
         Cmd::Others { json } => apps::print(json),
-        Cmd::Doctor => doctor(),
         Cmd::Install => install::install(),
         Cmd::Uninstall { release } => install::uninstall(release),
         Cmd::Daemon { dry_run } => daemon::run(dry_run),
@@ -223,7 +211,7 @@ fn flag_issue(s: &Status, actual: Option<bool>) -> Option<&'static str> {
     match (s.phase.as_str(), actual) {
         ("unknown-power", _) => None,
         (_, None) => Some("SleepDisabled is unreadable"),
-        ("holding" | "grace", Some(false)) => Some("hold requested but SleepDisabled=0"),
+        ("holding", Some(false)) => Some("hold requested but SleepDisabled=0"),
         ("off" | "released" | "battery-low" | "thermal" | "closed-limit", Some(true)) => {
             Some(if s.pending_sleep_disabled == Some(false) {
                 "SleepDisabled=1, release pending"
@@ -249,10 +237,6 @@ pub fn phase_text(s: &Status) -> String {
             format!("holding ({reason}): the Mac stays awake until the lid closes")
         }
         "holding" => format!("holding ({reason}): the Mac stays awake, even with the lid closed"),
-        "grace" => format!(
-            "grace: no reason to hold, staying awake {} more",
-            files::human_secs(s.grace_remaining_s.unwrap_or(0))
-        ),
         "released" => "released: sleep allowed".into(),
         "battery-low" if s.battery_percent.is_none() => {
             "battery unreadable while discharging: sleep allowed".into()
@@ -299,15 +283,11 @@ fn limits_text(c: &Conditions) -> String {
 }
 
 fn heat_text(c: &Conditions) -> String {
-    let sooner = if c.heat_sooner {
-        ", 5 °C sooner on battery"
-    } else {
-        ""
-    };
-    let lasting = files::human_secs(c.heat_secs.into());
+    let lasting = files::human_secs(HEAT_SECS);
+    let stop = i64::from(c.heat_stop);
     format!(
-        "sleeps after {lasting} at {} °C or more{sooner}",
-        c.heat_stop
+        "sleeps after {lasting} at {stop} °C or more, {} °C on battery",
+        stop - SOONER
     )
 }
 
@@ -453,6 +433,7 @@ fn status(json: bool) -> i32 {
         if let Some(last) = s.recent.last() {
             println!("  last event     {last}");
         }
+        print_repairs();
         0
     } else {
         let installed = files::plist_path().exists();
@@ -470,7 +451,29 @@ fn status(json: bool) -> i32 {
             daemon::yes_no(macos::lid_closed(), "closed", "open")
         );
         println!("  SleepDisabled  {}", flag(macos::sleep_disabled()));
+        print_repairs();
         EXIT_NOT_RUNNING
+    }
+}
+
+/// What the service can't tell about itself.
+fn print_repairs() {
+    if files::plist_path().exists() {
+        for (part, there) in [
+            ("guard job", files::guard_plist_path().exists()),
+            ("conditions folder", files::control_dir().is_dir()),
+        ] {
+            if !there {
+                println!("  REPAIR         {part} missing: rerun `sudo lidward install`");
+            }
+        }
+    }
+    if let Ok(Some(RunState {
+        unclean_exits: n @ 1..,
+        ..
+    })) = files::load_runstate()
+    {
+        println!("  unclean stops  {n} (see `lidward logs --grep unclean`)");
     }
 }
 
@@ -594,176 +597,13 @@ fn restore_sigpipe() {
     crate::ffi::restore_default_sigpipe();
 }
 
-// ---------- doctor ----------
-
-#[derive(Default)]
-struct Report {
-    out: String,
-    warnings: u32,
-    fails: u32,
-}
-
-impl Report {
-    fn section(&mut self, name: &str) {
-        let _ = writeln!(self.out, "{name}");
-    }
-    fn ok(&mut self, msg: &str) {
-        let _ = writeln!(self.out, "  ok    {msg}");
-    }
-    fn info(&mut self, msg: &str) {
-        let _ = writeln!(self.out, "  info  {msg}");
-    }
-    fn warn(&mut self, msg: &str) {
-        self.warnings += 1;
-        let _ = writeln!(self.out, "  warn  {msg}");
-    }
-    fn fail(&mut self, msg: &str) {
-        self.fails += 1;
-        let _ = writeln!(self.out, "  FAIL  {msg}");
-    }
-}
-
-fn dir_size(dir: &Path) -> u64 {
-    fs::read_dir(dir).map_or(0, |d| {
-        d.flatten()
-            .filter_map(|e| e.metadata().ok())
-            .filter(fs::Metadata::is_file)
-            .map(|m| m.len())
-            .sum()
-    })
-}
-
-fn doctor_report() -> Report {
-    let mut r = Report::default();
-
-    r.section("lidward");
-    let status = files::fresh_status().filter(|s| !s.dry_run);
-    match &status {
-        Some(s) => r.ok(&format!(
-            "daemon running (pid {}, v{}): {}",
-            s.pid, s.version, s.phase
-        )),
-        _ if files::plist_path().exists() => {
-            r.fail("installed but not running: see `lidward logs` and /var/log/lidward/stderr.log");
-        }
-        _ => r.fail("not installed: sudo lidward install"),
-    }
-    if files::plist_path().exists() {
-        if files::guard_plist_path().exists() {
-            r.ok("guard job installed (releases the flag on battery if the daemon dies)");
-        } else {
-            r.warn("guard job missing: rerun `sudo lidward install`");
-        }
-        if !files::control_dir().is_dir() {
-            r.warn("conditions folder missing: rerun `sudo lidward install`");
-        }
-    }
-    if let Ok(Some(rs)) = files::load_runstate() {
-        if rs.unclean_exits > 0 {
-            r.info(&format!(
-                "{} unclean daemon stop(s) recorded; see `lidward logs --grep unclean`",
-                rs.unclean_exits
-            ));
-        }
-    }
-    r.section("power");
-    match macos::power() {
-        Power::Ac => r.ok("on external power"),
-        Power::Battery => r.ok("on battery"),
-        Power::Unknown => r.warn("power source unavailable"),
-    }
-    let sd = macos::sleep_disabled();
-    if let Some(s) = &status {
-        if s.settings_error.is_some() {
-            r.warn("conditions file rejected, holding on external power only: run `lidward set`");
-        }
-        if s.thermal_pressure.is_none() {
-            r.warn("thermal pressure unavailable");
-        }
-        if s.conflicts > 0 {
-            r.warn(&format!("SleepDisabled dropped {} time(s) since service start. See `lidward logs --grep conflict`", s.conflicts));
-        }
-        if let Some(problem) = flag_issue(s, sd) {
-            if sd == Some(false) {
-                r.fail(problem);
-            } else {
-                r.warn(problem);
-            }
-        } else if !s.owned && sd == Some(true) {
-            r.info("SleepDisabled=1 is not owned by lidward");
-        } else if matches!(s.phase.as_str(), "holding" | "grace") {
-            r.ok("SleepDisabled=1 while holding");
-        }
-        if let Some(want) = s.display_requested {
-            match macos::display_active(s.pid) {
-                Some(false) if want => r.fail("display hold requested but not active"),
-                Some(true) if !want => r.warn("display hold release pending"),
-                None => r.warn("couldn't verify the display hold"),
-                Some(true) => r.ok("display hold active"),
-                Some(false) => r.ok("display hold released"),
-            }
-        }
-    }
-    // Read current assertions on demand. A running or installed app by itself
-    // says nothing about which process holds a power assertion.
-    match apps::holds() {
-        Ok(list) => {
-            for (app, hold, age) in list {
-                let target = match hold {
-                    apps::Hold::Display => "display",
-                    apps::Hold::System => "system",
-                };
-                r.info(&format!(
-                    "{} prevents idle {target} sleep ({})",
-                    macos::app_label(&app),
-                    apps::age_label(age)
-                ));
-            }
-        }
-        Err(e) => r.warn(&format!("couldn't check power assertions: {e}")),
-    }
-    r.section("logs");
-    if let Err(e) = fs::read_dir(files::log_dir()) {
-        if e.kind() != io::ErrorKind::NotFound || status.is_some() {
-            r.warn(&format!("log folder unreadable: {e}"));
-            return r;
-        }
-    }
-    let size = dir_size(&files::log_dir());
-    let archives = logging::archives(&files::log_dir()).len();
-    #[expect(clippy::cast_precision_loss, reason = "a rounded size for display")]
-    let mb = size as f64 / 1_048_576.0;
-    r.ok(&format!(
-        "{mb:.1} MB in {} ({archives} compressed segment(s))",
-        files::log_dir().display()
-    ));
-    r
-}
-
-fn doctor() -> i32 {
-    let r = doctor_report();
-    print!("{}", r.out);
-    println!();
-    if r.fails == 0 {
-        if r.warnings > 0 {
-            println!("{} warning(s), no failed checks.", r.warnings);
-        } else {
-            println!("No problems found.");
-        }
-        0
-    } else {
-        println!("{} problem(s) found.", r.fails);
-        EXIT_ERROR
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn retired_commands_are_rejected_without_dispatching() {
-        for cmd in ["selftest", "restart", "diagnose", "set"] {
+        for cmd in ["selftest", "restart", "doctor", "set"] {
             assert!(Cli::try_parse_from(["lidward", cmd]).is_err(), "{cmd}");
         }
     }
@@ -778,14 +618,7 @@ mod tests {
             &["--for", "forever", "--closed-hours", "0"],
             &["--awake-closed", "off"],
             &["--lock-on-open", "off", "--heat-stop", "40"],
-            &[
-                "--heat-stop",
-                "55",
-                "--heat-secs",
-                "30",
-                "--heat-sooner",
-                "off",
-            ],
+            &["--heat-stop", "55"],
             &["--power-wait", "0", "--display", "off"],
         ] {
             assert!(parse(ok).is_ok(), "{ok:?}");
@@ -806,7 +639,7 @@ mod tests {
             &["--linger", "20s"],
             &["--heat-stop", "3"],
             &["--heat-stop", "56"],
-            &["--heat-secs", "29"],
+            &["--heat-secs", "60"],
             &["--power-wait", "601"],
             &["--floor", "9"],
             &["--floor", "51"],
@@ -873,7 +706,6 @@ mod tests {
         let mut out = String::new();
         let phases = [
             "holding",
-            "grace",
             "released",
             "battery-low",
             "thermal",
@@ -883,12 +715,11 @@ mod tests {
             "starting",
         ];
         for phase in phases {
-            let hold = matches!(phase, "holding" | "grace");
+            let hold = phase == "holding";
             for actual in [Some(hold), Some(!hold), None] {
                 let s = Status {
                     phase: phase.into(),
                     reason: Some("ac".into()),
-                    grace_remaining_s: (phase == "grace").then_some(95),
                     battery_percent: Some(12),
                     sleep_disabled: actual,
                     ..Status::default()
@@ -928,7 +759,6 @@ mod tests {
             Conditions {
                 on_power: false,
                 heat_stop: 40,
-                heat_sooner: false,
                 ..plugged
             },
         ] {
@@ -952,7 +782,6 @@ mod tests {
             ..Status::default()
         };
         assert!(phase_text(&s).contains("SleepDisabled=0"));
-        s.phase = "grace".into();
         assert!(flag_issue(&s, None).is_some());
         assert_eq!(flag_issue(&s, Some(true)), None);
         s.phase = "off".into();

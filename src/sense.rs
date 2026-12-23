@@ -1,7 +1,7 @@
 //! Turns readings that flicker into facts the policy can rely on, and carries
 //! them over a restart.
 
-use crate::conditions::{Conditions, Heat};
+use crate::conditions::{Conditions, Heat, HEAT_SECS};
 use crate::files::Protection;
 use crate::macos;
 use crate::state::{Memory, Power};
@@ -99,7 +99,7 @@ pub fn overheated(
         Some(true) => chosen.too_hot(heat, power, signal.active),
         open => open,
     };
-    signal.update(sample, now, u64::from(chosen.heat_secs) * 1000, slept)
+    signal.update(sample, now, HEAT_SECS * 1000, slept)
 }
 
 #[derive(Default)]
@@ -308,12 +308,11 @@ mod tests {
     }
 
     #[test]
-    fn a_hot_battery_stops_after_the_chosen_time_and_goes_on_three_degrees_below() {
+    fn a_hot_battery_stops_after_a_minute_and_goes_on_three_degrees_below() {
         let mut t = Hot(
             Debounce::default(),
             Conditions {
                 heat_stop: 45,
-                heat_secs: 30,
                 ..Conditions::default()
             },
         );
@@ -321,9 +320,9 @@ mod tests {
             assert!(!t.reaches(true, 44, sec));
         }
         assert!(!t.reaches(true, 45, 101));
-        assert!(!t.reaches(true, 45, 130));
-        assert!(t.reaches(true, 45, 131));
-        for sec in 132..=200 {
+        assert!(!t.reaches(true, 45, 160));
+        assert!(t.reaches(true, 45, 161));
+        for sec in 162..=200 {
             assert!(t.reaches(true, 42, sec), "still too warm to go on");
         }
         assert!(t.reaches(true, 41, 201));

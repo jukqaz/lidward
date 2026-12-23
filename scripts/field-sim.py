@@ -248,32 +248,32 @@ def manual_and_off(s):
 
 
 def heat_choice(s):
-    """The chosen temperature stops a closed Mac after the chosen time, and it goes on 3 degrees below."""
-    s.conditions(on_power=True, heat_stop=45, heat_secs=30)
+    """The chosen temperature stops a closed Mac after a minute, and it goes on 3 degrees below."""
+    s.conditions(on_power=True, heat_stop=45)
     s.start("power=ac lid=closed celsius=44")
     s.wait("holding", lambda: holding(s, "ac"), 5)
-    s.never("a degree less is fine", lambda: s.phase() == "thermal", 33)
+    s.never("a degree less is fine", lambda: s.phase() == "thermal", 63)
     s.set("power=ac lid=closed celsius=45")
-    s.never("not at once", lambda: s.phase() == "thermal", 25)
+    s.never("not at once", lambda: s.phase() == "thermal", 55)
     s.wait("then stops", lambda: s.phase() == "thermal" and released(s) and s.has("action", **WOULD_SLEEP), 10)
     s.set("power=ac lid=closed celsius=42")
     s.never("still too warm", lambda: s.phase() != "thermal", 8)
     s.set("power=ac lid=closed celsius=41")
     s.wait("cool enough", lambda: holding(s, "ac"), 9)
     s.set("power=ac lid=closed celsius=46")
-    s.wait("hot again", lambda: s.phase() == "thermal", 36)
+    s.wait("hot again", lambda: s.phase() == "thermal", 66)
     s.choose("--heat-stop", "55")
     s.wait("a higher temperature holds again", lambda: holding(s, "ac"), 9)
 
 
 def heat_from_0_9(s):
-    """The hottest of the old levels becomes 50 degrees, 45 on battery unless turned off."""
+    """The hottest of the old levels becomes 50 degrees, 45 on battery."""
     s.conditions(unlimited=True, on_power=False, heat_stop=3)
     s.start("power=battery lid=closed celsius=46")
     s.wait("holding", lambda: holding(s, "on") and s.chosen()["heat_stop"] == 50, 5)
     s.wait("stops at 45 on battery", lambda: s.phase() == "thermal", 67)
-    s.choose("--heat-sooner", "off")
-    s.wait("unless turned off", lambda: holding(s, "on"), 9)
+    s.set("power=ac lid=closed celsius=46")
+    s.wait("but not on power", lambda: holding(s, "on"), 9)
 
 
 def power_wait(s):
@@ -397,23 +397,6 @@ def unplug_then_close(s):
     s.never("no forced sleep while open", lambda: s.has("action", **WOULD_SLEEP), 2)
     s.set("power=battery lid=closed")
     s.wait("close without another power event", lambda: s.has("action", **WOULD_SLEEP), 4)
-
-
-def legacy_settings(s):
-    """Older always/manual/timed settings cannot re-arm the service on battery."""
-    control = s.root / "Library/Application Support/lidward/control"
-    control.mkdir(parents=True)
-    saved = ("triggers=always,process:Finder\ngrace_seconds=120\nbattery_floor=5\n"
-             "display_hold=off\nend_action=display-off\nwifi_watchdog=false\nlog_level=info\n")
-    (control / "settings").write_text(saved)
-    (control / "mode").write_text("on until=4102444800\n")
-    s.start("power=battery lid=closed", fresh=True)
-    s.wait("battery stays released", lambda: released(s) and s.chosen()["battery_floor"] == 20, 5)
-    s.never("no stale command", lambda: s.has("action"), 2)
-    s.set("power=ac lid=open")
-    s.never("nor on power", lambda: not released(s) or s.has("action"), 3)
-    if (control / "settings").read_text() != saved:
-        s.fail("overwrote previous settings", "")
 
 
 def battery_floor(s):
@@ -630,12 +613,12 @@ def restart_during_release(s):
     s.never("no sleep from a stale record", lambda: s.has("action", **WOULD_SLEEP), 3)
 
 
-def legacy_owner(s):
-    """An old record must not take a new hold."""
+def prior_boot_owner(s):
+    """A record from before a restart must not take a new hold."""
     s.prior_owner()
     s.start("power=battery lid=closed sd=0")
     s.wait("already released", lambda: released(s) and not s.status()["owned"], 4)
-    s.never("no new grace, conflict or write", lambda: s.has("grace") or s.has("conflict") or s.has("action"), 2)
+    s.never("no conflict or write", lambda: s.has("conflict") or s.has("action"), 2)
 
 
 def missing_owner(s):
@@ -676,25 +659,6 @@ def stale_clear_record(s):
     s.start("power=battery lid=closed battery=10 sd=1")
     s.wait("new daemon reporting", lambda: s.status()["pid"] == s.proc.pid, 5)
     s.never("later external hold survives restart", lambda: s.status()["owned"] or s.has("action"), 3)
-
-
-def retired_controls(s):
-    """Obsolete files must neither block an AC hold nor be rewritten during an upgrade."""
-    support = s.root / "Library/Application Support/lidward"
-    control = support / "control"
-    control.mkdir(parents=True)
-    files = {support / "config": "wifi_watchdog=true\n", control / "settings": "wifi_watchdog=maybe\nlog_level=invalid\n"}
-    for path, value in files.items():
-        path.write_text(value)
-    s.start("power=ac lid=closed")
-    s.wait("obsolete settings ignored", lambda: holding(s, "ac") and s.status()["display_held"], 4)
-    s.wait("power snapshot", lambda: s.has("snapshot", power="AC", lid="closed", pct=80), 4)
-    s.wait("no network controls", lambda: not any(k.startswith("wifi_") for k in s.status())
-           and not s.status().get("settings_error"), 4)
-    s.set("power=battery lid=closed")
-    s.wait("battery release preserved", lambda: released(s) and s.has("action", **WOULD_SLEEP), 26)
-    if not all(path.read_text() == value for path, value in files.items()):
-        s.fail("old settings changed", "")
 
 
 def rejected_commands(s):
@@ -761,13 +725,10 @@ def change_conditions(s):
     """Changes from the app apply within seconds. A broken file falls back to external power only."""
     path = s.control
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text('{"power":true,"task":true,"until":null,"battery_floor":30}')
+    path.write_text('{"on_power":false,"until":null,"battery_floor":30,"closed_hours":4}')
     s.start("power=ac lid=open")
-    s.wait("the 0.6 file means power", lambda: holding(s, "ac") and s.chosen()["on_power"]
-           and s.chosen()["battery_floor"] == 30 and not s.status().get("settings_error"), 5)
-    path.write_text('{"mode":"off","until":null,"battery_floor":30,"closed_hours":4}')
-    s.wait("the 0.8 file keeps its mode", lambda: released(s) and not s.chosen()["on_power"]
-           and not s.status().get("settings_error"), 4)
+    s.wait("nothing to do", lambda: released(s) and s.chosen()["battery_floor"] == 30
+           and not s.status().get("settings_error"), 5)
     s.choose("--floor", "50", "--closed-hours", "8")
     s.wait("both limits", lambda: (s.chosen()["battery_floor"], s.chosen()["closed_hours"]) == (50, 8), 4)
     s.choose("--for", "1h")
@@ -831,12 +792,12 @@ def heat_in_a_bag(s):
 
 
 SCENARIOS = [fresh_install, manual_and_off, open_only, heat_choice, heat_from_0_9, heat_in_a_bag, power_wait, always_on,
-             timer_on_battery, timer_on_power, change_conditions, closed_limit, lid_close_unplug, power_cut, flickering_power, lock_on_open, unplug_then_close, legacy_settings,
+             timer_on_battery, timer_on_power, change_conditions, closed_limit, lid_close_unplug, power_cut, flickering_power, lock_on_open, unplug_then_close,
              battery_floor, thermal_ac, thermal_battery,
              weak_reconnect, thermal_unknown_power, restart_thermal, restart_drain,
              bag_check, bag_after_sleep, conflict, release_retry, foreign_flag, close_during_release,
-             restart_during_release, legacy_owner, missing_owner, stale_owner, stale_clear_record,
-             retired_controls, rejected_commands]
+             restart_during_release, prior_boot_owner, missing_owner, stale_owner, stale_clear_record,
+             rejected_commands]
 
 
 def run(fn, results):

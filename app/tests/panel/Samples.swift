@@ -6,7 +6,7 @@ enum Samples {
         fresh: true, installed: true, phase: "holding", sleepDisabled: true, owned: true, power: "AC", battery: 80,
         lidClosed: false, clamshellSleeps: true, displayHeld: true, displayRequested: true,
         version: DaemonStatus.minimumServiceVersion, thermalPressure: 0, reason: "ac",
-        choice: Choice(onPower: true, lockOnOpen: true), charging: false, celsius: 31, watts: 19, chargerWatts: 94)
+        choice: Choice(onPower: true, lockOnOpen: true), charging: false, celsius: 31)
 
     static func snapshot(_ edit: (inout MenuSnapshot) -> Void = { _ in }) -> MenuSnapshot {
         var s = MenuSnapshot(status: holding, options: Options(idleMinutes: 5), login: true)
@@ -19,7 +19,6 @@ enum Samples {
         s.status.discharging = true
         s.status.battery = 64
         s.status.minutes = 372
-        s.status.watts = 8
     }
 
     static func released(_ s: inout MenuSnapshot) {
@@ -212,7 +211,7 @@ enum Samples {
         snapshot {
             $0.status.celsiusMax = 46
             $0.options.wifiMinutes = 3
-            $0.options.alerts = Alerts(paused: true, ending: 5, long: 8, heat: 5)
+            $0.options.alerts = Alerts(paused: true, ending: 5, heat: 5)
             $0.options.countdown = true
             $0.others = ["/System/Applications/Music.app", "/usr/bin/caffeinate"]
             $0.updateNote = tr("최신 버전", "Up to date")

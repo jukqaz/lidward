@@ -1,7 +1,7 @@
 //! The `LaunchDaemon` loop: read the machine, decide (state.rs), act, report,
 //! and log enough context to reconstruct any incident later.
 
-use crate::conditions::{Conditions, Heat, Reason};
+use crate::conditions::{Conditions, Heat, Reason, HEAT_SECS};
 use crate::files::{self, Owner, Protection, RunState, Status};
 use crate::logging::{self, Limits, Throttle};
 use crate::macos::{self, DisplayAssertion, Readings};
@@ -963,7 +963,6 @@ impl Daemon {
             discharging = inputs.battery.discharging,
             thermal = seen.thermal,
             celsius = ctx.celsius,
-            watts = self.readings.watts,
             charging = self.readings.charging,
             owned = self.mem.owned,
             display_held = self.display_held(),
@@ -1124,7 +1123,7 @@ fn describe(event: &Event, wanted: &Conditions) -> (Lv, &'static str, String) {
         Event::RateLimited => (
             Lv::Warn,
             "rate_limited",
-            "SleepDisabled write limit reached; backing off. Run `lidward doctor`".into(),
+            "SleepDisabled write limit reached; backing off. See `lidward status`".into(),
         ),
         Event::Released => (Lv::Info, "released", "released SleepDisabled".into()),
         Event::SleepRequested => (
@@ -1155,7 +1154,7 @@ fn describe(event: &Event, wanted: &Conditions) -> (Lv, &'static str, String) {
             "thermal",
             format!(
                 "too hot for {} with the lid closed: releasing so the Mac can sleep",
-                files::human_secs(wanted.heat_secs.into())
+                files::human_secs(HEAT_SECS)
             ),
         ),
         Event::ThermalCleared => (Lv::Info, "thermal", "thermal stop cleared".into()),

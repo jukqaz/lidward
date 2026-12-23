@@ -49,7 +49,7 @@ final class AppModel {
         monitor.changed = { [weak self] in self?.statusChanged() }
         monitor.watch()
         monitor.reload()
-        preferences.upgrade(used: status.installed)
+        preferences.upgrade()
         options = preferences.options
         AppLog.note(
             "app_start", "the app started", .info,
@@ -202,7 +202,6 @@ final class AppModel {
                 status: shown, secondsLeft: shown.secondsLeft(), panel: screen.state,
                 brightnessAvailable: screen.available, lastTime: preferences.lastTime, options: options,
                 screenLock: screenLock, login: loginEnabled, noticesAllowed: noticesAllowed,
-                logoutMinutes: preferences.logoutMinutes,
                 updateReady: updates.ready, updateBusy: updates.busy, updateFound: updates.found,
                 updateTitle: updates.buttonTitle, updateNote: updates.note, adminReady: updates.canRunAdminTools,
                 serviceAvailable: LidwardCLI.bundled != nil, busy: busy, installing: work == .installing,

@@ -54,11 +54,6 @@ final class BrightnessSession {
             } else {
                 defaults.removeObject(forKey: Self.key)
             }
-            if defaults.bool(forKey: "dimmedByUs") {
-                for key in ["dimmedByUs", "savedBrightness", "brightnessBeforeAdjustment"] {
-                    defaults.removeObject(forKey: key)
-                }
-            }
         }
     }
     var ownsPanel: Bool { saved != nil }
@@ -112,19 +107,7 @@ final class BrightnessSession {
         self.panel = panel
         self.defaults = defaults
         self.log = log
-        if let record = Self.pending(in: defaults) {
-            saved = record
-        } else if defaults.bool(forKey: "dimmedByUs") {
-            // Older versions kept three keys and did not track the source.
-            let level = defaults.float(forKey: "savedBrightness")
-            let previous = defaults.float(forKey: "brightnessBeforeAdjustment")
-            if level > Policy.lit, level <= 1 {
-                let adjusted = previous > Policy.lit && previous <= 1
-                saved = Saved(
-                    level: level, original: adjusted ? previous : level,
-                    forLid: true, withInput: adjusted)
-            }
-        }
+        saved = Self.pending(in: defaults)
         leftover = ownsPanel
         if ownsPanel { state = .checking }
     }

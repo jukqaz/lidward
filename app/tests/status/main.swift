@@ -139,10 +139,6 @@ let blocked = [
         $0.lidClosed = true
         $0.owned = false
     },
-    status {
-        $0.lidClosed = true
-        $0.phase = "grace"
-    },
     status { $0.power = "battery" }, status { $0.discharging = true },
     status { $0.settingsError = "malformed" }, status { $0.sleepDisabled = nil }, status { $0.phase = "thermal" },
     status { $0.pendingSleepDisabled = false }, pending, foreign, releasing, failedDisplay,
@@ -237,22 +233,20 @@ report["power_muted"] = true
 report["closed_min"] = 30
 var saved: [String: Any] = [
     "until": 1_800_000_000, "off_at": 7, "unlimited": true, "on_power": true, "awake_closed": false,
-    "display": false, "lock_on_open": true, "heat_stop": 42, "heat_secs": 90, "heat_sooner": false, "power_wait": 45,
+    "display": false, "lock_on_open": true, "heat_stop": 42, "power_wait": 45,
     "battery_floor": 35, "closed_hours": 0,
 ]
 report["conditions"] = saved
 report["readings"] = [
-    "charging": true, "minutes": NSNull(), "celsius": 31, "celsius_max": 46, "watts": 19, "charger_watts": 94,
+    "charging": true, "minutes": NSNull(), "celsius": 31, "celsius_max": 46,
 ]
 let chosen = try loadReport()
 check(
     "read the measurements",
-    chosen.charging == true && chosen.minutes == nil && chosen.celsius == 31 && chosen.celsiusMax == 46
-        && chosen.watts == 19
-        && chosen.chargerWatts == 94)
+    chosen.charging == true && chosen.minutes == nil && chosen.celsius == 31 && chosen.celsiusMax == 46)
 let everything = Choice(
     until: Date(timeIntervalSince1970: 1_800_000_000), unlimited: true, onPower: true, awakeClosed: false,
-    lockOnOpen: true, display: false, heat: 42, heatSeconds: 90, heatSooner: false, powerWait: 45, floor: 35,
+    lockOnOpen: true, display: false, heat: 42, powerWait: 45, floor: 35,
     closedHours: 0)
 check("read every option", chosen.choice == everything)
 check(
@@ -263,7 +257,7 @@ report["readings"] = "?"
 report["grace_remaining_s"] = NSNull()
 check("measurements may be missing", try loadReport().celsius == nil && loadReport().graceSeconds == nil)
 saved = [
-    "until": NSNull(), "heat_stop": 3, "heat_secs": 10, "power_wait": 900, "battery_floor": 5, "closed_hours": 13,
+    "until": NSNull(), "heat_stop": 3, "power_wait": 900, "battery_floor": 5, "closed_hours": 13,
     "awake_closed": "no",
     "on_power": NSNull(),
 ]
@@ -365,7 +359,7 @@ check(
 
 let measured = status {
     ($0.battery, $0.thermalPressure, $0.lidClosed) = (80, 0, true)
-    ($0.charging, $0.celsius, $0.watts, $0.chargerWatts) = (false, 31, 19, 94)
+    ($0.charging, $0.celsius) = (false, 31)
 }
 var unplugged = measured
 (unplugged.power, unplugged.discharging, unplugged.minutes) = ("battery", true, 200)
@@ -373,12 +367,11 @@ var unplugged = measured
 check(
     "measurements read naturally",
     measured.vitals.map(\.short) == ["80%", "31°C", "닫힘"]
-        && measured.vitals.map(\.full) == ["80% · 전원 연결됨", "31°C", "닫힘"]
-        && measured.usage?.full == "19W · 충전기 최대 94W" && !measured.vitals.contains(where: \.alert))
+        && measured.vitals.map(\.full) == ["80% · 전원 연결됨", "31°C", "닫힘"] && !measured.vitals.contains(where: \.alert))
 check(
     "a limit that is reached stands out",
     unplugged.vitals.map(\.full) == ["19% · 3시간 20분 남음", "macOS 과열 경고", "닫힘"]
-        && unplugged.vitals.map(\.short) == ["19% · 3시간 20분", "과열", "닫힘"] && unplugged.usage?.full == "19W"
+        && unplugged.vitals.map(\.short) == ["19% · 3시간 20분", "과열", "닫힘"]
         && unplugged.vitals.map(\.alert) == [true, true, false])
 unplugged.power = "unknown"
 check("an unknown supply is not called plugged in", unplugged.vitals.first?.full == "19%")
@@ -423,7 +416,7 @@ check(
     "every option",
     most.arguments(from: Choice()).joined(separator: " ")
         == "--for forever --on-power on --awake-closed off --lock-on-open on --display off --power-wait 45"
-        + " --heat-stop 42 --heat-secs 90 --heat-sooner off --floor 35 --closed-hours 0")
+        + " --heat-stop 42 --floor 35 --closed-hours 0")
 check(
     "switched off again",
     Choice().arguments(from: Choice(onPower: true, awakeClosed: false, heat: 45))
@@ -443,7 +436,7 @@ func told(_ options: Options, _ states: DaemonStatus..., after: Double = 0) -> [
         notices.next(s, options, now: now.addingTimeInterval(Double(i) * after)).map(\.kind)
     }
 }
-let every = Options(alerts: Alerts(paused: true, ending: 5, long: 8, heat: 5))
+let every = Options(alerts: Alerts(paused: true, ending: 5, heat: 5))
 let dark = status {
     ($0.phase, $0.sleepDisabled, $0.owned) = ("released", false, false)
     ($0.displayHeld, $0.displayRequested, $0.choice.onPower) = (false, false, false)
@@ -466,11 +459,11 @@ check("not with the lid open or unread", told(every, ready, status { $0.celsius 
 check("nor if nothing is wanted", told(Options(), warm(30), warm(49)).isEmpty)
 let onBattery = Choice(unlimited: true)
 check(
-    "sooner on battery, if chosen",
-    [(true, 45), (false, 50)].allSatisfy { sooner, limit in
-        var s = warm(40, on: "battery")
-        (s.choice, s.choice.heatSooner) = (onBattery, sooner)
-        return s.heatLimit == limit && told(every, warm(30), s) == (sooner ? [.heat] : [])
+    "sooner on battery",
+    [(39, []), (40, [.heat])].allSatisfy { (celsius: Int, want: [Notice.Kind]) in
+        var s = warm(celsius, on: "battery")
+        s.choice = onBattery
+        return s.heatLimit == 45 && told(every, warm(30), s) == want
     })
 let ending = status { ($0.choice.until, $0.choice.onPower) = (now.addingTimeInterval(320), false) }
 check("five minutes before the end", told(every, ending, ending, ending, ending, after: 10) == [.ending])
@@ -481,10 +474,6 @@ check("nor when it is close at the first report", told(every, short, short, afte
 check("not for five minutes just chosen", told(every, dark, short, short, after: 1).isEmpty)
 check("a silent service is not a change", told(every, ready, status { $0.fresh = false }, ready).isEmpty)
 let endless = status { $0.choice.unlimited = true }
-check(
-    "after 8 hours without an end, once",
-    told(every, endless, endless, endless, endless, after: 5 * 3600) == [.long]
-        && told(every, endless, ready, endless, after: 5 * 3600).isEmpty)
 check(
     "what follows a timer",
     Ending.allCases.map(dark.next) == Ending.allCases && ready.next(.sleep) == nil
@@ -514,38 +503,33 @@ foreignly.sleepDisabled = true
 check("another app keeps it on", ranOut((0, timing), (61, foreignly), (200, foreignly)) == 0)
 
 // Saved settings.
-let suite = "LidwardPreferencesTests.\(UUID().uuidString)"
+// A path, because macOS never deletes a file in Library/Preferences.
+let suite = FileManager.default.temporaryDirectory.appending(path: "LidwardPreferencesTests.\(UUID().uuidString)").path
 let store = UserDefaults(suiteName: suite)!
-func preferences(_ old: [String: Any] = [:], used: Bool = false) -> Preferences {
+func preferences(_ old: [String: Any] = [:]) -> Preferences {
     store.removePersistentDomain(forName: suite)
     for (key, value) in old { store.set(value, forKey: key) }
     let p = Preferences(store)
-    p.upgrade(used: used)
+    p.upgrade()
     return p
 }
 check("a new user starts with nothing on", preferences().options == Options())
-let earlier = Options(updates: .install, countdown: true, alerts: every.alerts)
-check("an earlier user keeps what was on", preferences(used: true).options == earlier)
-check(
-    "and what they had turned off",
-    preferences(["automaticUpdates": false, "notifyEvents": false, "menuBarCountdown": false]).options
-        == Options(updates: .never))
 check(
     "0.9 had one level for notices and one delay for Wi-Fi",
-    preferences(["asksFirst": true, "notices": "all", "reconnectWiFi": true]).options
+    preferences(["notices": "all", "reconnectWiFi": true]).options
         == Options(alerts: every.alerts, wifiMinutes: 3)
-        && preferences(["asksFirst": true, "notices": "never", "reconnectWiFi": false]).options == Options())
-let kept = preferences(used: true)
+        && preferences(["notices": "never", "reconnectWiFi": false]).options == Options())
+let kept = preferences()
 let changed = Options(
-    updates: .notify, countdown: false, alerts: Alerts(paused: false, ending: 1, long: 24, heat: 10), ending: .sleep,
+    updates: .notify, countdown: false, alerts: Alerts(paused: false, ending: 1, heat: 10), ending: .sleep,
     idleMinutes: 10, idleFloor: 0, wifiMinutes: 10)
 kept.options = changed
-kept.upgrade(used: true)
+kept.upgrade()
 check("every setting is remembered, and the upgrade runs once", kept.options == changed)
 kept.lastTime = 120
 check("the last time too", kept.lastTime == 120)
 let unreadable = preferences([
-    "asksFirst": true, "updates": "always", "notices": 1, "ending": "restart", "idleDimMinutes": 7,
+    "updates": "always", "notices": 1, "ending": "restart", "idleDimMinutes": 7,
     "alertEnding": 7, "reconnectMinutes": 2,
     "idleDimFloor": 90, "timerMinutes": 7,
 ])

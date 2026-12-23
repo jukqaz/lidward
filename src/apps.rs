@@ -17,21 +17,15 @@ struct Assertion {
     for_pid: Option<u32>,
 }
 
-/// What an assertion keeps awake.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Hold {
-    Display,
-    System,
-}
-
-fn hold_of(kind: &str) -> Option<Hold> {
-    match kind {
-        "PreventUserIdleDisplaySleep" | "NoDisplaySleepAssertion" => Some(Hold::Display),
-        "PreventUserIdleSystemSleep" | "NoIdleSleepAssertion" | "PreventSystemSleep" => {
-            Some(Hold::System)
-        }
-        _ => None,
-    }
+fn keeps_awake(kind: &str) -> bool {
+    matches!(
+        kind,
+        "PreventUserIdleDisplaySleep"
+            | "NoDisplaySleepAssertion"
+            | "PreventUserIdleSystemSleep"
+            | "NoIdleSleepAssertion"
+            | "PreventSystemSleep"
+    )
 }
 
 /// `HH:MM:SS` (hours may exceed 99) to seconds.
@@ -94,52 +88,27 @@ fn parse_assertions(out: &str) -> Vec<Assertion> {
     list
 }
 
-/// Other apps keeping the Mac or the display awake, one entry per app and
-/// kind with the oldest age. `path` finds the app or tool behind a pid.
-fn other_holds(
-    list: &[Assertion],
-    path: impl Fn(u32) -> Option<String>,
-) -> Vec<(String, Hold, u64)> {
-    let mut out: Vec<(String, Hold, u64)> = Vec::new();
-    for a in list {
-        let Some(hold) = hold_of(&a.kind) else {
-            continue;
-        };
-        if a.age_s < ASSERTION_MIN_AGE_S || a.owner == "powerd" {
-            continue;
-        }
-        let pid = a.for_pid.unwrap_or(a.pid);
-        let app = path(pid).unwrap_or_else(|| a.owner.clone());
-        if macos::app_label(&app).to_lowercase().contains("lidward") {
-            continue;
-        }
-        match out.iter_mut().find(|(n, h, _)| *n == app && *h == hold) {
-            Some(e) => e.2 = e.2.max(a.age_s),
-            None => out.push((app, hold, a.age_s)),
-        }
-    }
-    out.sort_by(|a, b| a.1.cmp(&b.1).then(b.2.cmp(&a.2)));
-    out
-}
-
-/// The app or tool, what it keeps awake and for how many seconds.
-pub fn holds() -> Result<Vec<(String, Hold, u64)>, macos::CmdError> {
-    macos::run("/usr/bin/pmset", &["-g", "assertions"], macos::CMD_TIMEOUT)
-        .map(|text| other_holds(&parse_assertions(&text), macos::process_app))
+/// Other apps and tools that keep the Mac or the display awake. `path` finds
+/// the one behind a pid.
+fn other_holds(list: &[Assertion], path: impl Fn(u32) -> Option<String>) -> Vec<String> {
+    list.iter()
+        .filter(|a| keeps_awake(&a.kind) && a.age_s >= ASSERTION_MIN_AGE_S && a.owner != "powerd")
+        .map(|a| path(a.for_pid.unwrap_or(a.pid)).unwrap_or_else(|| a.owner.clone()))
+        .filter(|app| !macos::app_label(app).to_lowercase().contains("lidward"))
+        .collect()
 }
 
 /// The app shows these, so macOS's own services stay out.
 pub fn print(json: bool) -> i32 {
-    let list = match holds() {
-        Ok(list) => list,
+    let text = match macos::run("/usr/bin/pmset", &["-g", "assertions"], macos::CMD_TIMEOUT) {
+        Ok(text) => text,
         Err(e) => {
             eprintln!("lidward: couldn't check power assertions: {e}");
             return EXIT_ERROR;
         }
     };
-    let mut paths: Vec<String> = list
+    let mut paths: Vec<String> = other_holds(&parse_assertions(&text), macos::process_app)
         .into_iter()
-        .map(|(path, ..)| path)
         .filter(|path| path.starts_with('/') && !macos::system_service(path))
         .collect();
     paths.sort_by_key(|path| macos::app_label(path).to_lowercase());
@@ -152,14 +121,6 @@ pub fn print(json: bool) -> i32 {
         }
     }
     0
-}
-
-pub fn age_label(s: u64) -> String {
-    match s {
-        0..=59 => format!("{s} s"),
-        60..=3599 => format!("{} min", s / 60),
-        _ => format!("{} h {} min", s / 3600, s % 3600 / 60),
-    }
 }
 
 #[cfg(test)]
@@ -192,13 +153,7 @@ mod tests {
             _ => None,
         };
         let holds = other_holds(&list, path);
-        assert_eq!(
-            holds,
-            vec![
-                ("zoom.us".to_string(), Hold::Display, 120 * 3600 + 5),
-                ("/Applications/oMLX.app".to_string(), Hold::System, 12 * 60),
-            ]
-        );
+        assert_eq!(holds, ["/Applications/oMLX.app", "zoom.us"]);
     }
 
     #[test]
@@ -245,14 +200,6 @@ mod tests {
             assert_eq!(macos::app_label(app), name);
             assert_eq!(macos::system_service(app), system, "{path}");
         }
-    }
-
-    #[test]
-    fn ages_read_like_people_say_them() {
-        assert_eq!(age_label(42), "42 s");
-        assert_eq!(age_label(12 * 60), "12 min");
-        assert_eq!(age_label(5 * 3600 + 35 * 60 + 27), "5 h 35 min");
-        assert_eq!(hms_seconds("1:2"), None);
     }
 
     proptest! {

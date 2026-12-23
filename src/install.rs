@@ -1,7 +1,7 @@
 //! Installs, updates and removes the service.
 
 use crate::cli::{phase_text, EXIT_ERROR};
-use crate::conditions::{OVERHEATED, PLUGGED_IN};
+use crate::conditions::OVERHEATED;
 use crate::daemon;
 use crate::files::{self, Status};
 use crate::macos;
@@ -110,13 +110,6 @@ fn display_as_wanted(s: &Status) -> bool {
     s.display_held || s.display_requested == Some(false)
 }
 
-/// Every version before 0.9 stayed awake on power without being asked, also
-/// without a file. Later ones wait for the user.
-fn was_automatic(version: &str) -> bool {
-    let mut parts = version.split('.').map(|p| p.parse::<u32>().ok());
-    matches!((parts.next(), parts.next()), (Some(Some(0)), Some(Some(minor))) if minor < 9)
-}
-
 fn can_replace_service(
     power: Power,
     lid: Option<bool>,
@@ -155,7 +148,7 @@ pub fn install() -> i32 {
                 s.pid,
                 phase_text(&s)
             );
-            println!("Check the service with `lidward doctor`.");
+            println!("Check the service with `lidward status`.");
             0
         }
         Err(e) => {
@@ -205,18 +198,6 @@ fn install_files() -> io::Result<Status> {
     prepare_dir(&files::log_dir(), 0)?;
     prepare_dir(&files::control_dir(), ADMIN_GID)?;
     fs::set_permissions(files::control_dir(), fs::Permissions::from_mode(0o770))?;
-    let missing = fs::symlink_metadata(files::conditions_path())
-        .is_err_and(|e| e.kind() == io::ErrorKind::NotFound);
-    if missing && files::load_runstate()?.is_some_and(|r| was_automatic(&r.version)) {
-        // Also readable for the old service, in case it has to come back.
-        files::write_atomic(
-            &files::conditions_path(),
-            PLUGGED_IN.as_bytes(),
-            0o644,
-            true,
-        )?;
-    }
-
     let files = [
         (bin, exe, 0o755),
         (
@@ -445,13 +426,9 @@ pub fn uninstall(release: bool) -> i32 {
 
 // Never recursively remove unrecognized files from a shared Mac.
 fn remove_installation() -> io::Result<()> {
-    // Never rewrite older settings during an upgrade. Only uninstall removes them.
-    let legacy = files::control_dir();
-    if fs::symlink_metadata(&legacy).is_ok_and(|m| m.is_dir()) {
-        files::remove_if_present(&legacy.join("mode"))?;
-        files::remove_if_present(&legacy.join("settings"))?;
+    let control = files::control_dir();
+    if fs::symlink_metadata(&control).is_ok_and(|m| m.is_dir()) {
         files::remove_if_present(&files::conditions_path())?;
-        files::remove_if_present(&legacy.join("working.json"))?;
     }
     for path in [
         files::owner_path(),
@@ -464,7 +441,7 @@ fn remove_installation() -> io::Result<()> {
     ] {
         files::remove_if_present(&path)?;
     }
-    for path in [legacy, files::support_dir(), files::run_dir()] {
+    for path in [control, files::support_dir(), files::run_dir()] {
         if let Err(e) = fs::remove_dir(&path) {
             if e.kind() != io::ErrorKind::NotFound {
                 eprintln!("lidward: kept {}: {e}", path.display());
@@ -480,21 +457,6 @@ fn remove_installation() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_an_old_version_counts_as_automatic() {
-        for (version, automatic) in [
-            ("0.5.5", true),
-            ("0.8.0", true),
-            ("0.9.0", false),
-            ("0.10.0", false),
-            ("1.0.0", false),
-            ("", false),
-            ("x.1", false),
-        ] {
-            assert_eq!(was_automatic(version), automatic, "{version}");
-        }
-    }
 
     #[test]
     fn uninstall_preserves_recovery_on_ambiguous_power_or_lid() {
@@ -528,14 +490,7 @@ mod tests {
             assert!(!confirmed_hold(&s, Some(true)));
         }
         s.pending_sleep_disabled = None;
-        for phase in [
-            "grace",
-            "released",
-            "battery-low",
-            "thermal",
-            "off",
-            "unknown-power",
-        ] {
+        for phase in ["released", "battery-low", "thermal", "off", "unknown-power"] {
             s.phase = phase.into();
             assert!(!confirmed_hold(&s, Some(true)));
         }
