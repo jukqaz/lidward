@@ -351,7 +351,7 @@ fn uninstall_release(
         return Ok(false); // preserve remote access on confirmed closed AC
     }
     Err(io::Error::other(
-        "cannot verify power, lid or SleepDisabled",
+        "cannot verify power, lid or SleepDisabled. Turn Lidward off first or add --release",
     ))
 }
 
