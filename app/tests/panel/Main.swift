@@ -67,7 +67,8 @@ enum PanelTests {
 
     /// Chooses the first other value of a menu, once in a sweep: macOS 26 keeps
     /// what was picked although nothing changed, and would then pick another.
-    final class Picker {
+    /// Only the main thread has menus.
+    final class Picker: @unchecked Sendable {
         var y: CGFloat = 0
         var last: (titles: [String], y: CGFloat)?
 
@@ -498,7 +499,7 @@ enum PanelTests {
                         "DBG tree \(depth) \(type(of: v)) \(NSStringFromRect(f)) \((v as? NSButton)?.title ?? "") hidden \(v.isHidden)"
                     )
                 }
-                v.subviews.forEach { tree($0, window, depth + 1) }
+                for sub in v.subviews { tree(sub, window, depth + 1) }
             }
             for draft in [meeting, state.options.triggers[3], Trigger(id: "n", on: true, power: true)] {
                 let stand = Stand { TriggerEditor(model: $0, draft: draft) }
