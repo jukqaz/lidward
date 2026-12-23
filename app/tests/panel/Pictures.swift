@@ -48,6 +48,32 @@ import SwiftUI
         }
     }
 
+    /// The menu bar item as the app fills it, on dark and light.
+    private static func bar() -> NSView {
+        let names = ["off", "timer", "timer-off", "timer-closed", "unlimited", "power", "power-cut", "heat"]
+        let rows = [NSAppearance.Name.darkAqua, .aqua].map { name in
+            let row = NSStackView(
+                views: names.map {
+                    let button = NSButton()
+                    button.isBordered = false
+                    var state = Samples.named($0)
+                    state.options.countdown = true
+                    MenuBarIcon.show(state, in: button)
+                    return button
+                })
+            row.spacing = 26
+            row.edgeInsets = NSEdgeInsets(top: 8, left: 20, bottom: 8, right: 20)
+            row.appearance = NSAppearance(named: name)
+            row.wantsLayer = true
+            row.layer?.backgroundColor = NSColor(white: name == .aqua ? 0.93 : 0.13, alpha: 1).cgColor
+            return row
+        }
+        let all = NSStackView(views: rows)
+        all.orientation = .vertical
+        all.spacing = 0
+        return all
+    }
+
     /// On and off, for the README (docs/images, as JPEG).
     private struct Pair: View {
         var body: some View {
@@ -83,6 +109,13 @@ import SwiftUI
             var windows: [(NSWindow, String)] = []
             windows.append((board(Panels()), "panel-\(language)"))
             windows.append((board(Pair()), "readme-\(language)"))
+            if language == "ko" {
+                let window = Still(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
+                window.contentView = bar()
+                window.setContentSize(window.contentView?.fittingSize ?? .zero)
+                window.put()
+                windows.append((window, "menu-bar"))
+            }
             let model = AppState()
             model.state = Samples.settings
             for (i, pane) in SettingsPane.allCases.enumerated() {

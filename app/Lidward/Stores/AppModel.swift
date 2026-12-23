@@ -24,6 +24,7 @@ final class AppModel {
     /// CLI calls run one at a time, in the order they were made.
     private let cli = DispatchQueue(label: "io.github.jukqaz.lidward.cli")
 
+    private lazy var clock = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
     private var live = false
     private var work: Work?
     private var pending = PendingChoice()
@@ -76,9 +77,8 @@ final class AppModel {
         ) { [weak self] _ in
             if self?.settingsPane != nil { self?.readScreenLock() }
         }
-        let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in self?.tick() }
-        timer.tolerance = 0.2
-        RunLoop.main.add(timer, forMode: .common)
+        clock.tolerance = 0.1
+        RunLoop.main.add(clock, forMode: .common)
         if status.running { askForNotices() }
         refresh()
     }
@@ -180,9 +180,13 @@ final class AppModel {
     private func publish() {
         guard live, let changed else { return }
         let shown = shown
+        if let until = shown.choice.until, let left = shown.secondsLeft() {
+            // Right after the next second is over, so that none is skipped.
+            clock.fireDate = until.addingTimeInterval(1.02 - Double(left))
+        }
         changed(
             MenuSnapshot(
-                status: shown, minutesLeft: shown.minutesLeft(), panel: screen.state,
+                status: shown, secondsLeft: shown.secondsLeft(), panel: screen.state,
                 brightnessAvailable: screen.available, lastTime: preferences.lastTime, options: options,
                 screenLock: screenLock, login: loginEnabled, noticesAllowed: noticesAllowed,
                 logoutMinutes: preferences.logoutMinutes,

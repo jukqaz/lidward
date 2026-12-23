@@ -124,7 +124,9 @@ struct SettingsView: View {
             toggle(
                 tr("로그인 시 실행", "Open at login"),
                 Binding(get: { state.login }, set: { _ in model.perform(.login) }))
-            toggle(tr("메뉴 막대에 남은 시간 표시", "Show time left in the menu bar"), option(\.countdown))
+            toggle(
+                tr("메뉴 막대에 켜 둘 시간 표시", "Show how long in the menu bar"), option(\.countdown),
+                note: tr("남은 시간, 무제한은 ∞, 전원 연결 동안은 플러그", "The time left, ∞ for no limit, a plug while plugged in"))
             menu(
                 tr("알림", "Notifications"), option(\.notices), NoticeLevel.allCases, note: noticeNote, \.title)
             if !state.noticesAllowed, state.options.notices != .never {

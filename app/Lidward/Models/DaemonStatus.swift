@@ -136,10 +136,10 @@ struct DaemonStatus: Equatable {
     }
     /// Letting go now puts the Mac to sleep before anyone opens the lid.
     var sleepsAtOnce: Bool { lidClosed == true && clamshellSleeps != false }
-    func minutesLeft(at now: Date = Date()) -> Int? {
+    func secondsLeft(at now: Date = Date()) -> Int? {
         guard let until = choice.until, until > now else { return nil }
-        // A minute that has started still counts.
-        return Int((until.timeIntervalSince(now) / 60).rounded(.up))
+        // A second that has started still counts.
+        return Int(until.timeIntervalSince(now).rounded(.up))
     }
     var externalHold: Bool { running && sleepDisabled == true && pendingSleepDisabled == nil && owned == false }
 

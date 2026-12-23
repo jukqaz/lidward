@@ -340,14 +340,19 @@ for (hours, stays) in [(4, true), (2, true), (1, false), (0, true)] {
 }
 
 let now = Date()
-func minutesLeft(_ seconds: Double) -> Int? {
-    status { $0.choice.until = now.addingTimeInterval(seconds) }.minutesLeft(at: now)
+func secondsLeft(_ seconds: Double) -> Int? {
+    status { $0.choice.until = now.addingTimeInterval(seconds) }.secondsLeft(at: now)
 }
 check(
-    "a started minute still counts",
-    minutesLeft(1) == 1 && minutesLeft(60) == 1 && minutesLeft(61) == 2 && minutesLeft(0) == nil
-        && minutesLeft(-5) == nil
+    "a started second still counts",
+    secondsLeft(0.4) == 1 && secondsLeft(60) == 60 && secondsLeft(60.5) == 61 && secondsLeft(0) == nil
+        && secondsLeft(-5) == nil
 )
+check(
+    "a countdown to the second",
+    [9, 60, 754, 3599, 3600, 43_200].map(DaemonStatus.countdown) == [
+        "0:09", "1:00", "12:34", "59:59", "1:00:00", "12:00:00",
+    ])
 check(
     "durations read naturally",
     [1, 60, 61, 240].map(DaemonStatus.duration) == ["1분", "1시간", "1시간 1분", "4시간"])

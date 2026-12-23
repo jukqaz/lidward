@@ -174,6 +174,27 @@ enum PanelTests {
                 && icons.allSatisfy { $0.isTemplate && $0.size == NSSize(width: 22, height: 18) },
             "창 세 가지 모두 다크 · 서로 다른 템플릿 등대 \(drawings.count)개")
 
+        let stays: [(String, MenuSnapshot.Stay?)] = [
+            ("off", nil), ("timer-off", .time("1:59:48")), ("timer-closed", .time("0:09")), ("unlimited", .unlimited),
+            ("power", .power), ("power-cut", .time("0:20")), ("heat", nil), ("install", nil),
+        ]
+        let button = NSButton()
+        let wrongStays = stays.filter { name, stay in
+            var state = Samples.named(name)
+            state.options.countdown = true
+            let shown = state.stay
+            MenuBarIcon.show(state, in: button)
+            let badge = stay == .unlimited || stay == .power
+            let time = if case .time(let text) = stay { text } else { "" }
+            state.options.countdown = false
+            return shown != stay || state.stay != nil || !button.title.hasSuffix(time)
+                || button.title.isEmpty != time.isEmpty
+                || (button.image?.size.width ?? 0 > MenuBarIcon.size.width) != badge || button.image?.isTemplate != true
+        }
+        check(
+            "menu bar", wrongStays.isEmpty,
+            wrongStays.isEmpty ? "남은 시간은 초까지, 무제한과 전원 연결은 기호로, 끄면 등대만" : "\(wrongStays.map(\.0))")
+
         let text = contrast(Palette.sun)
         check("contrast", text >= 4.5, String(format: "강조색 위 검은 글자 %.1f∶1", text))
 

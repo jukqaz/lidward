@@ -147,6 +147,13 @@ extension DaemonStatus {
         return date.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: Locale(components: parts)))
     }
 
+    /// “3:20:05”, or “20:05” within the last hour.
+    static func countdown(_ seconds: Int) -> String {
+        func two(_ n: Int) -> String { n < 10 ? "0\(n)" : "\(n)" }
+        let (hours, minutes, rest) = (seconds / 3600, seconds / 60 % 60, two(seconds % 60))
+        return hours > 0 ? "\(hours):\(two(minutes)):\(rest)" : "\(minutes):\(rest)"
+    }
+
     /// “3시간 20분”.
     static func duration(_ minutes: Int) -> String {
         let (hours, rest) = (minutes / 60, minutes % 60)

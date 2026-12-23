@@ -42,7 +42,7 @@ The last line of the panel shows the battery, temperature and lid. Click it for 
 
 | Tab | What you can choose |
 |---|---|
-| General | Updates, open at login, time left in the menu bar, and notifications (never, only important, all). **Restart with FileVault** asks for an administrator password, restarts now and skips the disk password, just once. |
+| General | Updates, open at login, how long in the menu bar (the time left to the second, ∞ for no limit, a plug while plugged in), and notifications (never, only important, all). **Restart with FileVault** asks for an administrator password, restarts now and skips the disk password, just once. |
 | Keep Awake | Turn on while plugged in. When the time is up: do nothing, turn off the screen, or sleep. When the lid closes: stay awake, stay awake and lock on opening, or sleep. When idle: keep the screen on, dim it to a minimum brightness, or turn it off as set in macOS. **Lock on opening** turns the screen off to lock the Mac, so macOS must require the password **immediately**; the settings tell you if it doesn't. |
 | Safety | The battery level, the time closed on battery and the heat at which Lidward pauses. **Reconnect Wi-Fi** turns Wi-Fi off and on when a closed Mac has been offline for 3 minutes, and never turns on Wi-Fi you turned off. |
 | Status | Battery and time left, temperature, lid, power use, other apps that keep the Mac awake, and recent activity. It also tells you if macOS is set to log you out automatically. |

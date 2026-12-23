@@ -4,6 +4,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let model = AppModel()
     private let content = AppState()
     private var item: NSStatusItem?
+    /// The state in the menu bar.
+    private var shown: MenuSnapshot?
     private lazy var panel = PanelWindow(model: content)
     private lazy var settings = SettingsWindow(model: content)
 
@@ -34,8 +36,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         content.perform = { [weak self] in self?.perform($0) }
         panel.onVisibilityChange = { [weak self] in self?.model.panelVisible = $0 }
         settings.onPaneChange = { [weak self] in self?.model.settingsPane = $0 }
-        item.button?.imagePosition = .imageLeading
-        item.button?.font = .monospacedDigitSystemFont(ofSize: 0, weight: .regular)
         item.button?.target = self
         item.button?.action = #selector(toggle(_:))
         // Both clicks open the panel; there is no second menu to discover.
@@ -59,12 +59,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func render(_ state: MenuSnapshot) {
-        guard content.state != state || item?.button?.image == nil else { return }
+        guard let item, let button = item.button, shown != state || button.image == nil else { return }
+        shown = state
+        MenuBarIcon.show(state, in: button)
+        let length = state.stay == nil ? NSStatusItem.squareLength : NSStatusItem.variableLength
+        if item.length != length { item.length = length }
+        // Hidden windows don't need every second.
+        var same = state
+        same.secondsLeft = content.state.secondsLeft
+        guard model.panelVisible || model.settingsPane != nil || same != content.state else { return }
         content.state = state
-        item?.button?.image = MenuBarIcon.image(state.glyph)
-        item?.length = state.timeLeft == nil ? NSStatusItem.squareLength : NSStatusItem.variableLength
-        item?.button?.title = state.timeLeft ?? ""
-        item?.button?.setAccessibilityLabel("Lidward, \(state.status.title)")
         if panel.isVisible { panel.place() }
     }
 

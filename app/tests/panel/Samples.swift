@@ -39,11 +39,11 @@ enum Samples {
         if phase == "battery-low" { s.status.battery = 19 } else { s.status.lidClosed = true }
     }
 
-    static func timer(_ minutes: Int, picked: Int, _ s: inout MenuSnapshot) {
-        s.minutesLeft = minutes
+    static func timer(_ seconds: Int, picked: Int, _ s: inout MenuSnapshot) {
+        s.secondsLeft = seconds
         s.lastTime = picked
         s.status.reason = "timer"
-        s.status.choice.until = Date(timeIntervalSinceNow: Double(minutes) * 60)
+        s.status.choice.until = Date(timeIntervalSinceNow: Double(seconds))
     }
 
     struct Item {
@@ -99,25 +99,25 @@ enum Samples {
                 released(&$0)
                 $0.status.choice.onPower = false
             },
-            Item("timer", .day, .on, on, "42분 남음 · 끝나면 꺼짐") {
+            Item("timer", .day, .on, on, "42:18 남음 · 끝나면 꺼짐") {
                 onBattery(&$0)
-                timer(42, picked: 60, &$0)
+                timer(42 * 60 + 18, picked: 60, &$0)
             },
-            Item("timer-long", .day, .on, on, "3시간 58분 남음 · 끝나도 켜짐") {
-                timer(238, picked: 240, &$0)
+            Item("timer-long", .day, .on, on, "3:58:07 남음 · 끝나도 켜짐") {
+                timer(238 * 60 + 7, picked: 240, &$0)
             },
-            Item("timer-off", .day, .on, on, "2시간 남음 · 끝나면 꺼짐") {
-                timer(120, picked: 120, &$0)
+            Item("timer-off", .day, .on, on, "1:59:48 남음 · 끝나면 꺼짐") {
+                timer(2 * 3600 - 12, picked: 120, &$0)
                 $0.status.choice.onPower = false
             },
-            Item("timer-screen", .day, .on, on, "11시간 59분 남음 · 끝나면 화면 꺼짐") {
+            Item("timer-screen", .day, .on, on, "11:59:59 남음 · 끝나면 화면 꺼짐") {
                 onBattery(&$0)
-                timer(719, picked: 720, &$0)
+                timer(12 * 3600 - 1, picked: 720, &$0)
                 $0.options.ending = .screen
             },
-            Item("timer-closed", .day, .on, on, "30분 남음 · 끝나면 절전") {
+            Item("timer-closed", .day, .on, on, "0:09 남음 · 끝나면 절전") {
                 onBattery(&$0)
-                timer(30, picked: 30, &$0)
+                timer(9, picked: 30, &$0)
                 $0.status.lidClosed = true
             },
             Item("heat", .cloudy, .alert, "발열로 중지됨", "식으면 다시 켜짐") {

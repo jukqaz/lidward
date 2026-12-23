@@ -40,7 +40,7 @@ enum Ending: String, CaseIterable {
 /// What the app itself does, apart from the service. Nothing is on until chosen.
 struct Options: Equatable {
     var updates = UpdateMode.notify
-    /// Show the time left next to the icon.
+    /// Show next to the icon for how long it stays on.
     var countdown = false
     var notices = NoticeLevel.never
     var ending = Ending.nothing
