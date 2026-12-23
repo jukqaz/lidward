@@ -489,32 +489,7 @@ enum PanelTests {
         let meeting = state.options.triggers[1]
         var rest = state.options
         rest.triggers.remove(at: 1)
-        let removal = commands(meeting, from: left.0, to: left.1)
-        let deleted = removal == [.set(rest)]
-        if !deleted || ProcessInfo.processInfo.environment["DBG"] != nil {
-            func tree(_ v: NSView, _ window: NSWindow, _ depth: Int = 0) {
-                let f = v.convert(v.bounds, to: nil)
-                if v is NSControl || f.minY < 60 && f.height < 80 {
-                    print(
-                        "DBG tree \(depth) \(type(of: v)) \(NSStringFromRect(f)) \((v as? NSButton)?.title ?? "") hidden \(v.isHidden)"
-                    )
-                }
-                for sub in v.subviews { tree(sub, window, depth + 1) }
-            }
-            for draft in [meeting, state.options.triggers[3], Trigger(id: "n", on: true, power: true)] {
-                let stand = Stand { TriggerEditor(model: $0, draft: draft) }
-                let size = stand.show(state)
-                print("DBG \(draft.id) size \(size)")
-                tree(stand.window.contentView!, stand.window)
-                for x in stride(from: 24.0, to: 400, by: 12) {
-                    let hit = stand.window.contentView!.hitTest(NSPoint(x: x, y: 30)).map { "\(type(of: $0))" } ?? "-"
-                    stand.window.orderFrontRegardless()
-                    let n = stand.sweep(from: NSPoint(x: x, y: 30), to: NSPoint(x: x, y: 30)).count
-                    print("DBG x \(x) \(hit) \(n) \(stand.window.isVisible)")
-                }
-                stand.close()
-            }
-        }
+        let deleted = commands(meeting, from: left.0, to: left.1) == [.set(rest)]
         let cancelled = commands(meeting, from: cancel.0, to: cancel.1).isEmpty
         // Without a condition, or with hours but no day, it would never be met.
         let empty = [Trigger(id: "x", on: true), Trigger(id: "x", on: true, hours: .init(days: []))]

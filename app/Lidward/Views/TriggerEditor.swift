@@ -30,7 +30,7 @@ struct TriggerEditor: View {
             .formStyle(.grouped).scrollDisabled(true).fixedSize(horizontal: false, vertical: true)
             HStack {
                 if known {
-                    Button(tr("삭제", "Delete"), role: .destructive) { save(nil) }
+                    Button(tr("삭제", "Delete")) { save(nil) }
                 }
                 Spacer()
                 Button(tr("취소", "Cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
