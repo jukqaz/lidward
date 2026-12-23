@@ -15,6 +15,8 @@ enum PanelTests {
     static func main() {
         // A crash must not swallow the results before it.
         setvbuf(stdout, nil, _IOLBF, 0)
+        // Nor may a control that waits for a real mouse stop the run for good.
+        alarm(180)
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.prohibited)
         Language.korean = true
@@ -132,6 +134,9 @@ enum PanelTests {
         }
 
         private func click(_ point: NSPoint) {
+            // On macOS 26 the values in a form are text that can be selected. It
+            // would wait for a real mouse.
+            if window.contentView?.hitTest(point) is NSTextView { return }
             picker.y = point.y
             func event(_ type: NSEvent.EventType) -> NSEvent? {
                 NSEvent.mouseEvent(
