@@ -110,7 +110,9 @@ final class PanelWindow: NSPanel {
     /// Keep the top edge under the icon when the content changes height.
     func place() {
         guard let origin else { return }
-        setFrame(Self.frame(size: host.naturalSize, icon: origin.icon, screen: origin.screen), display: true)
+        let place = Self.frame(size: host.naturalSize, icon: origin.icon, screen: origin.screen)
+        guard place != frame else { return }
+        setFrame(place, display: true)
         invalidateShadow()
     }
 

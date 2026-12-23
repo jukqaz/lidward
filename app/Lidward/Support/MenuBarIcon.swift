@@ -16,6 +16,7 @@ enum MenuBarIcon {
 
     static let size = NSSize(width: 22, height: 18)
     private static let gap: CGFloat = 4
+    private static let font = NSFont.monospacedDigitSystemFont(ofSize: 0, weight: .medium)
     private static var cache: [String: NSImage] = [:]
 
     static func image(_ g: Glyph, _ badge: Badge? = nil) -> NSImage {
@@ -41,7 +42,8 @@ enum MenuBarIcon {
         return image
     }
 
-    /// The icon and how long it stays on.
+    /// The icon and how long it stays on. Every change redraws the menu bar on
+    /// each screen, so only what differs is set.
     static func show(_ state: MenuSnapshot, in button: NSButton) {
         let (badge, time): (Badge?, String) =
             switch state.stay {
@@ -50,12 +52,16 @@ enum MenuBarIcon {
             case .power: (.power, "")
             case nil: (nil, "")
             }
-        button.imagePosition = time.isEmpty ? .imageOnly : .imageLeading
-        button.image = image(state.glyph, badge)
-        button.font = .monospacedDigitSystemFont(ofSize: 0, weight: .medium)
+        func set<V: Equatable>(_ path: ReferenceWritableKeyPath<NSButton, V>, _ value: V) {
+            if button[keyPath: path] != value { button[keyPath: path] = value }
+        }
+        set(\.imagePosition, time.isEmpty ? .imageOnly : .imageLeading)
+        set(\.image, image(state.glyph, badge))
+        set(\.font, font)
         // A little room between the two.
-        button.title = time.isEmpty ? "" : "\u{2009}" + time
-        button.setAccessibilityLabel("Lidward, \(state.status.title), \(state.note)")
+        set(\.title, time.isEmpty ? "" : "\u{2009}" + time)
+        let label = "Lidward, \(state.status.title), \(state.serviceStep?.note ?? state.status.summary)"
+        if button.accessibilityLabel() != label { button.setAccessibilityLabel(label) }
     }
 
     private static func shape(_ points: [(CGFloat, CGFloat)], round: CGFloat = 0.8) {

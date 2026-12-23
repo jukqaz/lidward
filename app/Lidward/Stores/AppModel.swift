@@ -36,6 +36,7 @@ final class AppModel {
 
     var changed: ((MenuSnapshot) -> Void)?
     var busy: Bool { work != nil || updates.replacing }
+    var installed: Bool { status.installed }
     private var status: DaemonStatus { monitor.status }
     /// The status with a choice the service hasn’t reported yet.
     private var shown: DaemonStatus { pending.shown(over: status) }
@@ -90,7 +91,8 @@ final class AppModel {
         } else {
             let adjusted = adjustScreen()
             announce()
-            if adjusted || panelVisible || status.choice.until != nil { publish() }
+            let counting = options.countdown && status.choice.until != nil
+            if adjusted || panelVisible || counting { publish() }
         }
         wifi.tick(after: options.wifiMinutes, needed: screen.onConsole && status.holding && status.lidClosed == true)
         if screen.onConsole { updates.tick() }

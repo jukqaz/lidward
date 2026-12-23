@@ -23,9 +23,14 @@ struct LogEvent: Equatable {
         var entries: [(date: Date, name: String, fields: [String: Any])] = []
         for line in output.split(separator: "\n") {
             guard let o = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
-                let ts = o["timestamp"] as? String, let date = iso.date(from: ts) ?? seconds.date(from: ts),
-                let name = o["event"] as? String, !name.isEmpty
+                let ts = o["timestamp"] as? String, let name = o["event"] as? String, !name.isEmpty
             else {
+                complete = false
+                continue
+            }
+            // Most lines are periodic snapshots, and reading a date is slow.
+            guard name == "start" || describe(name, o) != nil else { continue }
+            guard let date = iso.date(from: ts) ?? seconds.date(from: ts) else {
                 complete = false
                 continue
             }
