@@ -14,7 +14,7 @@ released, SleepDisabled None: released: SleepDisabled is unreadable
 battery-low, SleepDisabled Some(false): battery below 20% while discharging: released so the Mac can sleep
 battery-low, SleepDisabled Some(true): battery-low: SleepDisabled=1 without an active hold
 battery-low, SleepDisabled None: battery-low: SleepDisabled is unreadable
-thermal, SleepDisabled Some(false): severe thermal pressure with the lid closed: released
+thermal, SleepDisabled Some(false): too hot with the lid closed: released so the Mac can sleep
 thermal, SleepDisabled Some(true): thermal: SleepDisabled=1 without an active hold
 thermal, SleepDisabled None: thermal: SleepDisabled is unreadable
 closed-limit, SleepDisabled Some(false): awake on battery with the lid closed for 4 h: released so the Mac can sleep
@@ -30,6 +30,9 @@ starting, SleepDisabled Some(false): starting
 starting, SleepDisabled Some(true): starting
 starting, SleepDisabled None: starting: SleepDisabled is unreadable
 battery-low, no reading: battery unreadable while discharging: sleep allowed
-mode auto: automatic, while plugged in
-mode on: always
-mode off: off
+lingering: holding (ac): the power is gone, staying awake 12s more
+chosen: off | stops below 20% battery, 4 h closed on battery | opened leaves the screen as it is | sleeps once too hot, or one level sooner on battery
+chosen: while external power is connected | stops below 20% battery, 4 h closed on battery | opened leaves the screen as it is | sleeps once too hot, or one level sooner on battery
+chosen: until turned off | stops below 20% battery, no time limit | opened leaves the screen as it is | sleeps once too hot, or one level sooner on battery
+chosen: while external power is connected, only with the lid open | stops below 20% battery, 4 h closed on battery | opened locks the screen | sleeps once hot, or one level sooner on battery
+chosen: off | stops below 20% battery, 4 h closed on battery | opened leaves the screen as it is | sleeps once warm

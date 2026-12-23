@@ -3,14 +3,30 @@ import Foundation
 enum MenuCommand: Equatable {
     /// Install, update or repair the service.
     case service
-    case mode(KeepMode)
-    /// Stay on for this many minutes; `nil` ends the timer early.
-    case timer(Int?)
-    case floor(Int)
-    case closedHours(Int)
-    case idle(Int)
-    case idleFloor(Int)
-    case login, notify, countdown, automatic, update, restart, settings, status, quit
+    case on(Span)
+    /// Off now, also on power. The next connection turns it on again.
+    case off
+    case choose(Choice)
+    case set(Options)
+    case login, update, restart, quit
+    case open(SystemPane)
+    case settings(SettingsPane?)
+}
+
+/// For how long it stays on.
+enum Span: Hashable {
+    /// While external power is connected.
+    case power
+    /// 0 has no end.
+    case minutes(Int)
+
+    var title: String {
+        switch self {
+        case .power: tr("전원 연결 동안", "While Plugged In")
+        case .minutes(0): tr("무제한", "No Limit")
+        case .minutes(let m): m % 60 == 0 ? tr("\(m / 60)시간", "\(m / 60)h") : tr("\(m)분", "\(m)m")
+        }
+    }
 }
 
 /// Everything the panel and the settings window show.
@@ -20,18 +36,19 @@ struct MenuSnapshot: Equatable {
     var minutesLeft: Int?
     var panel: BrightnessSession.State = .normal
     var brightnessAvailable = true
-    /// The timer button the user pressed.
-    var timerMinutes: Int?
-    var idleMinutes = 0
-    var idleFloor = 20
+    /// The time the user picked last.
+    var lastTime = 0
+    var options = Options()
+    /// When macOS asks for the password once the screen is off; nil until read.
+    var screenLock: ScreenLock.Answer?
     var login = false
-    var notify = true
-    /// Show the time left next to the icon.
-    var countdown = true
-    var automatic = true
+    var noticesAllowed = true
+    /// macOS logs out after so many minutes without input; 0 is never.
+    var logoutMinutes = 0
     var updateReady = true
     var updateBusy = false
-    var updateTitle = tr("업데이트 확인", "Check for Updates")
+    var updateFound = false
+    var updateTitle = Words.checkForUpdates
     var updateNote: String?
     var adminReady = true
     var serviceAvailable = true
@@ -40,22 +57,6 @@ struct MenuSnapshot: Equatable {
     /// Other apps and tools that keep the Mac awake, as paths; nil if unreadable.
     var others: [String]? = []
     var recent: LogEvent.ReadResult?
-
-    static let delays = [0, 1, 5, 10, 15]
-    static let floors = 10...50
-    static let idleFloors = 0...50
-    static let closedHours = [1, 2, 4, 8, 12]
-    static let timers = [30, 60, 120, 240]
-
-    static func delayTitle(_ minutes: Int) -> String {
-        minutes == 0 ? tr("안 함", "Never") : tr("\(minutes)분 후", "After \(minutes) min")
-    }
-
-    static func timerTitle(_ minutes: Int) -> String {
-        minutes < 60 ? tr("\(minutes)분", "\(minutes)m") : tr("\(minutes / 60)시간", "\(minutes / 60)h")
-    }
-
-    static func hoursTitle(_ hours: Int) -> String { tr("\(hours)시간 후", "After \(hours) hr") }
 
     enum Sky: CaseIterable { case day, night, cloudy }
 
@@ -76,22 +77,40 @@ struct MenuSnapshot: Equatable {
     var note: String {
         if let serviceStep { return serviceStep.note }
         guard status.holding, status.issue == nil, let minutesLeft else { return status.summary }
-        let (left, next) = (DaemonStatus.duration(minutesLeft), status.mode.next)
-        return tr("\(left) 남음 · 끝나면 \(next)", "\(left) left · then \(next)")
+        let left = DaemonStatus.duration(minutesLeft)
+        let next =
+            switch status.next(options.ending) {
+            case nil: tr("끝나도 켜짐", "then still on")
+            case .nothing: tr("끝나면 꺼짐", "then off")
+            case .screen: tr("끝나면 화면 꺼짐", "then screen off")
+            case .sleep: tr("끝나면 절전", "then sleep")
+            }
+        return tr("\(left) 남음", "\(left) left") + " · " + next
     }
 
     /// “0:42” next to the menu bar icon.
     var timeLeft: String? {
-        guard countdown, status.holding, let minutesLeft else { return nil }
+        guard options.countdown, status.holding, let minutesLeft else { return nil }
         return "\(minutesLeft / 60):" + (minutesLeft % 60 < 10 ? "0" : "") + "\(minutesLeft % 60)"
     }
 
-    /// The timer button to highlight. One set elsewhere gets the closest.
-    var pickedTimer: Int? {
-        guard status.running, let minutesLeft else { return nil }
-        if let timerMinutes, minutesLeft <= timerMinutes { return timerMinutes }
-        return Self.timers.first { minutesLeft <= $0 } ?? Self.timers.last
+    /// What the switch shows. It stays on during a pause.
+    var isOn: Bool { status.wanted }
+
+    /// The time in the menu, which is also what the switch turns on. One set
+    /// elsewhere gets the closest.
+    var span: Span {
+        if status.choice.unlimited { return .minutes(0) }
+        if let minutesLeft {
+            if lastTime > 0, minutesLeft <= lastTime { return .minutes(lastTime) }
+            return .minutes(Options.times.first { minutesLeft <= $0 } ?? 0)
+        }
+        return isOn || plugged ? .power : .minutes(lastTime)
     }
+
+    /// Power can keep it on right now, if the user wants that at all.
+    private var plugged: Bool { status.choice.onPower && status.power == "AC" }
+    var spans: [Span] { (plugged ? [.power] : []) + Options.times.map(Span.minutes) }
 
     var canChoose: Bool { status.canChoose && !busy }
     var canDim: Bool { brightnessAvailable && !busy }

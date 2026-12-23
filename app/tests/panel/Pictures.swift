@@ -31,8 +31,9 @@ import SwiftUI
 
     private struct Panels: View {
         static let shown = [
-            "auto", "auto-battery", "timer", "always-battery", "off", "heat", "limit", "other", "install",
-            "old-battery",
+            "off", "unlimited", "timer-off", "power", "open-only", "power-off", "power-cut", "unlimited-battery",
+            "heat",
+            "install",
         ]
         var body: some View {
             Grid(horizontalSpacing: 32, verticalSpacing: 32) {
@@ -51,8 +52,8 @@ import SwiftUI
     private struct Pair: View {
         var body: some View {
             HStack(spacing: 36) {
-                PanelView(model: model("auto"))
                 PanelView(model: model("off"))
+                PanelView(model: model("timer-off"))
             }
             .padding(36)
             .background(LinearGradient(colors: [.blue, .indigo], startPoint: .topLeading, endPoint: .bottomTrailing))

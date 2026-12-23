@@ -50,11 +50,11 @@ final class ScreenController {
     func canHandOff(lidClosed: Bool?) -> Bool { session.canHandOff(lidClosed: lidClosed) }
 
     /// Whether the panel's state changed.
-    func tick(_ status: DaemonStatus, _ preferences: Preferences, replacingService: Bool) -> Bool {
+    func tick(_ status: DaemonStatus, _ options: Options, replacingService: Bool) -> Bool {
         guard onConsole, brightness.supported || session.ownsPanel else { return false }
         let previous = session.state
         session.tick(
-            status: status, idleMinutes: preferences.idleMinutes, idleFloor: Float(preferences.idleFloor) / 100,
+            status: status, idleMinutes: options.idleMinutes, idleFloor: Float(options.idleFloor) / 100,
             replacingService: replacingService, sessionIdle: Self.idle)
         return previous != session.state
     }
@@ -63,7 +63,7 @@ final class ScreenController {
         if onConsole { session.restore(reason: reason, sessionIdle: Self.idle) }
     }
 
-    private static func idle() -> TimeInterval {
+    static func idle() -> TimeInterval {
         CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput)
     }
 }

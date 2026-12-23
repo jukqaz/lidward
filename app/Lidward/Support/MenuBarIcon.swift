@@ -1,27 +1,24 @@
 import AppKit
 
-/// A lighthouse, for the “ward” in Lidward: beams while the Mac is kept awake,
-/// an empty lantern while it may sleep, and a mark when something needs a look.
+/// The app icon in one colour, a lighthouse on a closed laptop: beams while the
+/// Mac is kept awake, an empty lantern while it may sleep, and a mark when
+/// something needs a look.
 enum MenuBarIcon {
-    enum Glyph: String, CaseIterable {
+    enum Glyph: CaseIterable {
         case on, off, alert
     }
 
     static let size = NSSize(width: 22, height: 18)
-    private static var cache: [String: NSImage] = [:]
+    private static var cache: [Glyph: NSImage] = [:]
 
-    static func image(_ g: Glyph, scale: CGFloat = 1) -> NSImage {
-        let key = "\(g.rawValue)@\(scale)"
-        if let image = cache[key] { return image }
-        let image = NSImage(size: NSSize(width: size.width * scale, height: size.height * scale), flipped: true) { _ in
-            let t = NSAffineTransform()
-            t.scale(by: scale)
-            t.concat()
+    static func image(_ g: Glyph) -> NSImage {
+        if let image = cache[g] { return image }
+        let image = NSImage(size: size, flipped: true) { _ in
             draw(g)
             return true
         }
         image.isTemplate = true
-        cache[key] = image
+        cache[g] = image
         return image
     }
 
@@ -44,25 +41,25 @@ enum MenuBarIcon {
 
     private static func draw(_ g: Glyph) {
         NSColor.black.set()
-        let x: CGFloat = g == .alert ? -3 : 0
-        shape([(9.2 + x, 2.6), (11 + x, 0.9), (12.8 + x, 2.6)])
-        bar(7.7 + x, 6.1, 6.6, 1.4)
+        let x: CGFloat = g == .alert ? -2.8 : 0
+        shape([(8.7 + x, 3.2), (11 + x, 1), (13.3 + x, 3.2)])
+        bar(7.2 + x, 6.9, 7.6, 1.4)
         // A gap in the tower keeps it a lighthouse at a glance.
-        shape([(9.1 + x, 8.5), (12.9 + x, 8.5), (13.3 + x, 10.7), (8.7 + x, 10.7)], round: 0.5)
-        shape([(8.4 + x, 12.2), (13.6 + x, 12.2), (14.2 + x, 15.8), (7.8 + x, 15.8)], round: 0.5)
-        bar(5.7 + x, 16.2, 10.6, 1.6)
+        shape([(9 + x, 8), (13 + x, 8), (13.3 + x, 10.6), (8.7 + x, 10.6)], round: 0.5)
+        shape([(8.5 + x, 12.2), (13.5 + x, 12.2), (13.9 + x, 14.9), (8.1 + x, 14.9)], round: 0.5)
+        bar(3 + x, 16.1, 16, 1.7)
         switch g {
         case .on:
-            bar(9.7, 3.4, 2.6, 2.4)
-            shape([(7.6, 4.2), (1.4, 1.9), (1.4, 6.9), (7.6, 4.9)])
-            shape([(14.4, 4.2), (20.6, 1.9), (20.6, 6.9), (14.4, 4.9)])
+            bar(9.5, 4, 3, 2.5)
+            shape([(7.6, 4.9), (1, 2.4), (1, 8), (7.6, 5.6)])
+            shape([(14.4, 4.9), (21, 2.4), (21, 8), (14.4, 5.6)])
         case .off:
-            bar(9.2, 3, 0.9, 3.4)
-            bar(11.9, 3, 0.9, 3.4)
+            bar(9, 3.6, 0.9, 3.6)
+            bar(12.1, 3.6, 0.9, 3.6)
         case .alert:
-            bar(6.7, 3.4, 2.6, 2.4)
-            bar(16.4, 4, 2.2, 6.8)
-            NSBezierPath(ovalIn: NSRect(x: 16.3, y: 12.4, width: 2.4, height: 2.4)).fill()
+            bar(6.7, 4, 3, 2.5)
+            bar(17.6, 2.6, 2.4, 7.4)
+            NSBezierPath(ovalIn: NSRect(x: 17.5, y: 11.6, width: 2.6, height: 2.6)).fill()
         }
     }
 }

@@ -2,23 +2,34 @@ import AppKit
 import SwiftUI
 
 enum SettingsPane: String, CaseIterable {
-    case general, awake, status
+    case general, awake, safety, status
 
     var title: String {
         switch self {
         case .general: tr("일반", "General")
-        case .awake: PanelView.keepAwake()
+        case .awake: PanelView.keep()
+        case .safety: tr("보호", "Safety")
         case .status: tr("상태", "Status")
         }
     }
-    var image: NSImage? {
+    var icon: NSImage? {
         switch self {
         case .general: NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
-        case .awake: MenuBarIcon.image(.on, scale: 1.15)
-        case .status:
-            NSImage(systemSymbolName: "gauge.with.dots.needle.50percent", accessibilityDescription: nil)
+        case .awake: Self.lighthouse
+        case .safety: NSImage(systemSymbolName: "shield", accessibilityDescription: nil)
+        case .status: NSImage(systemSymbolName: "gauge.with.dots.needle.50percent", accessibilityDescription: nil)
         }
     }
+
+    /// With room around it, or the toolbar makes it larger than the symbols.
+    private static let lighthouse = {
+        let image = NSImage(size: NSSize(width: 30, height: 30), flipped: false) { frame in
+            MenuBarIcon.image(.on).draw(in: frame.insetBy(dx: 4, dy: 6))
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }()
 }
 
 /// One pane of the settings window: standard grouped forms and controls.
@@ -34,6 +45,7 @@ struct SettingsView: View {
             switch pane {
             case .general: general
             case .awake: awake
+            case .safety: safety
             case .status: status
             }
         }
@@ -43,8 +55,48 @@ struct SettingsView: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    private func toggle(_ title: String, _ on: Bool, _ command: MenuCommand) -> some View {
-        Toggle(title, isOn: Binding(get: { on }, set: { _ in model.perform(command) }))
+    // MARK: Rows
+
+    /// A value the service follows.
+    private func chosen<V>(_ path: WritableKeyPath<Choice, V>) -> Binding<V> {
+        Binding(
+            get: { state.status.choice[keyPath: path] },
+            set: {
+                var choice = state.status.choice
+                choice[keyPath: path] = $0
+                model.perform(.choose(choice))
+            })
+    }
+
+    /// A value the app follows.
+    private func option<V>(_ path: WritableKeyPath<Options, V>) -> Binding<V> {
+        Binding(
+            get: { state.options[keyPath: path] },
+            set: {
+                var options = state.options
+                options[keyPath: path] = $0
+                model.perform(.set(options))
+            })
+    }
+
+    private func toggle(_ title: String, _ on: Binding<Bool>, note: String? = nil) -> some View {
+        Toggle(isOn: on) {
+            Text(title)
+            if let note { Text(note) }
+        }
+    }
+
+    /// A value set elsewhere stays in the menu.
+    private func menu<V: Hashable>(
+        _ title: String, _ value: Binding<V>, _ values: [V], note: String? = nil, _ name: @escaping (V) -> String
+    ) -> some View {
+        Picker(selection: value) {
+            let kept = values.contains(value.wrappedValue) ? [] : [value.wrappedValue]
+            ForEach(values + kept, id: \.self) { Text(name($0)).tag($0) }
+        } label: {
+            Text(title)
+            if let note { Text(note) }
+        }
     }
 
     // MARK: General
@@ -65,20 +117,26 @@ struct SettingsView: View {
                     }
                 }
             }
-            toggle(tr("자동 업데이트", "Automatic updates"), state.updateReady && state.automatic, .automatic)
+            menu(tr("업데이트", "Updates"), option(\.updates), UpdateMode.allCases, \.title)
         }
         .disabled(!state.updateReady || state.updateBusy || state.busy)
         Section {
-            toggle(tr("로그인 시 실행", "Open at login"), state.login, .login)
-            toggle(tr("중지되면 알림", "Notify when paused"), state.notify, .notify)
-            toggle(tr("메뉴 막대에 남은 시간 표시", "Show time left in the menu bar"), state.countdown, .countdown)
+            toggle(
+                tr("로그인 시 실행", "Open at login"),
+                Binding(get: { state.login }, set: { _ in model.perform(.login) }))
+            toggle(tr("메뉴 막대에 남은 시간 표시", "Show time left in the menu bar"), option(\.countdown))
+            menu(
+                tr("알림", "Notifications"), option(\.notices), NoticeLevel.allCases, note: noticeNote, \.title)
+            if !state.noticesAllowed, state.options.notices != .never {
+                refused(tr("macOS가 Lidward 알림을 막고 있습니다", "macOS blocks notifications from Lidward"), .notices)
+            }
         }
         .disabled(state.busy)
         Section {
             LabeledContent {
                 Button(tr("재시동…", "Restart…")) { model.perform(.restart) }.disabled(!state.adminReady || state.busy)
             } label: {
-                Text(tr("FileVault 재시동", "Restart with FileVault"))
+                Text(FileVaultRestart.title())
                 Text(FileVaultRestart.effect())
             }
         } footer: {
@@ -87,52 +145,140 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: Keep awake
+    /// Something macOS decides, and the way there.
+    private func refused(_ text: String, note: String? = nil, _ pane: SystemPane) -> some View {
+        LabeledContent {
+            Button(Words.systemSettings) { model.perform(.open(pane)) }
+        } label: {
+            Text(text).foregroundStyle(Palette.alert)
+            if let note { Text(note) }
+        }
+    }
+
+    private var noticeNote: String? {
+        let important = tr(
+            "중지, 꺼지기 5분 전, 닫은 채 발열, 무제한 8시간째",
+            "Pauses, 5 minutes before it ends, heat while closed, on for 8 hours")
+        switch state.options.notices {
+        case .never: return nil
+        case .important: return important
+        case .all: return important + tr(", 켜짐·꺼짐", ", on and off")
+        }
+    }
+
+    // MARK: Keep Awake
+
+    private enum Idle: Hashable {
+        case on, system
+        case dim(Int)
+        var title: String {
+            switch self {
+            case .on: tr("켜 두기", "Stay On")
+            case .dim(let m): tr("\(m)분 뒤 어둡게", "Dim After \(m) min")
+            case .system: tr("macOS 설정대로 끄기", "Turn Off as in macOS")
+            }
+        }
+    }
+
+    private var idle: Binding<Idle> {
+        let minutes = state.options.idleMinutes
+        return Binding(
+            get: { !state.status.choice.display ? .system : minutes > 0 ? .dim(minutes) : .on },
+            set: { next in
+                if state.status.choice.display != (next != .system) { chosen(\.display).wrappedValue = next != .system }
+                let wanted = if case .dim(let m) = next { m } else { 0 }
+                if wanted != minutes { option(\.idleMinutes).wrappedValue = wanted }
+            })
+    }
 
     @ViewBuilder private var awake: some View {
         Section {
-            Picker(
-                tr("안 쓸 때 화면 어둡게", "Dim when idle"),
-                selection: Binding(get: { state.idleMinutes }, set: { model.perform(.idle($0)) })
-            ) {
-                let kept = MenuSnapshot.delays.contains(state.idleMinutes) ? [] : [state.idleMinutes]
-                ForEach(MenuSnapshot.delays + kept, id: \.self) { Text(MenuSnapshot.delayTitle($0)).tag($0) }
-            }
-            PercentSlider(
-                title: tr("최소 밝기", "Minimum brightness"), value: state.idleFloor, range: MenuSnapshot.idleFloors
-            ) { model.perform(.idleFloor($0)) }
-            .disabled(state.idleMinutes == 0)
-        } footer: {
-            note(
-                state.screenNote
-                    ?? tr(
-                        "켜져 있는 동안 화면은 꺼지지 않습니다. 덮으면 0%, 열면 원래 밝기가 됩니다.",
-                        "The screen never turns off while on. It goes to 0% when closed and back when opened."))
+            toggle(
+                tr("전원 연결 시 자동으로 켜기", "Turn on while plugged in"), chosen(\.onPower),
+                note: tr(
+                    "전원이 끊기면 20초 뒤 꺼집니다. 직접 켜거나 끈 것이 우선입니다.",
+                    "Off 20 seconds after unplugging. Your own choice comes first.")
+            )
+            .disabled(!state.canChoose)
+            menu(tr("켜 둘 시간이 끝나면", "When the time is up"), option(\.ending), Ending.allCases, note: endingNote, \.title)
         }
-        .disabled(!state.canDim)
         Section {
-            PercentSlider(
-                title: tr("배터리 부족 시 중지", "Pause at low battery"), value: state.status.floor, range: MenuSnapshot.floors
-            ) { model.perform(.floor($0)) }
-            Picker(
-                tr("덮고 배터리로 쓸 때 중지", "Pause when closed on battery"),
-                selection: Binding(get: { state.status.closedHours }, set: { model.perform(.closedHours($0)) })
-            ) {
-                let kept = MenuSnapshot.closedHours.contains(state.status.closedHours) ? [] : [state.status.closedHours]
-                ForEach(MenuSnapshot.closedHours + kept, id: \.self) { Text(MenuSnapshot.hoursTitle($0)).tag($0) }
+            menu(
+                tr("덮개를 닫으면", "When the lid closes"), chosen(\.lid), LidAction.allCases,
+                note: state.status.choice.awakeClosed
+                    ? tr("켜 두는 동안 화면 밝기는 0%입니다.", "Keeps the screen at 0% brightness.") : nil, \.title)
+            if state.status.choice.lid == .lock, let answer = state.screenLock, answer != .atOnce {
+                refused(
+                    answer == .later
+                        ? tr("지금은 암호를 바로 묻지 않습니다", "Your Mac doesn’t ask right away")
+                        : tr("암호를 바로 묻는지 확인하지 못했습니다", "Couldn’t check if your Mac asks right away"),
+                    note: tr("macOS 잠금 화면 설정에서 ‘즉시’를 고르세요.", "Choose “Immediately” in Lock Screen settings."),
+                    .lock)
             }
-        } footer: {
-            note(
-                tr(
-                    "덮은 채 과열되어도 중지됩니다. 고른 설정은 바뀌지 않습니다.",
-                    "Heat also pauses a closed Mac. Your choice never changes."))
         }
         .disabled(!state.canChoose)
+        Section {
+            menu(
+                tr("안 쓸 때 화면", "When idle, the screen should"), idle,
+                [.on] + (state.canDim ? Options.delays.map(Idle.dim) : []) + [.system], note: state.screenNote, \.title)
+            if state.canDim, case .dim = idle.wrappedValue {
+                PercentSlider(
+                    title: tr("최소 밝기", "Minimum brightness"), value: option(\.idleFloor), range: Options.idleFloors)
+            }
+        }
+        .disabled(!state.canChoose)
+    }
+
+    private var endingNote: String? {
+        state.options.ending == .nothing
+            ? nil : tr("그때 Mac을 쓰고 있으면 하지 않습니다.", "Not if you’re using the Mac at that moment.")
+    }
+
+    // MARK: Safety
+
+    @ViewBuilder private var safety: some View {
+        Section {
+            PercentSlider(
+                title: tr("배터리가 부족하면 중지", "Pause when battery is low"), value: chosen(\.floor), range: Choice.floors)
+        }
+        .disabled(!state.canChoose)
+        Section {
+            menu(tr("배터리로 쓸 때", "On battery"), chosen(\.closedHours), Choice.hours) {
+                $0 == 0 ? LidAction.stay.title : tr("\($0)시간 뒤 중지", "Pause After \($0) hr")
+            }
+            .disabled(!state.canChoose)
+            menu(
+                tr("발열", "Heat"), chosen(\.heat), Heat.allCases,
+                note: tr(
+                    "1분 넘게 이어질 때입니다. 배터리에서는 한 단계 일찍 중지합니다.",
+                    "After a minute. One level sooner on battery."), \.title
+            )
+            .disabled(!state.canChoose)
+            toggle(
+                tr("끊긴 Wi-Fi 다시 연결", "Reconnect lost Wi-Fi"), option(\.wifi),
+                note: tr("3분 넘게 끊기면 Wi-Fi를 껐다 켭니다.", "Turns Wi-Fi off and on after 3 minutes without a connection.")
+            )
+            .disabled(state.busy)
+        } header: {
+            Text(tr("덮개를 닫은 동안", "While the lid is closed"))
+        }
     }
 
     // MARK: Status
 
     @ViewBuilder private var status: some View {
+        if state.logoutMinutes > 0 {
+            Section {
+                refused(
+                    tr(
+                        "\(state.logoutMinutes)분 동안 안 쓰면 macOS가 로그아웃합니다",
+                        "macOS logs you out after \(state.logoutMinutes) min"),
+                    note: tr(
+                        "원격 연결도 끊깁니다. ‘개인정보 보호 및 보안’의 ‘고급’에서 끄세요.",
+                        "That ends remote sessions. See Advanced in Privacy & Security."),
+                    .logout)
+            }
+        }
         Section {
             ForEach(state.status.vitals + [state.status.usage].compactMap { $0 }, id: \.title) { reading in
                 LabeledContent {
@@ -148,7 +294,7 @@ struct SettingsView: View {
                     Image(systemName: "macwindow.on.rectangle").foregroundStyle(.secondary).frame(width: 24, height: 24)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(tr("절전 방지 중인 다른 앱", "Other apps keeping it awake"))
-                        Text(tr("덮으면 풀립니다.", "Only while the lid is open."))
+                        Text(tr("덮개가 열려 있을 때만 유효합니다.", "Only while the lid is open."))
                             .font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
@@ -178,7 +324,7 @@ struct SettingsView: View {
                 }
             }
         } else {
-            empty(state.others == nil ? Self.unknown() : state.recent == nil ? Self.checking() : Self.none())
+            empty(state.others == nil ? Self.unknown() : state.recent == nil ? Words.checking : Self.none())
         }
     }
 
@@ -188,21 +334,16 @@ struct SettingsView: View {
                 LabeledContent {
                     Text(Self.when(event.date)).monospacedDigit()
                 } label: {
-                    label(Image(systemName: event.kind.symbol).foregroundStyle(event.kind.color), event.title)
+                    label(event.kind.icon.foregroundStyle(event.kind.color), event.title)
                 }
             }
         } else {
-            empty(state.recent.map { $0.complete ? Self.none() : Self.unknown() } ?? Self.checking())
+            empty(state.recent.map { $0.complete ? Self.none() : Self.unknown() } ?? Words.checking)
         }
     }
 
-    private static let checking = { tr("확인 중", "Checking") }
     private static let none = { tr("없음", "None") }
     private static let unknown = { tr("알 수 없음", "Unknown") }
-
-    private func note(_ text: String) -> some View {
-        Text(text).font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
-    }
 
     private func empty(_ text: String) -> some View { Text(text).foregroundStyle(.secondary) }
 
@@ -225,23 +366,24 @@ struct SettingsView: View {
 }
 
 extension LogEvent.Kind {
-    var symbol: String {
+    /// The menu bar's lighthouse for on and off, one symbol for each other kind.
+    var icon: Image {
         switch self {
-        case .on: "sun.max.fill"
-        case .off: "moon.fill"
-        case .paused: "pause.circle.fill"
-        case .slept: "powersleep"
-        case .woke: "power"
-        case .updated: "arrow.down.circle"
-        case .trouble: "exclamationmark.triangle.fill"
+        case .on: Image(nsImage: MenuBarIcon.image(.on))
+        case .off: Image(nsImage: MenuBarIcon.image(.off))
+        case .paused, .trouble: Image(systemName: Self.symbol(paused: self == .paused))
+        case .slept: Image(systemName: "sleep")
+        case .woke: Image(systemName: "wake")
+        case .updated: Image(systemName: "arrow.down.circle")
         }
     }
+    static func symbol(paused: Bool) -> String { paused ? "pause.circle.fill" : "exclamationmark.triangle.fill" }
+
     var color: Color {
         switch self {
         case .on: Palette.sun
-        case .off: Palette.plain
         case .paused, .trouble: Palette.alert
-        case .slept, .woke, .updated: .secondary
+        case .off, .slept, .woke, .updated: .secondary
         }
     }
 }
@@ -249,9 +391,8 @@ extension LogEvent.Kind {
 /// Applies a value once the thumb is let go, in steps of five.
 private struct PercentSlider: View {
     let title: String
-    let value: Int
+    @Binding var value: Int
     let range: ClosedRange<Int>
-    let apply: (Int) -> Void
     @State private var draft: Double?
 
     var body: some View {
@@ -265,7 +406,7 @@ private struct PercentSlider: View {
                     Text(title)
                 } onEditingChanged: { editing in
                     guard !editing, let draft else { return }
-                    if Int(draft) != value { apply(Int(draft)) }
+                    if Int(draft) != value { value = Int(draft) }
                     self.draft = nil
                 }
                 .labelsHidden().frame(width: 170)

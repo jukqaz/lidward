@@ -4,10 +4,11 @@ import Foundation
 /// rules can be tested without a panel (`app/tests/brightness-policy`).
 ///
 /// Rules:
-/// - Dim only while the daemon holds the display awake, and only a panel that
-///   is visibly lit. A panel that is already dark (macOS, a remote tool's
+/// - Dim only while the daemon keeps the Mac awake, and only a panel that is
+///   visibly lit. A panel that is already dark (macOS, a remote tool's
 ///   screen blanking, the user) is left alone and never "restored" by us.
-/// - Never turn the display off: that would lock the screen.
+/// - Never turn the display off: that would lock the screen. The user can
+///   leave that to macOS; then an idle screen isn't dimmed first.
 /// - The first confirmed closed report is sufficient to dim.
 /// - Opening the lid counts as activity for the idle timer.
 /// - An idle dim stops at the level the user chose and never brightens. A
@@ -78,9 +79,9 @@ enum BrightnessPolicy {
 
     struct Inputs {
         var holding: Bool
+        /// Kept on, or free to sleep if the user wants that.
         var displayHeld: Bool
         var lidClosed: Bool?
-        var dimOnLidClose: Bool
         /// 0 = off.
         var idleDimMinutes: Int
         /// How far an idle dim goes.
@@ -115,9 +116,7 @@ enum BrightnessPolicy {
         i.idleFloor > lit ? i.idleFloor + 0.01 + Float.ulpOfOne : lit
     }
 
-    static func wantsLid(_ i: Inputs) -> Bool {
-        i.dimOnLidClose && i.lidClosed == true
-    }
+    static func wantsLid(_ i: Inputs) -> Bool { i.lidClosed == true }
 
     static func inputAfterClose(_ i: Inputs) -> Bool {
         i.inputIdle >= 0 && i.inputIdle < min(i.lidAge, userInput)
@@ -137,8 +136,7 @@ enum BrightnessPolicy {
             // A missing sensor sample is not an open lid.
             guard let closed = i.lidClosed else {
                 guard i.dimmedByUs else { return .none }
-                let disabled = i.dimmedForLid ? !i.dimOnLidClose : i.idleDimMinutes == 0
-                if disabled { return .restore(reason: "dimming off") }
+                if !i.dimmedForLid && i.idleDimMinutes == 0 { return .restore(reason: "dimming off") }
                 if !i.dimmedForLid && i.retryIdleRestore { return .restore(reason: "retry idle restore") }
                 if !i.dimmedForLid, let age = i.idleDimAge, i.inputIdle >= 0, i.inputIdle <= age,
                     i.inputIdle < Double(i.idleDimMinutes) * 60
@@ -147,9 +145,7 @@ enum BrightnessPolicy {
                 }
                 return .none
             }
-            if i.dimmedByUs && !(closed && i.dimOnLidClose) {
-                return .restore(reason: closed ? "dimming off" : "input or lid opened")
-            }
+            if i.dimmedByUs && !closed { return .restore(reason: "input or lid opened") }
             return .none
         }
         guard let v = i.brightness, (0...1).contains(v) else { return .none }

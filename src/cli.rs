@@ -1,12 +1,13 @@
 //! Command-line interface.
 
-use crate::conditions::{Conditions, Mode, TIMER_MAX_S};
+use crate::conditions::{Conditions, PLUGGED_IN, TIMER_MAX_S};
 use crate::daemon;
 use crate::files::{self, Status};
 use crate::logging::{self, Filter, Level};
 use crate::macos;
 use crate::state::Power;
-use clap::{Parser, Subcommand};
+use clap::builder::BoolishValueParser;
+use clap::{Args, Parser, Subcommand};
 use std::fmt::Write as _;
 use std::fs;
 use std::io::{self, Read, Seek, SeekFrom};
@@ -44,20 +45,7 @@ enum Cmd {
     },
     /// Choose when to stay awake (administrators, without sudo)
     #[command(arg_required_else_help = true)]
-    Set {
-        /// The lasting choice. Also ends a running timer
-        #[arg(long)]
-        mode: Option<Mode>,
-        /// Stay awake for this long, 1 minute to 24 hours, e.g. 90m or 3h, then go back to the mode. "off" ends it
-        #[arg(long, value_name = "DURATION")]
-        timer: Option<String>,
-        /// Let the Mac sleep below this battery level, 10 to 50
-        #[arg(long, value_name = "PERCENT", value_parser = clap::value_parser!(u8).range(10..=50))]
-        floor: Option<u8>,
-        /// Let the Mac sleep after this many hours awake on battery with the lid closed, 1 to 12
-        #[arg(long, value_name = "HOURS", value_parser = clap::value_parser!(u8).range(1..=12))]
-        closed_hours: Option<u8>,
-    },
+    Set(Choices),
     /// Show the event log
     Logs {
         /// Number of lines
@@ -107,6 +95,82 @@ enum Cmd {
     Guard,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Awake {
+    For(i64),
+    Forever,
+    Off,
+}
+
+fn awake(text: &str) -> Result<Awake, String> {
+    match text {
+        "off" => Ok(Awake::Off),
+        "forever" => Ok(Awake::Forever),
+        _ => files::parse_duration(text)
+            .filter(|s| (60..=TIMER_MAX_S).contains(s))
+            .map(Awake::For)
+            .ok_or_else(|| "takes 1m to 24h, forever or off".into()),
+    }
+}
+
+/// Anything left out stays as it is.
+#[derive(Args, Clone, Copy, Default, PartialEq)]
+struct Choices {
+    /// Stay awake for 1m to 24h, e.g. 90m or 3h, or "forever", on power or battery.
+    /// "off" lets the Mac sleep now
+    #[arg(long = "for", value_name = "DURATION", value_parser = awake)]
+    awake: Option<Awake>,
+    /// Turn on by itself while external power is connected
+    #[arg(long, value_name = "on|off", value_parser = BoolishValueParser::new())]
+    on_power: Option<bool>,
+    /// Stay awake with the lid closed, too
+    #[arg(long, value_name = "on|off", value_parser = BoolishValueParser::new())]
+    awake_closed: Option<bool>,
+    /// Keep the display on, too
+    #[arg(long, value_name = "on|off", value_parser = BoolishValueParser::new())]
+    display: Option<bool>,
+    /// Lock the screen when the lid opens on a Mac that stayed awake
+    #[arg(long, value_name = "on|off", value_parser = BoolishValueParser::new())]
+    lock_on_open: Option<bool>,
+    /// With the lid closed, let the Mac sleep once it is warm (1), hot (2) or
+    /// too hot (3). One level sooner on battery
+    #[arg(long, value_name = "LEVEL", value_parser = clap::value_parser!(u8).range(1..=3))]
+    heat_stop: Option<u8>,
+    /// Let the Mac sleep below this battery level, 10 to 50
+    #[arg(long, value_name = "PERCENT", value_parser = clap::value_parser!(u8).range(10..=50))]
+    floor: Option<u8>,
+    /// Let the Mac sleep after this many hours awake on battery with the lid closed, 1 to 12. 0 is no limit
+    #[arg(long, value_name = "HOURS", value_parser = clap::value_parser!(u8).range(0..=12))]
+    closed_hours: Option<u8>,
+}
+
+impl Choices {
+    fn apply(&self, c: Conditions, now: i64) -> Conditions {
+        let (until, unlimited) = match self.awake {
+            Some(Awake::For(s)) => (Some(now + s), false),
+            Some(Awake::Forever) => (None, true),
+            Some(Awake::Off) => (None, false),
+            None => (c.timer(now), c.unlimited),
+        };
+        Conditions {
+            until,
+            unlimited,
+            off_at: match (self.awake, self.on_power) {
+                (Some(Awake::For(_) | Awake::Forever), _) | (_, Some(true)) => None,
+                (Some(Awake::Off), _) => Some(now),
+                _ => c.off_at,
+            },
+            on_power: self.on_power.unwrap_or(c.on_power),
+            awake_closed: self.awake_closed.unwrap_or(c.awake_closed),
+            display: self.display.unwrap_or(c.display),
+            lock_on_open: self.lock_on_open.unwrap_or(c.lock_on_open),
+            heat_stop: self.heat_stop.unwrap_or(c.heat_stop),
+            battery_floor: self.floor.unwrap_or(c.battery_floor),
+            closed_hours: self.closed_hours.unwrap_or(c.closed_hours),
+        }
+    }
+}
+
 pub fn run() -> i32 {
     let cli = Cli::parse();
     if !matches!(cli.command, Cmd::Daemon { .. } | Cmd::Guard) {
@@ -114,12 +178,7 @@ pub fn run() -> i32 {
     }
     match cli.command {
         Cmd::Status { json } => status(json),
-        Cmd::Set {
-            mode,
-            timer,
-            floor,
-            closed_hours,
-        } => set(mode, timer.as_deref(), floor, closed_hours),
+        Cmd::Set(choices) => set(&choices),
         Cmd::Logs {
             lines,
             follow,
@@ -217,6 +276,13 @@ fn phase_text(s: &Status) -> String {
     }
     let reason = s.reason.as_deref().unwrap_or("-");
     match s.phase.as_str() {
+        "holding" if s.grace_remaining_s.is_some() => format!(
+            "holding ({reason}): the power is gone, staying awake {} more",
+            files::human_secs(s.grace_remaining_s.unwrap_or(0))
+        ),
+        "holding" if !s.conditions.awake_closed => {
+            format!("holding ({reason}): the Mac stays awake until the lid closes")
+        }
         "holding" => format!("holding ({reason}): the Mac stays awake, even with the lid closed"),
         "grace" => format!(
             "grace: no reason to hold, staying awake {} more",
@@ -228,12 +294,12 @@ fn phase_text(s: &Status) -> String {
         }
         "battery-low" => format!(
             "battery below {}% while discharging: released so the Mac can sleep",
-            s.battery_floor
+            s.conditions.battery_floor
         ),
-        "thermal" => "severe thermal pressure with the lid closed: released".into(),
+        "thermal" => "too hot with the lid closed: released so the Mac can sleep".into(),
         "closed-limit" => format!(
             "awake on battery with the lid closed for {} h: released so the Mac can sleep",
-            s.closed_hours
+            s.conditions.closed_hours
         ),
         "off" => "off: sleep allowed".into(),
         "unknown-power" => "power source unreadable: changing nothing".into(),
@@ -241,60 +307,74 @@ fn phase_text(s: &Status) -> String {
     }
 }
 
-fn mode_text(mode: &str, until: Option<i64>) -> String {
-    let lasting = match mode {
-        "auto" => "automatic, while plugged in",
-        "on" => "always",
-        "off" => "off",
-        other => other,
+fn choice_text(c: &Conditions) -> String {
+    let otherwise = if c.on_power {
+        "while external power is connected"
+    } else {
+        "off"
     };
-    until.map_or_else(
-        || lasting.to_string(),
-        |t| format!("until {}, then {lasting}", files::local_time(t)),
-    )
+    let lid = if c.awake_closed {
+        ""
+    } else {
+        ", only with the lid open"
+    };
+    match (c.until, c.unlimited) {
+        (Some(t), _) => format!("until {}, then {otherwise}{lid}", files::local_time(t)),
+        (None, true) => format!("until turned off{lid}"),
+        (None, false) => format!("{otherwise}{lid}"),
+    }
+}
+
+fn limits_text(c: &Conditions) -> String {
+    let closed = match c.closed_hours {
+        0 => "no time limit".into(),
+        h => format!("{h} h closed on battery"),
+    };
+    format!("below {}% battery, {closed}", c.battery_floor)
+}
+
+fn heat_name(pressure: u64) -> &'static str {
+    match pressure {
+        0 => "normal",
+        1 => "warm",
+        2 => "hot",
+        3 | 4 => "too hot",
+        _ => "unknown",
+    }
+}
+
+fn heat_text(c: &Conditions) -> String {
+    let sooner = if c.heat_stop > 1 {
+        ", or one level sooner on battery"
+    } else {
+        ""
+    };
+    format!("sleeps once {}{sooner}", heat_name(c.heat_stop.into()))
+}
+
+fn lock_text(c: &Conditions) -> &'static str {
+    if c.lock_on_open {
+        "locks the screen"
+    } else {
+        "leaves the screen as it is"
+    }
 }
 
 // ---------- set ----------
 
-fn set(
-    mode: Option<Mode>,
-    timer: Option<&str>,
-    floor: Option<u8>,
-    closed_hours: Option<u8>,
-) -> i32 {
+fn set(choices: &Choices) -> i32 {
     let now = files::now_s();
-    let until = match timer {
-        None => None,
-        Some("off") => Some(None),
-        Some(text) => {
-            let Some(s) = files::parse_duration(text).filter(|s| (60..=TIMER_MAX_S).contains(s))
-            else {
-                eprintln!("lidward: --timer takes 1m to 24h, or off");
-                return EXIT_USAGE;
-            };
-            Some(Some(now + s))
-        }
-    };
     let change = || -> io::Result<Conditions> {
         let _lock = files::control_lock()?;
-        // Start over from the defaults if the previous file is unreadable.
-        let mut c = Conditions::load().unwrap_or_default();
-        // The latest choice wins, so a new mode also ends a running timer.
-        c.until = until.unwrap_or(if mode.is_some() { None } else { c.timer(now) });
-        c.mode = mode.unwrap_or(c.mode);
-        c.battery_floor = floor.unwrap_or(c.battery_floor);
-        c.closed_hours = closed_hours.unwrap_or(c.closed_hours);
+        // Start over from the safe choices if the previous file is unreadable.
+        let previous = Conditions::load().unwrap_or_else(|_| Conditions::unreadable());
+        let c = choices.apply(previous, now);
         c.save()?;
         Ok(c)
     };
     match change() {
         Ok(c) => {
-            println!(
-                "Stay awake: {}. Pause below {}% battery, or after {} h closed on battery.",
-                mode_text(c.mode.label(), c.timer(now)),
-                c.battery_floor,
-                c.closed_hours
-            );
+            println!("Stay awake: {}. Stop {}.", choice_text(&c), limits_text(&c));
             0
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
@@ -348,7 +428,7 @@ fn status(json: bool) -> i32 {
             if s.dry_run { " [dry-run]" } else { "" }
         );
         println!("  state          {}", phase_text(s));
-        println!("  mode           {}", mode_text(&s.mode, s.mode_until));
+        println!("  stay awake     {}", choice_text(&s.conditions));
         let battery = s.battery_percent.map_or_default(|b| {
             format!(
                 " (battery {b}%{})",
@@ -372,7 +452,7 @@ fn status(json: bool) -> i32 {
             }
         );
         println!(
-            "  display        {} (policy {})",
+            "  display        {}",
             if s.display_held && s.display_requested == Some(false) {
                 "release pending"
             } else if s.display_held {
@@ -381,21 +461,13 @@ fn status(json: bool) -> i32 {
                 "requested but not held"
             } else {
                 "not held"
-            },
-            s.display_hold
+            }
         );
-        println!(
-            "  safety         battery floor {}% while discharging, {} h closed on battery",
-            s.battery_floor, s.closed_hours
-        );
+        println!("  stops          {}", limits_text(&s.conditions));
+        println!("  when opened    {}", lock_text(&s.conditions));
+        println!("  when closed    {}", heat_text(&s.conditions));
         if let Some(t) = s.thermal_pressure {
-            let name = ["nominal", "moderate", "heavy", "trapping", "sleeping"]
-                .get(usize::try_from(t).unwrap_or(usize::MAX))
-                .copied()
-                .unwrap_or("unknown");
-            println!(
-                "  thermal        {name} ({t}; stops at 3 or higher for 60 s with the lid closed, 2 on battery)"
-            );
+            println!("  thermal        {} ({t})", heat_name(t));
         }
         if let Some(e) = &s.settings_error {
             println!("  CONTROL        rejected: {e}");
@@ -573,6 +645,18 @@ fn stable_for_handoff(thermal: Option<u64>, percent: Option<u8>) -> bool {
         && percent.is_some_and(|p| (crate::state::BATTERY_FLOOR..=100).contains(&p))
 }
 
+/// The display assertion is held, unless the user lets the display sleep.
+fn display_as_wanted(s: &Status) -> bool {
+    s.display_held || s.display_requested == Some(false)
+}
+
+/// Every version before 0.9 stayed awake on power without being asked, also
+/// without a file. Later ones wait for the user.
+fn was_automatic(version: &str) -> bool {
+    let mut parts = version.split('.').map(|p| p.parse::<u32>().ok());
+    matches!((parts.next(), parts.next()), (Some(Some(0)), Some(Some(minor))) if minor < 9)
+}
+
 fn can_replace_service(
     power: Power,
     lid: Option<bool>,
@@ -588,7 +672,7 @@ fn can_replace_service(
                     && !s.discharging
                     && stable_for_handoff(s.thermal_pressure, s.battery_percent)
                     && s.settings_error.is_none()
-                    && s.display_held
+                    && display_as_wanted(s)
                     && confirmed_hold(s, actual)
             }),
             None => false,
@@ -660,7 +744,18 @@ fn install_files() -> io::Result<Status> {
     prepare_dir(&files::support_dir(), 0)?;
     prepare_dir(&files::log_dir(), 0)?;
     prepare_dir(&files::control_dir(), ADMIN_GID)?;
-    fs::set_permissions(files::control_dir(), fs::Permissions::from_mode(0o775))?;
+    fs::set_permissions(files::control_dir(), fs::Permissions::from_mode(0o770))?;
+    let missing = fs::symlink_metadata(files::conditions_path())
+        .is_err_and(|e| e.kind() == io::ErrorKind::NotFound);
+    if missing && files::load_runstate()?.is_some_and(|r| was_automatic(&r.version)) {
+        // Also readable for the old service, in case it has to come back.
+        files::write_atomic(
+            &files::conditions_path(),
+            PLUGGED_IN.as_bytes(),
+            0o644,
+            true,
+        )?;
+    }
 
     let files = [
         (bin, exe, 0o755),
@@ -799,7 +894,7 @@ fn new_daemon(s: &Status, previous_pid: Option<u32>, since: i64, version: Option
         && version.is_none_or(|v| s.version == v)
         && (s.lid_closed != Some(true)
             || s.phase != "holding"
-            || (s.sleep_disabled == Some(true) && s.display_held))
+            || (s.sleep_disabled == Some(true) && display_as_wanted(s)))
 }
 
 fn uninstall_release(
@@ -1260,27 +1355,101 @@ mod tests {
     fn set_accepts_only_known_conditions_within_limits() {
         let parse = |args: &[&str]| Cli::try_parse_from([&["lidward", "set"], args].concat());
         for ok in [
-            &["--mode", "off"][..],
-            &["--mode", "on", "--timer", "90m", "--floor", "10"],
-            &["--timer", "off", "--floor", "50", "--closed-hours", "12"],
+            &["--on-power", "off"][..],
+            &["--on-power", "on", "--for", "90m", "--floor", "10"],
+            &["--for", "off", "--floor", "50", "--closed-hours", "12"],
+            &["--for", "forever", "--closed-hours", "0"],
+            &["--awake-closed", "off"],
+            &["--lock-on-open", "off", "--heat-stop", "1"],
+            &["--heat-stop", "3", "--display", "off"],
         ] {
             assert!(parse(ok).is_ok(), "{ok:?}");
         }
         for bad in [
             &[][..],
             &["power=on"],
-            &["--mode", "maybe"],
-            &["--power", "on"],
-            &["--task", "on"],
+            &["--on-power", "maybe"],
+            &["--auto", "on"],
+            &["--mode", "on"],
+            &["--for", "10s"],
+            &["--for", "25h"],
+            &["--for", "0"],
+            &["--for", "-5m"],
+            &["--for", "soon"],
+            &["--awake-closed", "maybe"],
+            &["--others", "on"],
+            &["--linger", "20s"],
+            &["--heat-stop", "0"],
+            &["--heat-stop", "4"],
             &["--floor", "9"],
             &["--floor", "51"],
-            &["--closed-hours", "0"],
             &["--closed-hours", "13"],
+            &["--lock-on-open", "maybe"],
         ] {
             assert!(parse(bad).is_err(), "{bad:?}");
         }
-        for bad in ["10s", "25h", "0", "-5m", "soon"] {
-            assert_eq!(set(None, Some(bad), None, None), EXIT_USAGE, "{bad}");
+    }
+
+    #[test]
+    fn a_choice_changes_only_what_it_names() {
+        let start = Conditions {
+            until: Some(500),
+            ..Conditions::plugged_in()
+        };
+        let choose = |c: Conditions, args: &[&str]| {
+            let args = [&["lidward", "set"], args].concat();
+            let Cmd::Set(choices) = Cli::parse_from(args).command else {
+                panic!("not a choice")
+            };
+            choices.apply(c, 100)
+        };
+        assert_eq!(choose(start, &["--floor", "30"]).until, Some(500));
+        assert_eq!(choose(start, &["--on-power", "off"]).until, Some(500));
+        let forever = choose(start, &["--for", "forever"]);
+        assert!(forever.unlimited && forever.on_power && forever.until.is_none());
+        let hour = choose(forever, &["--for", "1h"]);
+        assert_eq!((hour.until, hour.unlimited), (Some(3_700), false));
+        // Off lets the Mac sleep now. Any later choice counts again.
+        let off = choose(hour, &["--for", "off"]);
+        let expected = Conditions {
+            off_at: Some(100),
+            ..Conditions::plugged_in()
+        };
+        assert_eq!(off, expected);
+        assert_eq!(choose(off, &["--floor", "30"]).off_at, Some(100));
+        assert_eq!(choose(off, &["--on-power", "off"]).off_at, Some(100));
+        for again in [
+            &["--on-power", "on"][..],
+            &["--for", "1h"],
+            &["--for", "forever"],
+            &["--for", "off", "--on-power", "on"],
+        ] {
+            assert_eq!(choose(off, again).off_at, None, "{again:?}");
+        }
+        let old = Conditions {
+            until: Some(99),
+            ..start
+        };
+        assert_eq!(choose(old, &["--floor", "30"]).until, None);
+        // What the app sends survives the file.
+        let c = choose(start, &["--awake-closed", "off", "--heat-stop", "2"]);
+        let text = serde_json::to_string(&c).unwrap();
+        assert_eq!(Conditions::parse(&text).unwrap(), c);
+        assert_eq!((c.awake_closed, c.heat_stop), (false, 2));
+    }
+
+    #[test]
+    fn only_an_old_version_counts_as_automatic() {
+        for (version, automatic) in [
+            ("0.5.5", true),
+            ("0.8.0", true),
+            ("0.9.0", false),
+            ("0.10.0", false),
+            ("1.0.0", false),
+            ("", false),
+            ("x.1", false),
+        ] {
+            assert_eq!(was_automatic(version), automatic, "{version}");
         }
     }
 
@@ -1375,6 +1544,8 @@ mod tests {
         s.discharging = false;
         s.display_held = false;
         assert!(!ready(&s));
+        s.display_requested = Some(false);
+        assert!(ready(&s), "the user lets the display sleep");
         s.display_held = true;
         s.owned = false;
         assert!(!ready(&s));
@@ -1667,9 +1838,7 @@ mod tests {
                 let s = Status {
                     phase: phase.into(),
                     reason: Some("ac".into()),
-                    grace_remaining_s: Some(95),
-                    battery_floor: 20,
-                    closed_hours: 4,
+                    grace_remaining_s: (phase == "grace").then_some(95),
                     battery_percent: Some(12),
                     sleep_disabled: actual,
                     ..Status::default()
@@ -1683,8 +1852,43 @@ mod tests {
             ..Status::default()
         };
         let _ = writeln!(out, "battery-low, no reading: {}", phase_text(&unreadable));
-        for mode in ["auto", "on", "off"] {
-            let _ = writeln!(out, "mode {mode}: {}", mode_text(mode, None));
+        let lingering = Status {
+            phase: "holding".into(),
+            reason: Some("ac".into()),
+            grace_remaining_s: Some(12),
+            sleep_disabled: Some(true),
+            ..Status::default()
+        };
+        let _ = writeln!(out, "lingering: {}", phase_text(&lingering));
+        let plugged = Conditions::plugged_in();
+        for c in [
+            Conditions::default(),
+            plugged,
+            Conditions {
+                unlimited: true,
+                closed_hours: 0,
+                ..plugged
+            },
+            Conditions {
+                awake_closed: false,
+                heat_stop: 2,
+                lock_on_open: true,
+                ..plugged
+            },
+            Conditions {
+                on_power: false,
+                heat_stop: 1,
+                ..plugged
+            },
+        ] {
+            let _ = writeln!(
+                out,
+                "chosen: {} | stops {} | opened {} | {}",
+                choice_text(&c),
+                limits_text(&c),
+                lock_text(&c),
+                heat_text(&c)
+            );
         }
         insta::assert_snapshot!(out);
     }

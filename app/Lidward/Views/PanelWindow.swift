@@ -56,7 +56,7 @@ final class PanelWindow: NSPanel {
         if Shortcut.quit.matches(event) {
             model.perform(.quit)
         } else if Shortcut.settings.matches(event) {
-            model.perform(.settings)
+            model.perform(.settings(nil))
         } else {
             return super.performKeyEquivalent(with: event)
         }

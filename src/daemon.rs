@@ -1,7 +1,7 @@
 //! The `LaunchDaemon` loop: read the machine, decide (state.rs), act, report,
 //! and log enough context to reconstruct any incident later.
 
-use crate::conditions::Conditions;
+use crate::conditions::{Conditions, Heat, Reason};
 use crate::files::{self, Owner, Protection, RunState, Status};
 use crate::logging::{self, Limits, Throttle};
 use crate::macos::{self, DisplayAssertion, Readings};
@@ -15,17 +15,15 @@ use tracing::{error, info, warn};
 
 const TICK_MS: u64 = 1_000;
 const VERIFY_WRITE_MS: u64 = 50;
+/// How often to look for an opening lid while the screen must lock then.
+const LID_WATCH_MS: u64 = 200;
 const STATUS_REFRESH_MS: u64 = 10_000;
 const RECENT_EVENTS: usize = 20;
 const SNAPSHOT_MS: u64 = 15 * 60_000;
 const WATCHDOG_STALL_MS: u64 = 30_000;
-/// Thermal pressure "trapping" or worse, for a full minute. Level 2 ("heavy")
-/// shows up under ordinary load (`ProcessInfo` reports it as `fair`), so it is
-/// only logged; 3 means the system is throttling hard.
+/// Thermal pressure "trapping" or worse: the system is throttling hard. Level
+/// 2 ("heavy") shows up under ordinary load (`ProcessInfo` reports `fair`).
 pub const HOT_LEVEL: u64 = 3;
-/// A closed Mac on battery may be in a bag, where heat has nowhere to go.
-const HOT_LEVEL_BATTERY: u64 = 2;
-const HOT_SUSTAIN_MS: u64 = 60_000;
 /// Losing this much of the closed-lid total in a crash is acceptable.
 const CLOSED_CHECKPOINT_MS: u64 = 60_000;
 const RECOVERY_MS: u64 = 5 * TICK_MS;
@@ -35,6 +33,8 @@ const DISCHARGE_MA: i64 = -150;
 const DISCHARGE_SUSTAIN_MS: u64 = 30_000;
 /// Report sleeps and wall-clock steps larger than this.
 const GAP_REPORT_MS: u64 = 5_000;
+/// How long the last readable choice stands in for a file that can't be read.
+const UNREADABLE_MS: u64 = 3_000;
 /// How long a sleep request waits for a just-cleared `SleepDisabled` to
 /// reach the kernel.
 const SLEEP_ALLOWED_WAIT: Duration = Duration::from_secs(3);
@@ -160,9 +160,14 @@ impl Debounce {
     }
 }
 
+/// Heat ends a hold only once it has lasted this long.
+const HEAT_SUSTAIN_MS: u64 = 60_000;
+
+/// What this heat calls for, once it has lasted long enough.
 #[derive(Default)]
 struct Thermal {
     heat: Debounce,
+    notice: Debounce,
 }
 
 impl Thermal {
@@ -171,20 +176,26 @@ impl Thermal {
         power: Power,
         lid: Option<bool>,
         level: Option<u64>,
+        chosen: &Conditions,
         now: u64,
         slept: bool,
-    ) -> bool {
-        let limit = if power == Power::Battery {
-            HOT_LEVEL_BATTERY
-        } else {
-            HOT_LEVEL
-        };
-        let pressure = match lid {
-            Some(false) => Some(false),
-            Some(true) => level.map(|t| t >= limit),
+    ) -> Heat {
+        let wanted = match lid {
+            Some(false) => Some(Heat::None),
+            Some(true) => level.map(|t| chosen.heat(t, power)),
             None => None,
         };
-        self.heat.update(pressure, now, HOT_SUSTAIN_MS, slept)
+        let lasting = |signal: &mut Debounce, least: Heat| {
+            signal.update(wanted.map(|h| h >= least), now, HEAT_SUSTAIN_MS, slept)
+        };
+        let notice = lasting(&mut self.notice, Heat::Notify);
+        if lasting(&mut self.heat, Heat::Stop) {
+            Heat::Stop
+        } else if notice {
+            Heat::Notify
+        } else {
+            Heat::None
+        }
     }
 }
 
@@ -246,6 +257,17 @@ impl Protection {
         mem.low |= self.low;
         mem.hot |= self.hot;
         mem.closed_ms = mem.closed_ms.max(self.closed_ms);
+        mem.closed_awake |= self.closed_awake;
+        mem.power_muted |= self.power_muted;
+        // A change since then happened while nobody was looking.
+        mem.off_at = self.off_at.or(mem.off_at);
+        if let Some(reason) = self.held {
+            // Also so that the end of this hold lets a closed Mac sleep.
+            mem.holding = true;
+            mem.reason = Some(reason);
+            mem.linger_ms = self.linger_ms;
+            mem.linger_at = (self.linger_ms > 0).then_some(now);
+        }
         heat.heat
             .resume(mem.hot, if fresh { self.heat_ms } else { 0 }, up);
         drain
@@ -255,14 +277,17 @@ impl Protection {
 
     fn checkpoint(&mut self, next: Self, stopping: bool) -> bool {
         let pending = next.heat_ms != 0 || next.drain_ms != 0;
-        let closed = self.closed_ms == next.closed_ms
-            || (!stopping
-                && self.closed_ms != 0
-                && next.closed_ms != 0
-                && self.closed_ms.abs_diff(next.closed_ms) < CLOSED_CHECKPOINT_MS);
+        let close = |a: u64, b: u64| {
+            a == b || (!stopping && a != 0 && b != 0 && a.abs_diff(b) < CLOSED_CHECKPOINT_MS)
+        };
         if self.hot == next.hot
             && self.low == next.low
-            && closed
+            && self.closed_awake == next.closed_awake
+            && self.power_muted == next.power_muted
+            && self.off_at == next.off_at
+            && self.held == next.held
+            && close(self.closed_ms, next.closed_ms)
+            && close(self.linger_ms, next.linger_ms)
             && (self.heat_ms == 0) == (next.heat_ms == 0)
             && (self.drain_ms == 0) == (next.drain_ms == 0)
             && (next.drain_ms == 0 || self.drain_baseline == next.drain_baseline)
@@ -273,6 +298,24 @@ impl Protection {
         }
         *self = next;
         true
+    }
+}
+
+/// A read that fails once is no new choice. Letting go for a moment would put
+/// a closed Mac to sleep.
+#[derive(Default)]
+struct LastGood(Option<(Conditions, u64)>);
+
+impl LastGood {
+    fn or(&mut self, read: Result<Conditions, String>, now: u64) -> Result<Conditions, String> {
+        match (read, self.0) {
+            (Ok(c), _) => {
+                self.0 = Some((c, now));
+                Ok(c)
+            }
+            (Err(_), Some((c, at))) if now.saturating_sub(at) < UNREADABLE_MS => Ok(c),
+            (Err(e), _) => Err(e),
+        }
     }
 }
 
@@ -352,7 +395,24 @@ fn emit(lv: Lv, event: &str, msg: &str, c: &Ctx) {
 fn describe(event: &Event, wanted: &Conditions) -> (Lv, &'static str, String) {
     match event {
         Event::PowerChanged(p) => (Lv::Info, "power", format!("power: {}", p.label())),
-        Event::Holding(why) => (Lv::Info, "holding", format!("holding ({why}) requested")),
+        Event::Lingering => (
+            Lv::Info,
+            "linger",
+            format!(
+                "the power is gone: staying awake for up to {} more",
+                files::human_secs(state::LINGER_MS / 1000)
+            ),
+        ),
+        Event::LidOpened => (
+            Lv::Info,
+            "lid_opened",
+            "the lid opened on a Mac that stayed awake: locking the screen".into(),
+        ),
+        Event::Holding(why) => (
+            Lv::Info,
+            "holding",
+            format!("holding ({}) requested", why.label()),
+        ),
         Event::Conflict => (
             Lv::Warn,
             "conflict",
@@ -364,7 +424,11 @@ fn describe(event: &Event, wanted: &Conditions) -> (Lv, &'static str, String) {
             "SleepDisabled write limit reached; backing off. Run `lidward doctor`".into(),
         ),
         Event::Released => (Lv::Info, "released", "released SleepDisabled".into()),
-        Event::SleepRequested => (Lv::Info, "sleep", "lid is closed: asked macOS to sleep".into()),
+        Event::SleepRequested => (
+            Lv::Info,
+            "sleep",
+            "lid is closed: asked macOS to sleep".into(),
+        ),
         Event::SleepRetried(n) => (
             Lv::Warn,
             "sleep",
@@ -386,7 +450,10 @@ fn describe(event: &Event, wanted: &Conditions) -> (Lv, &'static str, String) {
         Event::ThermalStop => (
             Lv::Warn,
             "thermal",
-            "severe thermal pressure (throttling) for a minute with the lid closed: releasing so the Mac can sleep".into(),
+            format!(
+                "too hot for {} s with the lid closed: releasing so the Mac can sleep",
+                HEAT_SUSTAIN_MS / 1000
+            ),
         ),
         Event::ThermalCleared => (Lv::Info, "thermal", "thermal stop cleared".into()),
         Event::ClosedLimit => (
@@ -397,7 +464,11 @@ fn describe(event: &Event, wanted: &Conditions) -> (Lv, &'static str, String) {
                 wanted.closed_hours
             ),
         ),
-        Event::EndCancelled(why) => (Lv::Info, "end_cancelled", format!("release follow-up cancelled: {why}")),
+        Event::EndCancelled(why) => (
+            Lv::Info,
+            "end_cancelled",
+            format!("release follow-up cancelled: {why}"),
+        ),
     }
 }
 
@@ -549,7 +620,9 @@ pub fn run(dry_run: bool) -> i32 {
     let mut discharge = Drain::default();
     let mut heat = Thermal::default();
     let mut conditions: Result<Conditions, String> = Ok(Conditions::default());
+    let mut last_good = LastGood::default();
     let mut last_phase = Phase::UnknownPower;
+    let mut last_notice = false;
     let mut dry_display = false;
     // A dry run keeps its own SleepDisabled, so scenarios don't depend on
     // what the installed daemon holds.
@@ -588,27 +661,22 @@ pub fn run(dry_run: bool) -> i32 {
         prev_clocks = Some((now, up, wall));
 
         // ---- what the user asked for ----
-        let loaded = Conditions::load();
+        let loaded = last_good.or(Conditions::load(), now);
         if loaded != conditions {
             match &loaded {
-                Ok(c) => info!(
-                    event = "conditions",
-                    mode = c.mode.label(),
-                    until = c.until,
-                    battery_floor = c.battery_floor,
-                    closed_hours = c.closed_hours,
-                    "conditions changed"
-                ),
+                Ok(c) => info!(event = "conditions", chosen = ?c, "conditions changed"),
                 Err(e) => {
                     warn!(event = "settings_invalid", error = %e, "conditions unreadable; staying awake on external power only");
                 }
             }
-            conditions = loaded;
         }
-        // A file nobody can read must not extend a hold on battery.
-        let wanted = conditions.clone().unwrap_or_default();
+        conditions = loaded;
+        let wanted = conditions.clone().unwrap_or_else(|_| Conditions {
+            // Reading the file again later must not repeat an old request.
+            off_at: mem.off_at.filter(|t| *t != 0),
+            ..Conditions::unreadable()
+        });
         let floor = wanted.battery_floor;
-        let reasons = wanted.reasons(wall);
 
         // ---- read the machine ----
         let sim = if dry_run { Sim::read() } else { Sim::default() };
@@ -694,7 +762,9 @@ pub fn run(dry_run: bool) -> i32 {
         let pct = sim.battery.or(bat.percent);
         let discharging = discharging(&mut discharge, power, bat, floor, mem.low, up, slept);
         let thermal = sim.thermal.or_else(macos::thermal_pressure);
-        let hot = heat.update(power, lid, thermal, up, slept);
+        let heat_now = heat.update(power, lid, thermal, &wanted, up, slept);
+        let hot = heat_now == Heat::Stop;
+        let reasons = mem.mute(wanted.reasons(wall), power);
         let inputs = Inputs {
             now_ms: now,
             power,
@@ -708,6 +778,9 @@ pub fn run(dry_run: bool) -> i32 {
             battery_floor: floor,
             closed_hours: wanted.closed_hours,
             reasons,
+            awake_closed: wanted.awake_closed,
+            display: wanted.display,
+            lock_on_open: wanted.lock_on_open,
             hot,
             slept,
         };
@@ -728,6 +801,11 @@ pub fn run(dry_run: bool) -> i32 {
                     drain_baseline: discharge.baseline,
                     sampled_ms: now,
                     closed_ms: mem.closed_ms,
+                    closed_awake: mem.closed_awake,
+                    power_muted: mem.power_muted,
+                    off_at: mem.off_at,
+                    held: mem.reason.filter(|_| mem.holding),
+                    linger_ms: mem.linger_at.map_or(0, |_| mem.linger_ms.max(1)),
                 },
                 stopping,
             );
@@ -830,7 +908,7 @@ pub fn run(dry_run: bool) -> i32 {
             lid: yes_no(lid, "closed", "open"),
             sd: yes_no(sd, "1", "0"),
             pct: pct.map_or(-1, i64::from),
-            reason: held.unwrap_or("-"),
+            reason: held.map_or("-", Reason::label),
         };
         for event in &step.events {
             let (lv, name, msg) = describe(event, &wanted);
@@ -840,12 +918,28 @@ pub fn run(dry_run: bool) -> i32 {
                 recent.pop_front();
             }
         }
+        let heat_notice = heat_now == Heat::Notify && mem.holding;
+        if heat_notice != last_notice {
+            last_notice = heat_notice;
+            info!(
+                event = "heat",
+                notice = heat_notice,
+                thermal,
+                "{}",
+                if heat_notice {
+                    "getting hot with the lid closed"
+                } else {
+                    "the heat notice ended"
+                }
+            );
+        }
         let mut wrote_flag = false;
         let mut rejected = false;
         for action in &step.actions {
             let key = match action {
                 Action::SetSleepDisabled(_) => "pmset_disablesleep",
                 Action::SleepNow => "pmset_sleepnow",
+                Action::LockScreen => "pmset_displaysleepnow",
                 Action::PromoteWake => "caffeinate_promote",
             };
             if let Action::SetSleepDisabled(on) = action {
@@ -866,6 +960,9 @@ pub fn run(dry_run: bool) -> i32 {
                 if let Action::SetSleepDisabled(on) = action {
                     dry_sd = Some(*on);
                 }
+                if *action == Action::LockScreen {
+                    mem.lock_tries = 0;
+                }
                 info!(event = "action", action = key, detail = ?action, "[dry-run] would run");
                 continue;
             }
@@ -879,12 +976,16 @@ pub fn run(dry_run: bool) -> i32 {
             let result = match action {
                 Action::SetSleepDisabled(on) => macos::set_sleep_disabled(*on),
                 Action::SleepNow => macos::sleep_now(),
+                Action::LockScreen => macos::lock_screen(),
                 Action::PromoteWake => macos::promote_wake(state::PROMOTE_SECONDS),
             };
             match result {
                 // A command exit alone doesn't confirm the kernel value.
                 Ok(()) if matches!(action, Action::SetSleepDisabled(_)) => {}
                 Ok(()) => {
+                    if *action == Action::LockScreen {
+                        mem.lock_tries = 0;
+                    }
                     if let Some(n) = throttle.clear(key) {
                         info!(
                             event = "recovered",
@@ -898,13 +999,16 @@ pub fn run(dry_run: bool) -> i32 {
                     if *action == Action::PromoteWake {
                         mem.last_promotion_at = None;
                     }
+                    if *action == Action::LockScreen {
+                        mem.lock_tries -= 1;
+                    }
                     if let Action::SetSleepDisabled(on) = action {
                         // A timeout can still apply. Roll back only a failure
                         // to start or a rejected command with contrary readback.
                         rejected = match e {
                             macos::CmdError::Spawn { .. } => true,
                             macos::CmdError::Failed { .. } => macos::sleep_disabled() == Some(!on),
-                            macos::CmdError::Timeout { .. } => false,
+                            macos::CmdError::Timeout { .. } | macos::CmdError::NotLocked => false,
                         };
                     }
                     errors_total += 1;
@@ -1023,11 +1127,14 @@ pub fn run(dry_run: bool) -> i32 {
             pending_sleep_disabled: mem.pending,
             owned: mem.owned,
             phase: step.phase.label().into(),
-            reason: held.map(Into::into),
-            grace_seconds: Some(0),
-            grace_remaining_s: None,
-            mode: wanted.mode.label().into(),
-            mode_until: wanted.timer(wall),
+            reason: held.map(|r| r.label().into()),
+            grace_remaining_s: mem.linger_left(&inputs),
+            power_muted: mem.power_muted,
+            closed_min: mem.closed_ms / 60_000,
+            conditions: Conditions {
+                until: wanted.until.filter(|_| inputs.reasons.timer),
+                ..wanted
+            },
             display_requested: step.display_hold,
             display_held: if dry_run {
                 dry_display
@@ -1035,11 +1142,8 @@ pub fn run(dry_run: bool) -> i32 {
                 assertion.held()
             },
             thermal_pressure: thermal,
-            battery_floor: floor,
-            closed_hours: wanted.closed_hours,
+            heat_notice,
             readings,
-            display_hold: "always".into(),
-            end_action: "none".into(),
             settings_error: conditions.as_ref().err().cloned(),
             conflicts: mem.conflicts,
             last_conflict_at: mem.last_conflict_at.and(conflict_wall.map(|(_, w)| w)),
@@ -1084,10 +1188,19 @@ pub fn run(dry_run: bool) -> i32 {
 
         // A slow write can outlast the retry interval. Publish pending
         // state above even when every single tick has a write.
-        wake.wait(
-            if wrote_flag { VERIFY_WRITE_MS } else { TICK_MS },
-            &shutdown,
-        );
+        if wrote_flag {
+            wake.wait(VERIFY_WRITE_MS, &shutdown);
+        } else if lid == Some(true) && wanted.lock_on_open && sim.lid_closed.is_none() {
+            // Until the lock, the desktop is open to whoever opened the lid.
+            for _ in 0..TICK_MS / LID_WATCH_MS {
+                wake.wait(LID_WATCH_MS, &shutdown);
+                if shutdown.load(Ordering::Relaxed) || macos::lid_closed() == Some(false) {
+                    break;
+                }
+            }
+        } else {
+            wake.wait(TICK_MS, &shutdown);
+        }
     }
     0
 }
@@ -1119,7 +1232,9 @@ struct GuardState {
 /// back, the guard releases the flag within a minute.
 fn releases_on_stop(mem: &Memory, i: &Inputs, last: Phase) -> bool {
     mem.owned
-        && ((i.power == Power::Battery && i.reasons.on(i.power).is_none())
+        && ((i.power == Power::Battery
+            && i.reasons.on(i.power).is_none()
+            && mem.linger_left(i).is_none())
             || i.hot
             || mem.battery_stop(i)
             || matches!(
@@ -1230,7 +1345,9 @@ pub fn guard() -> i32 {
         );
         Owner::default()
     });
-    let floor = Conditions::load().unwrap_or_default().battery_floor;
+    let floor = Conditions::load()
+        .unwrap_or_else(|_| Conditions::unreadable())
+        .battery_floor;
     let mut fields = Map::new();
     fields.insert("power".into(), Value::String(power.label().into()));
     fields.insert("sd".into(), Value::String(yes_no(sd, "1", "0").into()));
@@ -1297,13 +1414,53 @@ pub fn guard() -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::conditions::{Mode, Reasons};
+    use crate::conditions::Reasons;
 
     const FLOOR: u8 = state::BATTERY_FLOOR;
-    const PLUGGED_IN: Reasons = Reasons {
-        mode: Mode::Auto,
-        timer: false,
-    };
+
+    impl Thermal {
+        fn stops(
+            &mut self,
+            power: Power,
+            lid: Option<bool>,
+            level: Option<u64>,
+            now: u64,
+            slept: bool,
+        ) -> bool {
+            let c = Conditions::default();
+            self.update(power, lid, level, &c, now, slept) == Heat::Stop
+        }
+    }
+
+    #[test]
+    fn a_notice_comes_first_and_a_stop_takes_as_long_again() {
+        let c = Conditions {
+            heat_stop: 2,
+            ..Conditions::default()
+        };
+        let mut t = Thermal::default();
+        let mut at = |lid, level, sec: u64| t.update(Power::Ac, lid, level, &c, sec * 1000, false);
+        let closed = Some(true);
+        for sec in 0..=70 {
+            let expected = if sec < 60 { Heat::None } else { Heat::Notify };
+            assert_eq!(at(closed, Some(1), sec), expected, "{sec}");
+        }
+        assert_eq!(at(closed, Some(2), 71), Heat::Notify);
+        assert_eq!(at(closed, Some(2), 130), Heat::Notify);
+        assert_eq!(at(closed, Some(2), 131), Heat::Stop);
+        // One missing reading changes nothing. Cooling down needs a moment.
+        assert_eq!(at(closed, None, 132), Heat::Stop);
+        assert_eq!(at(closed, Some(0), 133), Heat::Stop);
+        assert_eq!(at(closed, Some(0), 138), Heat::None);
+        // With the lid open macOS looks after the heat itself.
+        for sec in 139..=210 {
+            assert_eq!(at(Some(false), Some(3), sec), Heat::None);
+        }
+    }
+
+    fn plugged_in() -> Reasons {
+        Conditions::plugged_in().reasons(0)
+    }
 
     #[test]
     fn guard_backoff_cannot_stall_after_a_clock_reset() {
@@ -1332,9 +1489,12 @@ mod tests {
             },
             battery_floor: FLOOR,
             closed_hours: state::CLOSED_HOURS,
+            awake_closed: true,
+            display: true,
+            lock_on_open: true,
             reasons: Reasons {
-                mode: Mode::On,
-                timer: false,
+                unlimited: true,
+                ..Reasons::default()
             },
             hot: false,
             slept: false,
@@ -1350,10 +1510,10 @@ mod tests {
             },
             Phase::Holding
         ));
-        // Unplugged in this very tick, with only the automatic choice.
+        // Unplugged in this very tick, turned on by that power alone.
         assert!(releases(
             &Inputs {
-                reasons: PLUGGED_IN,
+                reasons: plugged_in(),
                 ..i
             },
             Phase::Holding
@@ -1372,7 +1532,10 @@ mod tests {
             battery: Battery::default(),
             battery_floor: FLOOR,
             closed_hours: state::CLOSED_HOURS,
-            reasons: PLUGGED_IN,
+            awake_closed: true,
+            display: true,
+            lock_on_open: true,
+            reasons: plugged_in(),
             hot: false,
             slept: false,
         };
@@ -1390,11 +1553,13 @@ mod tests {
         sync_owner(&mut owner, &mut mem, &mut s, 13, |_| Ok(())).unwrap();
         assert!(owner.owned && mem.owned);
         assert_eq!(s.actions, [Action::SetSleepDisabled(true)]);
-        i.power = Power::Battery;
+        i.reasons = Reasons::default();
+        i.lid_closed = Some(false);
         i.sleep_disabled = Some(true);
         let mut s = state::step(&mut mem, &i);
         assert!(sync_owner(&mut owner, &mut mem, &mut s, 14, fail).is_err());
-        assert_eq!(s.actions, [Action::SetSleepDisabled(false)]);
+        let both = [Action::LockScreen, Action::SetSleepDisabled(false)];
+        assert_eq!(s.actions, both);
         assert!(mem.owned && owner.owned);
         mem.flag_rejected(None, Some(true));
         assert_eq!(mem.pending, None);
@@ -1404,7 +1569,7 @@ mod tests {
 
     #[test]
     fn protection_needs_continuous_entry_and_confirmed_recovery_even_after_wake() {
-        for limit in [HOT_SUSTAIN_MS, DISCHARGE_SUSTAIN_MS] {
+        for limit in [HEAT_SUSTAIN_MS, DISCHARGE_SUSTAIN_MS] {
             let mut d = Debounce::default();
             assert!(!d.update(Some(true), 0, limit, false));
             assert!(!d.update(Some(true), limit - 1, limit, false));
@@ -1436,7 +1601,7 @@ mod tests {
                     (Some(true), Some(4))
                 };
                 assert_eq!(
-                    t.update(Power::Ac, closed, pressure, sec * TICK_MS, false),
+                    t.stops(Power::Ac, closed, pressure, sec * TICK_MS, false),
                     sec >= 60 + gap
                 );
             }
@@ -1533,7 +1698,7 @@ mod tests {
                 fresh
             );
             assert_eq!(
-                h.update(Power::Ac, Some(true), Some(3), now + 12_000, false),
+                h.stops(Power::Ac, Some(true), Some(3), now + 12_000, false),
                 fresh
             );
         }
@@ -1580,16 +1745,16 @@ mod tests {
         for sec in 0..=600 {
             let level = (sec % 60 != 59).then_some(HOT_LEVEL);
             assert_eq!(
-                t.update(Power::Ac, closed, level, sec * 1000, false),
+                t.stops(Power::Ac, closed, level, sec * 1000, false),
                 sec >= 61
             );
         }
-        assert!(t.update(Power::Ac, Some(false), Some(3), 601_000, false));
-        assert!(t.update(Power::Ac, closed, Some(3), 602_000, false));
-        assert!(t.update(Power::Ac, closed, Some(0), 603_000, false));
-        assert!(t.update(Power::Ac, closed, None, 604_000, false));
-        assert!(t.update(Power::Ac, closed, Some(0), 606_000, false));
-        assert!(!t.update(Power::Ac, closed, Some(0), 611_000, false));
+        assert!(t.stops(Power::Ac, Some(false), Some(3), 601_000, false));
+        assert!(t.stops(Power::Ac, closed, Some(3), 602_000, false));
+        assert!(t.stops(Power::Ac, closed, Some(0), 603_000, false));
+        assert!(t.stops(Power::Ac, closed, None, 604_000, false));
+        assert!(t.stops(Power::Ac, closed, Some(0), 606_000, false));
+        assert!(!t.stops(Power::Ac, closed, Some(0), 611_000, false));
 
         for (lid, level, slept, resumed) in [
             (closed, None, false, 65_000),
@@ -1598,11 +1763,11 @@ mod tests {
             (closed, None, true, 60_000),
         ] {
             let mut t = Thermal::default();
-            assert!(!t.update(Power::Ac, closed, Some(3), 0, false));
-            assert!(!t.update(Power::Ac, lid, level, 59_000, slept));
-            assert!(!t.update(Power::Ac, closed, Some(3), resumed, false));
-            assert!(!t.update(Power::Ac, closed, Some(3), resumed + 59_999, false));
-            assert!(t.update(Power::Ac, closed, Some(3), resumed + 60_000, false));
+            assert!(!t.stops(Power::Ac, closed, Some(3), 0, false));
+            assert!(!t.stops(Power::Ac, lid, level, 59_000, slept));
+            assert!(!t.stops(Power::Ac, closed, Some(3), resumed, false));
+            assert!(!t.stops(Power::Ac, closed, Some(3), resumed + 59_999, false));
+            assert!(t.stops(Power::Ac, closed, Some(3), resumed + 60_000, false));
         }
     }
 
@@ -1628,7 +1793,10 @@ mod tests {
                 },
                 battery_floor: FLOOR,
                 closed_hours: state::CLOSED_HOURS,
-                reasons: PLUGGED_IN,
+                awake_closed: true,
+                display: true,
+                lock_on_open: true,
+                reasons: plugged_in(),
                 hot: false,
                 slept,
             };
@@ -1729,7 +1897,7 @@ mod tests {
     fn every_event_has_a_description() {
         let events = [
             Event::PowerChanged(Power::Ac),
-            Event::Holding("timer"),
+            Event::Holding(Reason::Timer),
             Event::Conflict,
             Event::RateLimited,
             Event::Released,
@@ -1765,7 +1933,7 @@ mod tests {
             let mut t = Thermal::default();
             let mut hot = false;
             for sec in 0..=60 {
-                hot = t.update(power, Some(lid), Some(level), sec * TICK_MS, false);
+                hot = t.stops(power, Some(lid), Some(level), sec * TICK_MS, false);
             }
             assert_eq!(hot, stops, "{power:?} {lid} {level}");
         }
@@ -1790,7 +1958,115 @@ mod tests {
             0,
             0,
         );
-        assert_eq!(mem.closed_ms, 601_500);
+        assert_eq!((mem.closed_ms, mem.closed_awake), (601_500, false));
         assert!(saved.checkpoint(at(0), false));
+    }
+
+    #[test]
+    fn a_wait_goes_on_after_a_restart_and_ends_with_sleep() {
+        let reasons = plugged_in();
+        let mut i = Inputs {
+            now_ms: 1_000_000,
+            power: Power::Ac,
+            lid_closed: Some(true),
+            clamshell_sleeps: Some(true),
+            sleep_disabled: Some(true),
+            battery: Battery {
+                percent: Some(80),
+                discharging: false,
+            },
+            battery_floor: state::BATTERY_FLOOR,
+            closed_hours: state::CLOSED_HOURS,
+            awake_closed: true,
+            reasons,
+            display: true,
+            lock_on_open: false,
+            hot: false,
+            slept: false,
+        };
+        let mut saved = Protection::default();
+        let waiting = Protection {
+            held: Some(Reason::Ac),
+            linger_ms: 4_000,
+            ..Protection::default()
+        };
+        assert!(saved.checkpoint(waiting, false), "written at once");
+        let later = |linger_ms| Protection {
+            linger_ms,
+            ..waiting
+        };
+        assert!(!saved.checkpoint(later(5_000), false), "but not each time");
+        assert!(saved.checkpoint(later(6_000), true));
+        let mut mem = Memory {
+            owned: true,
+            ..Memory::default()
+        };
+        let (mut heat, mut drain) = (Thermal::default(), Drain::default());
+        saved.restore(&mut mem, &mut heat, &mut drain, i.now_ms, 0);
+        for power in [Power::Ac, Power::Battery] {
+            i.power = power;
+            assert!(!releases_on_stop(&mem, &i, Phase::Holding), "{power:?}");
+        }
+        i.now_ms += 1_000;
+        assert_eq!(state::step(&mut mem, &i).phase, Phase::Holding);
+        assert_eq!(mem.linger_left(&i), Some(13));
+        i.now_ms += 13_000;
+        state::step(&mut mem, &i);
+        i.now_ms += 1_000;
+        i.sleep_disabled = Some(false);
+        let s = state::step(&mut mem, &i);
+        assert_eq!(s.actions, [Action::SleepNow]);
+    }
+
+    #[test]
+    fn one_failed_read_is_no_new_choice() {
+        let chosen = Conditions {
+            unlimited: true,
+            ..Conditions::default()
+        };
+        let bad = || Err("bad".to_owned());
+        let mut last = LastGood::default();
+        assert_eq!(last.or(bad(), 0), bad(), "nothing to go back to");
+        assert_eq!(last.or(Ok(chosen), 10_000), Ok(chosen));
+        for (t, read) in [(1_000, Ok(chosen)), (2_999, Ok(chosen)), (3_000, bad())] {
+            assert_eq!(last.or(bad(), 10_000 + t), read, "{t}");
+        }
+        let off = Conditions::default();
+        assert_eq!(last.or(Ok(off), 20_000), Ok(off));
+        assert_eq!(last.or(bad(), 20_001), Ok(off));
+    }
+
+    #[test]
+    fn turning_it_off_during_a_restart_counts() {
+        for (seen, counts) in [(Some(0), false), (Some(7), true), (None, true)] {
+            let saved = Protection {
+                off_at: seen,
+                ..Protection::default()
+            };
+            let mut mem = Memory::default();
+            let (mut heat, mut drain) = (Thermal::default(), Drain::default());
+            saved.restore(&mut mem, &mut heat, &mut drain, 0, 0);
+            let off = Conditions {
+                off_at: Some(7),
+                ..Conditions::plugged_in()
+            };
+            assert_eq!(mem.mute(off.reasons(0), Power::Ac).on_power, counts);
+        }
+    }
+
+    #[test]
+    fn opening_the_lid_during_a_restart_still_locks() {
+        let mut saved = Protection::default();
+        let closed = Protection {
+            closed_awake: true,
+            power_muted: true,
+            ..Protection::default()
+        };
+        assert!(saved.checkpoint(closed, false), "written at once");
+        let mut mem = Memory::default();
+        let (mut heat, mut drain) = (Thermal::default(), Drain::default());
+        saved.restore(&mut mem, &mut heat, &mut drain, 0, 0);
+        assert!(mem.closed_awake && mem.power_muted);
+        assert!(saved.checkpoint(Protection::default(), false));
     }
 }

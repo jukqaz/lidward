@@ -24,7 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Opening the app again is the way in when the icon is hidden.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        perform(.settings)
+        perform(.settings(nil))
         return false
     }
 
@@ -64,7 +64,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item?.button?.image = MenuBarIcon.image(state.glyph)
         item?.length = state.timeLeft == nil ? NSStatusItem.squareLength : NSStatusItem.variableLength
         item?.button?.title = state.timeLeft ?? ""
-        item?.button?.toolTip = "\(state.status.title) · \(state.status.summary)"
         item?.button?.setAccessibilityLabel("Lidward, \(state.status.title)")
         if panel.isVisible { panel.place() }
     }
@@ -73,13 +72,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func perform(_ command: MenuCommand) {
         switch command {
-        case .mode, .timer: break
+        case .on, .off: break
         // The rest open a window of their own.
         default: panel.dismiss()
         }
         switch command {
-        case .settings: settings.present()
-        case .status: settings.present(.status)
+        case .settings(let pane): settings.present(pane)
         default: model.perform(command)
         }
     }

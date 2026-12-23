@@ -1,104 +1,120 @@
-//! When to stay awake: one lasting choice, and a timer that outranks it for a
-//! while. The app and `lidward set` write one small file; the daemon only
-//! reads it and never changes the choice. A missing file means automatic, and
-//! no value can turn off the battery, heat or closed-lid limits.
+//! What the user chose. The app and `lidward set` write one small file; the
+//! daemon only reads it. Nothing stays awake unless asked to, and no value
+//! can turn off the stop on overheating or an almost empty battery.
 
 use crate::files;
-use crate::state::{Power, BATTERY_FLOOR, CLOSED_HOURS};
+use crate::state::{Power, BATTERY_FLOOR, CLOSED_HOURS, LINGER_MS};
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use std::io;
 use std::ops::RangeInclusive;
 
 pub const FLOORS: RangeInclusive<u8> = 10..=50;
-pub const CLOSED_LIMITS: RangeInclusive<u8> = 1..=12;
+/// 0 is no limit.
+pub const CLOSED_LIMITS: RangeInclusive<u8> = 0..=12;
+/// Thermal pressure: warm, hot, overheating.
+pub const HEAT_STOPS: RangeInclusive<u8> = 1..=3;
 /// Also bounds a timer after the wall clock is set back.
 pub const TIMER_MAX_S: i64 = 24 * 3600;
 
-/// The lasting choice. Only the user changes it.
-#[derive(Serialize, Deserialize, clap::ValueEnum, Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum Mode {
-    /// Sleep as usual
-    Off,
-    /// Stay awake while external power is connected
-    #[default]
-    Auto,
-    /// Stay awake on battery too
-    On,
-}
+/// `Conditions::plugged_in` in the words that every version understands.
+pub const PLUGGED_IN: &str = r#"{"power":true}"#;
 
-impl Mode {
-    pub fn label(self) -> &'static str {
-        match self {
-            Mode::Off => "off",
-            Mode::Auto => "auto",
-            Mode::On => "on",
-        }
-    }
+/// What heat with the lid closed calls for. The power mode in System Settings
+/// is the user's and stays as it is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Heat {
+    #[default]
+    None,
+    /// The app shows a notification.
+    Notify,
+    /// Let the Mac sleep.
+    Stop,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(from = "Saved")]
+#[serde(default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each one is a switch in the settings"
+)]
 pub struct Conditions {
-    pub mode: Mode,
-    /// Stay awake until this wall-clock second, whatever the mode.
+    /// Stay awake until this wall-clock second.
     pub until: Option<i64>,
+    /// Stay awake until told otherwise.
+    pub unlimited: bool,
+    /// When the user last turned it off. Power that was connected then has to
+    /// come back before it counts again.
+    pub off_at: Option<i64>,
+    /// Turn on by itself while external power is connected.
+    pub on_power: bool,
+    /// Stay awake with the lid closed, too.
+    pub awake_closed: bool,
+    /// Keep the display on, too.
+    pub display: bool,
+    /// Lock the screen when the lid opens on a Mac that stayed awake.
+    pub lock_on_open: bool,
+    /// The thermal pressure that ends a hold with the lid closed.
+    pub heat_stop: u8,
     pub battery_floor: u8,
     /// How long a closed Mac may stay awake on battery.
     pub closed_hours: u8,
 }
 
-/// The file as written by this version or by 0.6, which had one switch for
-/// external power instead of a mode, and one for running tasks.
-#[derive(Deserialize)]
-#[serde(default, deny_unknown_fields)]
-struct Saved {
-    mode: Option<Mode>,
-    power: bool,
-    /// Accepted from 0.6 and ignored.
-    task: bool,
-    until: Option<i64>,
-    battery_floor: u8,
-    closed_hours: u8,
-}
-
-impl Default for Saved {
+/// Nothing is on until the user turns it on.
+impl Default for Conditions {
     fn default() -> Self {
-        Saved {
-            mode: None,
-            power: true,
-            task: false,
+        Conditions {
             until: None,
+            unlimited: false,
+            off_at: None,
+            on_power: false,
+            awake_closed: true,
+            display: true,
+            lock_on_open: false,
+            heat_stop: *HEAT_STOPS.end(),
             battery_floor: BATTERY_FLOOR,
             closed_hours: CLOSED_HOURS,
         }
     }
 }
 
-impl From<Saved> for Conditions {
-    fn from(s: Saved) -> Self {
-        let previous = if s.power { Mode::Auto } else { Mode::Off };
+impl Conditions {
+    /// What every version before 0.9 did without being asked.
+    pub fn plugged_in() -> Self {
         Conditions {
-            mode: s.mode.unwrap_or(previous),
-            until: s.until,
-            battery_floor: s.battery_floor,
-            closed_hours: s.closed_hours,
+            on_power: true,
+            ..Conditions::default()
         }
     }
-}
 
-impl Default for Conditions {
-    fn default() -> Self {
-        Saved::default().into()
+    /// In place of a file nobody can read: someone may depend on reaching a
+    /// closed Mac on power, but nothing extends a hold on battery and the
+    /// screen doesn't stay open.
+    pub fn unreadable() -> Self {
+        Conditions {
+            lock_on_open: true,
+            ..Conditions::plugged_in()
+        }
     }
-}
 
-impl Conditions {
     pub fn parse(text: &str) -> Result<Self, String> {
-        let c: Conditions = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        let mut fields: Map<String, Value> =
+            serde_json::from_str(text).map_err(|e| e.to_string())?;
+        if !fields.contains_key("on_power") {
+            upgrade(&mut fields)?;
+        }
+        let names: Vec<_> = fields.keys().cloned().collect();
+        let c: Conditions =
+            serde_json::from_value(Value::Object(fields)).map_err(|e| e.to_string())?;
+        let known = serde_json::to_value(c).map_err(|e| e.to_string())?;
+        if let Some(name) = names.iter().find(|n| known.get(n).is_none()) {
+            return Err(format!("unknown field {name}"));
+        }
         for (name, value, range) in [
             ("battery_floor", c.battery_floor, FLOORS),
             ("closed_hours", c.closed_hours, CLOSED_LIMITS),
+            ("heat_stop", c.heat_stop, HEAT_STOPS),
         ] {
             if !range.contains(&value) {
                 return Err(format!("{name} must be {range:?}"));
@@ -128,8 +144,71 @@ impl Conditions {
 
     pub fn reasons(&self, now_s: i64) -> Reasons {
         Reasons {
-            mode: self.mode,
+            until: self.until,
             timer: self.timer(now_s).is_some(),
+            unlimited: self.unlimited,
+            off_at: self.off_at,
+            on_power: self.on_power,
+            linger_ms: if self.on_power { LINGER_MS } else { 0 },
+        }
+    }
+
+    /// What this thermal pressure (0 to 4) calls for with the lid closed: a
+    /// notice one level before the stop. On battery, where the Mac may be in
+    /// a bag, both come one level sooner.
+    pub fn heat(&self, pressure: u64, power: Power) -> Heat {
+        let stop = u64::from(self.heat_stop);
+        let level = match pressure {
+            0 => return Heat::None,
+            p => p + u64::from(power == Power::Battery),
+        };
+        if level >= stop {
+            Heat::Stop
+        } else if level + 1 == stop {
+            Heat::Notify
+        } else {
+            Heat::None
+        }
+    }
+}
+
+/// Instead of the separate choices, 0.8 had one mode, and 0.6 a switch for
+/// external power and one for tasks.
+fn upgrade(fields: &mut Map<String, Value>) -> Result<(), String> {
+    fields.remove("task");
+    let power = match fields.remove("power") {
+        None | Some(Value::Bool(true)) => "auto",
+        Some(Value::Bool(false)) => "off",
+        Some(_) => return Err("power must be true or false".into()),
+    };
+    let mode = fields.remove("mode").unwrap_or_else(|| power.into());
+    let (on_power, unlimited) = match mode.as_str() {
+        Some("off") => (false, false),
+        Some("auto") => (true, false),
+        Some("on") => (false, true),
+        _ => return Err("mode must be off, auto or on".into()),
+    };
+    fields.insert("on_power".into(), on_power.into());
+    fields.entry("unlimited").or_insert(unlimited.into());
+    Ok(())
+}
+
+/// Why the Mac stays awake.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Reason {
+    Timer,
+    /// Without an end.
+    On,
+    Ac,
+}
+
+impl Reason {
+    pub fn label(self) -> &'static str {
+        match self {
+            Reason::Timer => "timer",
+            Reason::On => "on",
+            Reason::Ac => "ac",
         }
     }
 }
@@ -137,20 +216,29 @@ impl Conditions {
 /// What the user asked for, as of now.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Reasons {
-    pub mode: Mode,
+    pub until: Option<i64>,
+    /// That time is still to come.
     pub timer: bool,
+    pub unlimited: bool,
+    pub off_at: Option<i64>,
+    pub on_power: bool,
+    pub linger_ms: u64,
 }
 
 impl Reasons {
     /// Why to hold on this supply. Unknown power never starts or ends a hold.
-    pub fn on(self, power: Power) -> Option<&'static str> {
-        match (power, self.mode) {
-            (Power::Unknown, _) => None,
-            _ if self.timer => Some("timer"),
-            (_, Mode::On) => Some("on"),
-            (Power::Ac, Mode::Auto) => Some("ac"),
-            _ => None,
+    pub fn on(self, power: Power) -> Option<Reason> {
+        match power {
+            Power::Unknown => None,
+            _ if self.timer => Some(Reason::Timer),
+            _ if self.unlimited => Some(Reason::On),
+            _ => (power == Power::Ac && self.on_power).then_some(Reason::Ac),
         }
+    }
+
+    /// Turned on by hand: it holds on any supply, even an unknown one.
+    pub fn by_hand(self) -> bool {
+        self.timer || self.unlimited
     }
 }
 
@@ -160,35 +248,62 @@ mod tests {
     use proptest::prelude::*;
 
     #[test]
-    fn defaults_match_the_service_without_a_file() {
-        let c = Conditions::parse("{}").unwrap();
-        assert_eq!(c, Conditions::default());
-        assert_eq!((c.mode, c.until), (Mode::Auto, None));
-        assert_eq!((c.battery_floor, c.closed_hours), (20, 4));
+    fn a_new_install_does_nothing_until_asked() {
+        let c = Conditions::default();
+        for power in [Power::Ac, Power::Battery, Power::Unknown] {
+            assert_eq!(c.reasons(0).on(power), None);
+        }
+        assert!(!c.lock_on_open && c.awake_closed && c.heat_stop == 3);
+        assert_eq!(Conditions::parse(PLUGGED_IN), Ok(Conditions::plugged_in()));
+        assert_eq!(
+            Conditions::plugged_in().reasons(0).on(Power::Ac),
+            Some(Reason::Ac)
+        );
     }
 
     #[test]
-    fn a_file_from_the_previous_version_keeps_the_choice() {
-        for (old, mode) in [
+    fn a_file_from_an_earlier_version_keeps_the_choice() {
+        for (old, on_power, unlimited) in [
             (
-                r#"{"power":true,"task":false,"until":null,"battery_floor":30}"#,
-                Mode::Auto,
+                r#"{"mode":"auto","until":null,"battery_floor":30}"#,
+                true,
+                false,
             ),
             (
-                r#"{"power":false,"task":true,"until":null,"battery_floor":30}"#,
-                Mode::Off,
+                r#"{"mode":"off","battery_floor":30,"closed_hours":4}"#,
+                false,
+                false,
             ),
-            (r#"{"power":false,"battery_floor":30}"#, Mode::Off),
             (
                 r#"{"mode":"on","power":false,"battery_floor":30}"#,
-                Mode::On,
+                false,
+                true,
             ),
+            (
+                r#"{"power":true,"task":false,"battery_floor":30}"#,
+                true,
+                false,
+            ),
+            (
+                r#"{"power":false,"task":true,"battery_floor":30}"#,
+                false,
+                false,
+            ),
+            (r#"{"battery_floor":30}"#, true, false),
         ] {
             let c = Conditions::parse(old).unwrap();
-            assert_eq!((c.mode, c.battery_floor), (mode, 30), "{old}");
-            assert_eq!(c.closed_hours, CLOSED_HOURS);
+            assert_eq!((c.on_power, c.unlimited), (on_power, unlimited), "{old}");
+            let rest = Conditions {
+                on_power,
+                unlimited,
+                battery_floor: 30,
+                ..Conditions::default()
+            };
+            assert_eq!(c, rest, "nothing else turns on by itself");
             let saved = serde_json::to_string(&c).unwrap();
-            assert!(!saved.contains("power") && !saved.contains("task"));
+            for old in ["\"mode\"", "\"power\"", "\"task\""] {
+                assert!(!saved.contains(old), "{saved}");
+            }
             assert_eq!(Conditions::parse(&saved).unwrap(), c);
         }
     }
@@ -201,13 +316,18 @@ mod tests {
             r#"{"battery_floor":9}"#,
             r#"{"battery_floor":51}"#,
             r#"{"battery_floor":null}"#,
-            r#"{"closed_hours":0}"#,
             r#"{"closed_hours":13}"#,
+            r#"{"closed_hours":-1}"#,
+            r#"{"heat_stop":0}"#,
+            r#"{"heat_stop":4}"#,
             r#"{"until":"tomorrow"}"#,
+            r#"{"on_power":1}"#,
             r#"{"power":1}"#,
             r#"{"mode":"always"}"#,
             r#"{"mode":"On"}"#,
             r#"{"always":true}"#,
+            r#"{"on_power":true,"auto":true}"#,
+            r#"{"on_power":true,"mode":"on"}"#,
         ] {
             assert!(Conditions::parse(bad).is_err(), "{bad}");
         }
@@ -232,20 +352,27 @@ mod tests {
     }
 
     #[test]
-    fn a_timer_outranks_the_mode_and_then_gives_way_to_it() {
-        for (mode, ac, battery) in [
-            (Mode::Off, None, None),
-            (Mode::Auto, Some("ac"), None),
-            (Mode::On, Some("on"), Some("on")),
+    fn a_chosen_time_outranks_power_and_then_gives_way_to_it() {
+        let plugged = Conditions::plugged_in();
+        for (c, ac, battery) in [
+            (Conditions::default(), None, None),
+            (plugged, Some(Reason::Ac), None),
+            (
+                Conditions {
+                    unlimited: true,
+                    ..plugged
+                },
+                Some(Reason::On),
+                Some(Reason::On),
+            ),
         ] {
             let c = Conditions {
-                mode,
                 until: Some(1_000),
-                ..Conditions::default()
+                ..c
             };
             let on = |now, power| c.reasons(now).on(power);
             for power in [Power::Ac, Power::Battery] {
-                assert_eq!(on(999, power), Some("timer"));
+                assert_eq!(on(999, power), Some(Reason::Timer));
             }
             assert_eq!(on(1_000, Power::Ac), ac);
             assert_eq!(on(1_000, Power::Battery), battery);
@@ -254,14 +381,55 @@ mod tests {
         }
     }
 
+    #[test]
+    fn heat_stops_at_the_chosen_level_and_one_sooner_on_battery() {
+        use Heat::{None, Notify, Stop};
+        for (heat_stop, plugged, battery) in [
+            (
+                1,
+                [None, Stop, Stop, Stop, Stop],
+                [None, Stop, Stop, Stop, Stop],
+            ),
+            (
+                2,
+                [None, Notify, Stop, Stop, Stop],
+                [None, Stop, Stop, Stop, Stop],
+            ),
+            (
+                3,
+                [None, None, Notify, Stop, Stop],
+                [None, Notify, Stop, Stop, Stop],
+            ),
+        ] {
+            let c = Conditions {
+                heat_stop,
+                ..Conditions::default()
+            };
+            let on = |power| [0, 1, 2, 3, 4].map(|p| c.heat(p, power));
+            assert_eq!(on(Power::Ac), plugged);
+            assert_eq!(on(Power::Unknown), plugged);
+            assert_eq!(on(Power::Battery), battery);
+        }
+    }
+
     proptest! {
         #[test]
-        fn accepted_files_round_trip(mode in prop::sample::select(vec![Mode::Off, Mode::Auto, Mode::On]),
-            until in any::<Option<i64>>(), battery_floor in FLOORS,
-            closed_hours in CLOSED_LIMITS, noise in "\\PC{0,80}") {
-            let c = Conditions { mode, until, battery_floor, closed_hours };
+        fn accepted_files_round_trip(
+            (until, off_at) in any::<(Option<i64>, Option<i64>)>(),
+            (unlimited, on_power, awake_closed) in any::<(bool, bool, bool)>(),
+            (display, lock_on_open) in any::<(bool, bool)>(), heat_stop in HEAT_STOPS,
+            battery_floor in FLOORS, closed_hours in CLOSED_LIMITS,
+            noise in "\\PC{0,80}",
+        ) {
+            let c = Conditions {
+                until, unlimited, off_at, on_power, awake_closed, display, lock_on_open,
+                heat_stop, battery_floor, closed_hours,
+            };
             let text = serde_json::to_string(&c).unwrap();
             prop_assert_eq!(Conditions::parse(&text).unwrap(), c);
+            for power in [Power::Ac, Power::Battery, Power::Unknown] {
+                prop_assert_eq!(c.heat(3, power), Heat::Stop);
+            }
             if let Ok(parsed) = Conditions::parse(&noise) {
                 prop_assert!(FLOORS.contains(&parsed.battery_floor));
                 prop_assert!(CLOSED_LIMITS.contains(&parsed.closed_hours));

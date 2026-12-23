@@ -80,11 +80,17 @@ struct LogEvent: Equatable {
             return message.hasPrefix("thermal stop cleared") ? nil : (.paused, SafetyStop.heat.title)
         case "battery_low":
             return message.hasPrefix("battery is safe") ? nil : (.paused, SafetyStop.battery.title)
+        case "heat": return o["notice"] as? Bool == true ? (.trouble, tr("닫은 채 뜨거워짐", "Got hot while closed")) : nil
         case "closed_limit": return (.paused, SafetyStop.time.title)
         case "conflict": return (.trouble, tr("다른 앱이 꺼서 다시 켜짐", "Turned on again after another app"))
         case "display_lost": return (.trouble, DaemonStatus.screenMayTurnOff)
         case "settings_invalid": return (.trouble, DaemonStatus.settingsUnreadable)
-        case "action_failed": return (.trouble, tr("바꾸지 못함", "Couldn’t apply a change"))
+        case "action_failed":
+            return (
+                .trouble,
+                o["action"] as? String == "pmset_displaysleepnow"
+                    ? tr("화면을 잠그지 못함", "Couldn’t lock the screen") : tr("바꾸지 못함", "Couldn’t apply a change")
+            )
         case "panic", "watchdog", "unclean_exit": return (.trouble, tr("갑자기 종료됨", "Stopped unexpectedly"))
         default: return (o["level"] as? String) == "ERROR" ? (.trouble, tr("오류", "Error")) : nil
         }

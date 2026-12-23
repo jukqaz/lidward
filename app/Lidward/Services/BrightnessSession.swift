@@ -99,7 +99,7 @@ final class BrightnessSession {
         }
         // Older apps restore on quit. Recover the source only if that same level is still lit.
         guard saved == nil, prior.forLid, status.holding, status.lidClosed == true,
-            status.displayHeld, status.showsLidDimming, let current = panel.read(),
+            status.displaySettled, let current = panel.read(),
             current > Policy.lit, Policy.matches(current, prior.level)
         else { return }
         saved = prior
@@ -149,14 +149,14 @@ final class BrightnessSession {
         let continuing = status.running && (status.wantsHold || status.phase == "unknown-power")
         let holding = status.holding || (continuing && ownsPanel)
         // The display assertion may outlive the setting while macOS retries a release.
-        let dimForLid = status.showsLidDimming
-        let idleDelay = status.showsIdleDimming ? idleMinutes : 0
+        let settled = status.displaySettled
+        let idleDelay = status.choice.display ? idleMinutes : 0
         if lid == nil && !ownsPanel { lastLid = nil }
         if let lid, lastLid != lid {
             let rejoining = lastLid == nil && lid && saved?.forLid == true
             lastLid = lid
             possibleOpen = nil
-            if rejoining && holding && status.displayHeld && dimForLid && panel.read() == 0 {
+            if rejoining && holding && settled && panel.read() == 0 {
                 lidChangedAt = nil
                 stableZero = true
                 recovered(.dark)
@@ -171,18 +171,18 @@ final class BrightnessSession {
         }
         // A confirmed close takes precedence even if the next panel read
         // fails. A subsequent gap must not turn remote input into a relight.
-        if lid == true, dimForLid, saved?.forLid == false {
+        if lid == true, saved?.forLid == false {
             saved?.forLid = true
             idleDimmedAt = nil
         }
         var input = Policy.Inputs(
-            holding: holding, displayHeld: status.displayHeld, lidClosed: lid,
-            dimOnLidClose: dimForLid, idleDimMinutes: idleDelay, idleFloor: idleFloor, idleLevel: saved?.idleLevel,
+            holding: holding, displayHeld: settled, lidClosed: lid, idleDimMinutes: idleDelay, idleFloor: idleFloor,
+            idleLevel: saved?.idleLevel,
             lidAge: lidChangedAt.map { $0.duration(to: now) / .seconds(1) } ?? .infinity,
             inputIdle: .infinity, dimmedByUs: ownsPanel, dimmedForLid: saved?.forLid ?? true,
             closedPanel: saved?.withInput == true ? .adjustedWithInput : (stableZero ? .dark : .settling),
             brightness: nil)
-        if holding && status.displayHeld && idleDelay > 0 {
+        if holding && settled && idleDelay > 0 {
             if lid == false {
                 input.inputIdle = sessionIdle()
             } else if lid == nil, lastLid != true, saved?.forLid == false {
@@ -195,8 +195,7 @@ final class BrightnessSession {
                 input.inputIdle = sessionIdle()
             }
         }
-        let sampleEnabled = holding && dimForLid
-        if !sampleEnabled || lid == nil { openSample = nil }
+        if !holding || lid == nil { openSample = nil }
         if !Policy.wants(input) {
             possibleOpen = nil
             if case .restore(let reason) = Policy.decide(input) {
@@ -206,7 +205,7 @@ final class BrightnessSession {
                 state = .normal
                 // Sample sparingly. A closing lid can obscure the ambient light
                 // sensor before the first closed report reaches us.
-                if sampleEnabled && lid == false,
+                if holding && lid == false,
                     openSample.map({ now >= $0.at.advanced(by: .seconds(10)) }) ?? true
                 {
                     openSample = (now, panel.read())
