@@ -527,12 +527,26 @@ enum PanelTests {
     @MainActor static func dialogs() {
         var remote = Samples.holding
         remote.lidClosed = true
+        // As `secure_folders` in src/install.rs says it and osascript passes it on.
+        let folders = "/usr/local /usr/local/libexec"
+        let command = "sudo chown root:wheel \(folders) && sudo chmod 755 \(folders)"
+        let refusal =
+            "0:52: execution error: lidward: install failed: \(folders) can be changed without sudo. "
+            + "Repair it first: \(command) (1)"
         let words = inBoth {
             let alerts = [Dialogs.leaving(Samples.holding), Dialogs.leaving(remote), Dialogs.sleeping()]
-            let texts = alerts.flatMap { [$0.messageText, $0.informativeText] + $0.buttons.map(\.title) }
+            // macOS names their only button.
+            let failures = [Dialogs.installFailed(""), Dialogs.installFailed(refusal)]
+            let texts =
+                alerts.flatMap { [$0.messageText, $0.informativeText] + $0.buttons.map(\.title) }
+                + failures.flatMap { [$0.messageText, $0.informativeText] }
             return texts.allSatisfy { hangul($0) == Language.korean }
         }
         let warned = Dialogs.leaving(remote).informativeText != Dialogs.leaving(Samples.holding).informativeText
-        check("dialogs", words && warned, "확인 창 3개 두 언어 · 덮은 채 끄기 경고")
+        let shown = Dialogs.installFailed(refusal).informativeText
+        let repair =
+            shown.hasPrefix("/usr/local, /usr/local/libexec ") && shown.hasSuffix("\n\n" + command)
+            && !Dialogs.installFailed("check external power").informativeText.contains("sudo")
+        check("dialogs", words && warned && repair, "확인 창 5개 두 언어 · 덮은 채 끄기 경고 · 폴더 권한 복구 명령")
     }
 }

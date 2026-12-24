@@ -345,7 +345,7 @@ final class AppModel {
                 result.ok || result.cancelled ? .info : .error)
             if result.cancelled { return }
             if !result.ok {
-                Dialogs.notInstalled()
+                Dialogs.notInstalled(result.output)
             } else if self.status.canChoose {
                 self.askForNotices()
             } else {

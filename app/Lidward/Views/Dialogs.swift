@@ -73,13 +73,25 @@ enum Dialogs {
             tr("관리자 계정으로 다시 시도하세요.", "Try again from an administrator account."))
     }
 
-    static func notInstalled() {
-        tell(
-            tr("설치하지 못했습니다", "Couldn’t install"),
-            tr(
-                "전원을 연결하고 다시 시도하세요. 그래도 안 되면 덮개를 열고 하세요.",
-                "Connect power and try again. If that doesn’t help, open the lid first."))
+    /// The installer refuses folders where others could replace the service,
+    /// and names the command that repairs them.
+    static func installFailed(_ output: String) -> NSAlert {
+        var text = tr(
+            "전원을 연결하고 다시 시도하세요. 그래도 안 되면 덮개를 열고 하세요.",
+            "Connect power and try again. If that doesn’t help, open the lid first.")
+        if let repair = output.firstMatch(of: #/sudo chown root:wheel (.+?) && sudo chmod 755 \1/#) {
+            let folders = repair.1.replacing(" ", with: ", ")
+            text =
+                tr(
+                    "\(folders) 폴더를 관리자 암호 없이 바꿀 수 있습니다. 터미널에서 이 명령을 실행한 뒤 다시 시도하세요.",
+                    "\(folders) can be changed without an administrator password. Run this in Terminal, then try again."
+                )
+                + "\n\n\(repair.0)"
+        }
+        return make(tr("설치하지 못했습니다", "Couldn’t install"), text)
     }
+
+    static func notInstalled(_ output: String) { _ = run(installFailed(output)) }
 
     static func stillChecking() {
         tell(tr("아직 확인 중입니다", "Still checking"), tr("잠시 후 다시 확인하세요.", "Look again in a moment."))
