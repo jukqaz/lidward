@@ -49,7 +49,9 @@ import SwiftUI
 
     /// The menu bar item as the app fills it, on dark and light.
     private static func bar() -> NSView {
-        let names = ["off", "timer", "timer-off", "timer-closed", "unlimited", "power", "power-cut", "heat", "refused"]
+        let names = [
+            "off", "timer", "timer-off", "timer-closed", "unlimited", "power", "power-cut", "heat", "refused", "old",
+        ]
         let rows = [NSAppearance.Name.darkAqua, .aqua].map { name in
             let row = NSStackView(
                 views: names.map {
@@ -122,9 +124,8 @@ import SwiftUI
                 tabs.selectedTabViewItemIndex = i
                 let window = Still(contentViewController: tabs)
                 window.styleMask = [.titled, .closable]
-                window.toolbarStyle = .preference
+                SettingsWindow.dress(window)
                 window.title = pane.title
-                window.appearance = .lidward
                 window.put()
                 windows.append((window, "settings-\(language)-\(pane.rawValue)"))
             }

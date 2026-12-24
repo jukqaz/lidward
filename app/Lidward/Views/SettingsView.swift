@@ -24,7 +24,7 @@ enum SettingsPane: String, CaseIterable {
     /// With room around it, or the toolbar makes it larger than the symbols.
     private static let lighthouse = {
         let image = NSImage(size: NSSize(width: 30, height: 30), flipped: false) { frame in
-            MenuBarIcon.image(.on).draw(in: frame.insetBy(dx: 4, dy: 6))
+            MenuBarIcon.image(.on).draw(in: frame.insetBy(dx: 5, dy: 5))
             return true
         }
         image.isTemplate = true
@@ -42,17 +42,23 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
-            switch pane {
-            case .general: general
-            case .awake: awake
-            case .safety: safety
-            case .status: status
+            Group {
+                switch pane {
+                case .general: general
+                case .awake: awake
+                case .safety: safety
+                case .status: status
+                }
             }
+            .listRowBackground(Palette.group)
         }
         .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
         .scrollDisabled(true)
         .frame(width: Self.width)
         .fixedSize(horizontal: false, vertical: true)
+        // The toolbar has room below it already.
+        .padding(.top, -8)
     }
 
     // MARK: Rows
@@ -84,6 +90,7 @@ struct SettingsView: View {
             Text(title)
             if let note { Text(note) }
         }
+        .tint(Palette.on)
     }
 
     /// A value set elsewhere stays in the menu.
@@ -97,38 +104,36 @@ struct SettingsView: View {
             Text(title)
             if let note { Text(note) }
         }
+        // Ends where the switches do, in a row of the same height.
+        .padding(.trailing, -3.5).padding(.vertical, -1.5)
     }
 
     // MARK: General
 
     @ViewBuilder private var general: some View {
         Section {
-            LabeledContent {
-                Button(state.updateTitle) { model.perform(.update) }
-            } label: {
-                HStack(spacing: 12) {
-                    Image(nsImage: NSApp.applicationIconImage).resizable()
-                        .frame(width: 44, height: 44).accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Lidward \(appVersion)").font(.headline)
-                        if let note = state.updateNote {
-                            Text(note).font(.subheadline).foregroundStyle(.secondary)
-                        }
+            HStack(spacing: 12) {
+                Image(nsImage: NSApp.applicationIconImage).resizable()
+                    .frame(width: 44, height: 44).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Lidward \(appVersion)").font(.headline)
+                    if let note = state.updateNote {
+                        Text(note).font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
+                Spacer()
+                Button(state.updateTitle) { model.perform(.update) }
             }
             menu(
                 tr("업데이트", "Updates"), option(\.updates), UpdateMode.allCases,
-                note: state.options.updates == .never ? nil : tr("하루에 한 번 확인합니다.", "Checks once a day."), \.title)
+                note: state.options.updates == .never ? nil : tr("하루에 한 번 확인", "Checks once a day"), \.title)
         }
         .disabled(!state.updateReady || state.updateBusy || state.busy)
         Section {
             toggle(
                 tr("로그인 시 실행", "Open at login"),
                 Binding(get: { state.login }, set: { model.perform(.login($0)) }))
-            toggle(
-                tr("메뉴 막대에 켜 둘 시간 표시", "Show how long in the menu bar"), option(\.countdown),
-                note: tr("남은 시간, 무제한은 ∞, 전원 연결 동안은 플러그", "The time left, ∞ for no limit, a plug while plugged in"))
+            toggle(tr("메뉴 막대에 남은 시간 표시", "Show the time left in the menu bar"), option(\.countdown))
         }
         .disabled(state.busy)
         Section {
@@ -139,7 +144,7 @@ struct SettingsView: View {
             menu(
                 tr("닫은 Mac의 배터리 온도", "Battery temperature while closed"), option(\.alerts.heat), [0] + Alerts.heats,
                 note: state.options.alerts.heat > 0
-                    ? tr("배터리로 쓸 때는 \(Choice.sooner)°C 낮습니다.", "\(Choice.sooner)°C less on battery.") : nil
+                    ? tr("배터리로 쓸 때는 \(Choice.sooner)°C 낮음", "\(Choice.sooner)°C less on battery") : nil
             ) { $0 == 0 ? Self.never() : Self.degrees(state.status.choice.heat - $0, over: true) }
             if !state.noticesAllowed, state.options.alerts.isOn {
                 refused(tr("macOS가 Lidward 알림을 막고 있습니다", "macOS blocks notifications from Lidward"), .notices)
@@ -198,7 +203,7 @@ struct SettingsView: View {
         Section {
             toggle(
                 tr("전원 연결 시 자동으로 켜기", "Turn on while plugged in"), chosen(\.onPower),
-                note: tr("직접 켜거나 끈 것이 우선입니다.", "Turning it on or off yourself comes first.")
+                note: tr("직접 켜거나 끈 것이 우선", "Turning it on or off yourself comes first")
             )
             .disabled(!state.canChoose)
             if state.status.choice.onPower {
@@ -215,7 +220,7 @@ struct SettingsView: View {
             menu(
                 tr("덮개를 닫으면", "When the lid closes"), chosen(\.lid), LidAction.allCases,
                 note: state.status.choice.awakeClosed && state.brightnessAvailable
-                    ? tr("켜 두는 동안 화면 밝기는 0%입니다.", "Keeps the screen at 0% brightness.") : nil, \.title
+                    ? tr("켜 두는 동안 화면 밝기 0%", "Keeps the screen at 0% brightness") : nil, \.title
             )
             .disabled(!state.canChoose)
             if state.status.choice.lid == .lock, let answer = state.screenLock, answer != .atOnce {
@@ -230,7 +235,7 @@ struct SettingsView: View {
                 menu(
                     tr("닫은 채 Wi-Fi가 끊기면", "If Wi-Fi drops while closed"), option(\.wifiMinutes),
                     [0] + Options.wifiDelays,
-                    note: state.options.wifiMinutes > 0 ? tr("Wi-Fi를 껐다 켭니다.", "Turns Wi-Fi off and on.") : nil
+                    note: state.options.wifiMinutes > 0 ? tr("Wi-Fi를 껐다 켬", "Turns Wi-Fi off and on") : nil
                 ) {
                     $0 == 0
                         ? tr("다시 연결 안 함", "Don’t Reconnect") : tr("\($0)분 뒤 다시 연결", "Reconnect After \($0) min")
@@ -242,7 +247,7 @@ struct SettingsView: View {
             menu(
                 tr("입력이 없을 때 화면", "Screen without input"), idle,
                 [.on] + (state.canDim ? Options.delays.map(Idle.dim) : []) + [.system],
-                note: state.screenNote ?? tr("키보드·마우스·트랙패드 입력 기준입니다.", "Keyboard, mouse or trackpad."), \.title)
+                note: state.screenNote ?? tr("키보드·마우스·트랙패드 입력 기준", "Keyboard, mouse or trackpad"), \.title)
             if state.canDim, case .dim = idle.wrappedValue {
                 NumberSlider(
                     title: tr("최소 밝기", "Minimum brightness"), value: option(\.idleFloor), range: Options.idleFloors,
@@ -255,7 +260,7 @@ struct SettingsView: View {
 
     private var endingNote: String? {
         state.options.ending == .nothing
-            ? nil : tr("1분 안에 입력이 있었으면 하지 않습니다.", "Not within a minute of your last input.")
+            ? nil : tr("1분 안에 입력이 있었으면 하지 않음", "Not within a minute of your last input")
     }
 
     /// Seconds in the unit people say: “30초”, “1분”.
@@ -299,7 +304,7 @@ struct SettingsView: View {
     /// What the battery measures, to choose by.
     private var temperatureNote: String? {
         guard let now = state.status.celsius else {
-            return tr("배터리 온도를 읽지 못했습니다.", "Couldn’t read the battery’s temperature.")
+            return tr("배터리 온도를 읽지 못함", "Couldn’t read the battery’s temperature")
         }
         let current = tr("지금 \(now)°C", "Now \(now)°C")
         return state.status.celsiusMax.map { current + tr(" · 역대 최고 \($0)°C", " · highest ever \($0)°C") } ?? current
@@ -314,9 +319,10 @@ struct SettingsView: View {
             } label: {
                 HStack(spacing: 10) {
                     Image(systemName: "macwindow.on.rectangle").foregroundStyle(.secondary).frame(width: 24, height: 24)
+                        .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(tr("절전 방지 중인 다른 앱", "Other apps keeping it awake"))
-                        Text(tr("덮개가 열려 있을 때만 유효합니다.", "Only while the lid is open."))
+                        Text(tr("덮개가 열려 있을 때만 유효", "Only while the lid is open"))
                             .font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
@@ -347,10 +353,10 @@ struct SettingsView: View {
                     HStack(spacing: 6) {
                         Text(OtherApps.name(path)).lineLimit(1)
                         if path.hasSuffix(".app") {
-                            Image(nsImage: NSWorkspace.shared.icon(forFile: path)).resizable().frame(
-                                width: 18, height: 18)
+                            Image(nsImage: NSWorkspace.shared.icon(forFile: path)).resizable()
+                                .frame(width: 18, height: 18).accessibilityHidden(true)
                         } else {
-                            Image(systemName: "terminal").frame(width: 18, height: 18)
+                            Image(systemName: "terminal").frame(width: 18, height: 18).accessibilityHidden(true)
                         }
                     }
                 }
@@ -395,7 +401,8 @@ struct SettingsView: View {
 
     private func label(_ icon: some View, _ title: String) -> some View {
         HStack(spacing: 10) {
-            icon.frame(width: 24, height: 24)
+            // No taller than the text, so that every row is as high.
+            icon.frame(width: 24, height: 16).accessibilityHidden(true)
             Text(title).lineLimit(1)
         }
     }
@@ -419,17 +426,17 @@ extension LogEvent.Kind {
         switch self {
         case .on: Image(nsImage: MenuBarIcon.image(.on))
         case .off: Image(nsImage: MenuBarIcon.image(.off))
-        case .paused, .trouble: Image(systemName: Self.symbol(paused: self != .trouble))
+        case .paused: Image(systemName: "pause.circle.fill")
+        case .trouble: Image(systemName: "exclamationmark.triangle.fill")
         case .slept: Image(systemName: "sleep")
         case .woke: Image(systemName: "wake")
         case .updated: Image(systemName: "arrow.down.circle")
         }
     }
-    static func symbol(paused: Bool) -> String { paused ? "pause.circle.fill" : "exclamationmark.triangle.fill" }
 
     var color: Color {
         switch self {
-        case .on: Palette.sun
+        case .on: Palette.on
         case .paused, .trouble: Palette.alert
         case .off, .slept, .woke, .updated: .secondary
         }
@@ -460,7 +467,7 @@ private struct NumberSlider: View {
                     if Int(draft) != value { value = Int(draft) }
                     self.draft = nil
                 }
-                .labelsHidden().frame(width: 170)
+                .labelsHidden().tint(Palette.on).frame(width: 170)
                 .accessibilityValue(name(Int(shown)))
                 Text(name(Int(shown))).monospacedDigit().frame(width: 38, alignment: .trailing)
             }

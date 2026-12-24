@@ -31,8 +31,8 @@ wait "$service"
 # Drop the local symbol table: names only, nothing the app reads at run time.
 strip -x "$out/Contents/MacOS/Lidward"
 
-# Drawn by tools/make-icon.swift.
-cp "$here/Lidward/Resources/AppIcon.icns" "$out/Contents/Resources/AppIcon.icns"
+# The icon and the accent colour, from tools/make-icon.swift.
+cp "$here/Lidward/Resources/AppIcon.icns" "$here/Lidward/Resources/Assets.car" "$out/Contents/Resources/"
 
 # Ship the CLI inside the app so the menu can install the daemon. Sign it
 # first so the app's signature seals a signed helper.
@@ -51,6 +51,7 @@ cat > "$out/Contents/Info.plist" <<EOF
   <key>CFBundleExecutable</key><string>Lidward</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>NSAccentColorName</key><string>AccentColor</string>
   <key>CFBundleShortVersionString</key><string>$version</string>
   <key>CFBundleVersion</key><string>$version</string>
   <key>LSMinimumSystemVersion</key><string>26.0</string>

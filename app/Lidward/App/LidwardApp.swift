@@ -43,6 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         self.item = item
         content.perform = { [weak self] in self?.perform($0) }
+        item.button?.imagePosition = .imageOnly
         item.button?.target = self
         item.button?.action = #selector(toggle(_:))
         // Both clicks open the panel; there is no second menu to discover.
@@ -68,15 +69,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func render(_ state: MenuSnapshot) {
         guard let item, let button = item.button else { return }
         MenuBarIcon.show(state, in: button)
-        let length = state.stay == nil ? NSStatusItem.squareLength : NSStatusItem.variableLength
+        let length = state.menuTime == nil ? NSStatusItem.squareLength : NSStatusItem.variableLength
         if item.length != length { item.length = length }
-        // A closed window gets the state when it opens.
-        guard model.panelVisible || model.settingsPane != nil, state != content.state else { return }
-        // The seconds never change the height.
+        // A closed window gets the state when it opens. Only the panel shows the
+        // seconds, and they never change its height.
         var before = content.state
         before.secondsLeft = state.secondsLeft
+        let changed = before != state
+        guard model.panelVisible ? state != content.state : model.settingsPane != nil && changed else { return }
         content.state = state
-        if model.panelVisible, before != state { panel.place() }
+        if model.panelVisible, changed { panel.place() }
     }
 
     @objc private func toggle(_ button: NSStatusBarButton) { panel.toggle(from: button) }

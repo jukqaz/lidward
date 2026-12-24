@@ -73,9 +73,13 @@ struct Preferences {
         nonmutating set { store.set(newValue, forKey: "wifiOffAt") }
     }
 
-    /// The time picked last; 0 has no end.
+    /// The time picked last, in minutes; 0 has no end.
     var lastTime: Int {
-        get { (store.object(forKey: "timerMinutes") as? Int).flatMap { Options.times.contains($0) ? $0 : nil } ?? 0 }
+        get {
+            (store.object(forKey: "timerMinutes") as? Int).flatMap {
+                (Options.times + Options.earlierTimes).contains($0) ? $0 : nil
+            } ?? 0
+        }
         nonmutating set { store.set(newValue, forKey: "timerMinutes") }
     }
 }

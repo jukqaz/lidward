@@ -1,6 +1,6 @@
 import Foundation
 
-/// A safety stop. It has the same name in the panel, the notice and the log.
+/// A safety stop. It has the same name in the notice, the log and VoiceOver.
 enum SafetyStop: CaseIterable {
     case heat, battery, time
 
@@ -112,14 +112,16 @@ extension DaemonStatus {
             return (
                 SafetyStop.battery.title,
                 power == "AC"
-                    ? tr("\(choice.floor)% 미만 · 충전이 시작되면 켜짐", "Below \(choice.floor)% · resumes when charging")
-                    : tr("\(choice.floor)% 미만 · 전원을 연결하면 켜짐", "Below \(choice.floor)% · plug in to resume")
+                    ? tr(
+                        "배터리 \(choice.floor)% 미만 · 충전이 시작되면 켜짐",
+                        "Battery below \(choice.floor)% · resumes when charging")
+                    : tr("배터리 \(choice.floor)% 미만 · 전원을 연결하면 켜짐", "Battery below \(choice.floor)% · plug in to resume")
             )
         default:
             let hours = choice.closedHours
             return (
                 SafetyStop.time.title,
-                tr("배터리로 \(hours)시간 · 덮개를 열면 켜짐", "\(hours) hr on battery · open to resume")
+                tr("닫고 배터리로 \(hours)시간 · 덮개를 열면 켜짐", "\(hours) hr closed on battery · open to resume")
             )
         }
     }

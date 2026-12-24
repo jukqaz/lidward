@@ -10,10 +10,10 @@ A free, open-source menu bar app that keeps a closed MacBook awake, so you can r
 
 ## Turning it on
 
-Click the lighthouse in the menu bar and turn on the switch. Until then Lidward does nothing.
+Click the lighthouse in the menu bar and turn on the switch. Until then Lidward does nothing. While it is on, the lighthouse is solid. Beside it you see its light, or a plug while it depends on power. In the settings you can show the time left there instead.
 
-- **Stay on**: choose 15 minutes to 12 hours, or no limit. It turns on right away, and the switch uses the same time from then on. This works on battery, too.
-- **Turn on while plugged in**: choose this in the settings to turn it on whenever you connect power. It turns off 20 seconds after you unplug. You can have it turn off at once, or wait up to 10 minutes. With this on, the switch also stays on for as long as power is connected, not for the time you chose last.
+- **Stay on**: choose 30 minutes, 1, 2 or 5 hours, or **No Limit**. It turns on right away, and the switch uses the same time from then on. This works on battery, too. **If Plugged In** keeps it on only while power is connected.
+- **Turn on while plugged in**: choose **If Plugged In**, or this in the settings, to turn it on whenever you connect power. It turns off 20 seconds after you unplug. In the settings you can have it turn off at once, or wait up to 10 minutes. With this on, the switch also stays on for as long as power is connected, not for the time you chose last.
 
 What you switch yourself always comes first. A time you chose goes on when you unplug. Turned off while plugged in, it stays off until you connect power again. While Lidward is on, closing the lid doesn't put the Mac to sleep, unless you choose that in the settings.
 
@@ -25,7 +25,7 @@ Lidward pauses, whatever you chose, when:
 
 A pause never changes your choice: Lidward resumes when the cause is gone.
 
-An external display or another app can also keep a Mac awake. If you chose **No limit**, turn it off before the Mac goes in a bag.
+An external display or another app can also keep a Mac awake. If you chose **No Limit**, turn it off before the Mac goes in a bag.
 
 ## Install
 
@@ -42,7 +42,7 @@ The last line of the panel shows the battery and its time left, its temperature 
 
 | Tab | What you can choose |
 |---|---|
-| General | Updates, open at login, how long in the menu bar (the time left to the second, ∞ for no limit, a plug while plugged in), and notifications (when it pauses by itself, 1, 5 or 10 minutes before the time is up, and at a battery temperature with the lid closed). |
+| General | Updates, open at login, the time left in the menu bar, and notifications (when it pauses by itself, 1, 5 or 10 minutes before the time is up, and at a battery temperature with the lid closed). |
 | Keep Awake | Turn on while plugged in, and how long to wait after unplugging. When the time is up: only turn off Keep Awake, turn off the screen, or sleep. When the lid closes: stay awake, stay awake and lock on opening, or sleep. If Wi-Fi drops while closed: turn it off and on after 1 to 10 minutes, but never turn on Wi-Fi you turned off. Without input: keep the screen on, dim it to a minimum brightness, or turn it off as set in macOS. **Lock on opening** turns the screen off to lock the Mac, so macOS must require the password **immediately**; the settings tell you if it doesn't. |
 | Auto Pause | The battery level, the time closed on battery, and the battery temperature. It shows the temperature now and the highest this battery ever recorded. |
 | Status | Other apps that keep the Mac awake, how long it was on in the last 7 days with the lid closed and on battery, how often it paused by itself, and recent activity. |

@@ -43,7 +43,7 @@ enum Ending: String, CaseIterable {
 /// What the app itself does, apart from the service. Nothing is on until chosen.
 struct Options: Equatable {
     var updates = UpdateMode.notify
-    /// Show next to the icon for how long it stays on.
+    /// Show the time left in the menu bar, in the place of the light.
     var countdown = false
     var alerts = Alerts()
     var ending = Ending.nothing
@@ -56,8 +56,10 @@ struct Options: Equatable {
     /// Reconnect Wi-Fi that a closed Mac lost for so many minutes; 0 is never.
     var wifiMinutes = 0
 
-    /// For how long it turns on, in minutes; 0 has no end.
-    static let times = [15, 30, 60, 120, 240, 480, 720, 0]
+    /// For how long it turns on, in minutes. No limit is apart from these.
+    static let times = [30, 60, 120, 300]
+    /// Up to 0.10. One of these stays until another time is picked.
+    static let earlierTimes = [15, 240, 480, 720]
     static let delays = [1, 5, 10, 15, 30]
     static let idleFloors = 0...50
     static let wifiDelays = [1, 3, 5, 10]
