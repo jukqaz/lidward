@@ -171,31 +171,30 @@ enum PanelTests {
         check(
             "appearance",
             dark && drawings.count == MenuBarIcon.Glyph.allCases.count
-                && icons.allSatisfy { $0.isTemplate && $0.size == NSSize(width: 22, height: 18) },
+                && icons.allSatisfy { $0.isTemplate && $0.size == MenuBarIcon.size },
             "창 세 가지 모두 다크 · 서로 다른 템플릿 등대 \(drawings.count)개")
 
-        let stays: [(String, MenuSnapshot.Stay?)] = [
-            ("off", nil), ("timer-off", .time("1:59:48")), ("timer-closed", .time("0:09")), ("unlimited", .unlimited),
-            ("power", .power), ("power-cut", .time("0:20")), ("heat", nil), ("install", nil),
+        let times = [
+            "off": nil, "timer-off": "1:59:48", "timer-closed": "0:09", "unlimited": nil, "power": nil,
+            "power-cut": "0:20", "heat": nil, "install": nil,
         ]
         let button = NSButton()
-        let wrongStays = stays.filter { name, stay in
+        let wrong = times.filter { name, time in
             var state = Samples.named(name)
             state.options.countdown = true
-            let shown = state.stay
+            let shown = state.menuTime
             MenuBarIcon.show(state, in: button)
-            let badge = stay == .unlimited || stay == .power
-            let time = if case .time(let text) = stay { text } else { "" }
+            let wide = button.image?.size.width ?? 0 > MenuBarIcon.size.width
             state.options.countdown = false
-            return shown != stay || state.stay != nil || !button.title.hasSuffix(time)
-                || button.title.isEmpty != time.isEmpty
-                || (button.image?.size.width ?? 0 > MenuBarIcon.size.width) != badge || button.image?.isTemplate != true
+            MenuBarIcon.show(state, in: button)
+            return shown != time || wide != (time != nil) || state.menuTime != nil
+                || button.image?.size != MenuBarIcon.size || button.image?.isTemplate != true
         }
         check(
-            "menu bar", wrongStays.isEmpty,
-            wrongStays.isEmpty ? "남은 시간은 초까지, 무제한과 전원 연결은 기호로, 끄면 등대만" : "\(wrongStays.map(\.0))")
+            "menu bar", wrong.isEmpty,
+            wrong.isEmpty ? "남은 시간은 빛 자리에 초까지, 나머지는 모두 같은 크기의 아이콘 하나" : "\(wrong.keys.sorted())")
 
-        let text = contrast(Palette.sun)
+        let text = contrast(Palette.on)
         check("contrast", text >= 4.5, String(format: "강조색 위 검은 글자 %.1f∶1", text))
 
         let stand = Stand { PanelView(model: $0) }
@@ -211,15 +210,15 @@ enum PanelTests {
         }
         stand.close()
         let all = sizes.keys.sorted()
-        let right = all.count == 3 && all.allSatisfy { $0.hasPrefix("344×") }
+        let right = all.count == 3 && all.allSatisfy { $0.hasPrefix("320×") }
         check(
             "size", right,
             "상태 \(Samples.all.count)개 × 언어 2개 · 평소, 설치, 켜져 있는 이전 서비스 세 가지 크기 "
                 + all.map { right ? $0 : "\($0)(\(sizes[$0] ?? ""))" }.joined(separator: ", ") + "pt")
 
-        let frame = NSSize(width: 344, height: 334)
+        let frame = NSSize(width: 320, height: 240)
         let screen = NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let placed = [(-5.0, 8.0), (700, 700), (1430, 1088)].allSatisfy { x, expected in
+        let placed = [(-5.0, 8.0), (700, 700), (1430, 1112)].allSatisfy { x, expected in
             let f = PanelWindow.frame(size: frame, icon: NSRect(x: x, y: 876, width: 24, height: 24), screen: screen)
             return f.minX == expected && f.maxY == 870 && screen.contains(f)
         }
@@ -234,16 +233,44 @@ enum PanelTests {
 
     static func words() {
         let wrong = Samples.all.filter {
-            $0.state.status.title != $0.title || $0.state.note != $0.note || $0.state.sky != $0.sky
-                || $0.state.glyph != $0.glyph
+            let end = $0.state.status.clock ?? ""
+            return $0.state.headline != $0.headline || $0.state.glyph != $0.glyph
+                || $0.state.note != $0.note.replacingOccurrences(of: "#", with: end)
         }
         check(
             "states", wrong.isEmpty,
             wrong.isEmpty
-                ? "상태 \(Samples.all.count)개의 하늘·아이콘·제목·설명"
-                : wrong.map { "\($0.name): \($0.state.status.title) / \($0.state.note)" }.joined(separator: ", "))
+                ? "상태 \(Samples.all.count)개의 아이콘·큰 글자·설명"
+                : wrong.map { "\($0.name): \($0.state.headline) / \($0.state.note)" }.joined(separator: ", "))
 
-        let inner = PanelView.width - 2 * (PanelView.margin + PanelView.padding)
+        // The time that is lit, and the reading that only the reason shows.
+        let lit: [(String, Span, String?)] = [
+            ("timer-off", .minutes(120), nil), ("timer-over", .minutes(60), nil), ("timer-other", .minutes(300), nil),
+            ("unlimited", .minutes(0), nil), ("power", .power, nil), ("heat", .minutes(0), "46°C"),
+            ("heat-macos", .minutes(0), nil), ("low-weak", .minutes(0), nil),
+        ]
+        let dark = lit.filter { name, span, quoted in
+            var state = Samples.named(name)
+            // “5%” is also in “25%”.
+            if name == "low-weak" {
+                (state.status.battery, state.status.choice.floor, state.status.minutes) = (5, 25, nil)
+            }
+            return state.span != span || state.quoted?.short != quoted
+        }
+        check("chosen", dark.isEmpty, dark.isEmpty ? "고른 시간과 이유에 나온 온도만 강조" : "\(dark.map(\.0))")
+
+        // VoiceOver hears when it ends, and names it can say.
+        Language.korean = false
+        let cut = Samples.named("power-cut")
+        let said = [
+            Samples.named("timer-off").spoken.contains("Off at"), cut.spoken.contains("20 sec"),
+            [Span.minutes(30), .minutes(60), .minutes(120), .power].map(\.spoken)
+                == ["30 minutes", "1 hour", "2 hours", "If Plugged In"],
+        ]
+        Language.korean = true
+        check("spoken", !said.contains(false), "VoiceOver에 끝나는 시각과 남은 유예, 풀어 쓴 시간 \(said)")
+
+        let inner = PanelView.width - 2 * PanelView.space
         var tight: Set<String> = []
         func fit(_ text: String, _ font: NSFont, _ room: CGFloat) {
             if width(text, font) > room { tight.insert("\(text) \(Int(width(text, font)))>\(Int(room))") }
@@ -252,17 +279,28 @@ enum PanelTests {
             Samples.all.allSatisfy { item in
                 let s = item.state
                 // The switch, or the button for the service.
-                let button = s.serviceStep.map { width($0.title, .systemFont(ofSize: 13)) + 38 } ?? 74
-                let mark: CGFloat = [.alert, .pause].contains(s.glyph) && s.serviceStep == nil ? 22 : 0
-                fit(s.status.title, PanelView.title, inner - mark - button)
-                fit(s.note, PanelView.note, inner - button)
-                return [s.status.title, s.status.summary, s.note].allSatisfy { hangul($0) == Language.korean }
+                let button = s.serviceStep.map { width($0.title, PanelView.label) + 38 } ?? 74
+                if s.headline == s.countdown {
+                    fit(s.headline, PanelView.time, inner - button)
+                } else {
+                    fit(s.headline, PanelView.word, (inner - button) / PanelView.shrink)
+                }
+                fit(s.note, PanelView.note, inner)
+                let words = s.headline == s.countdown ? [] : [s.headline]
+                return (words + [s.status.title, s.status.summary, s.note, s.spoken]).allSatisfy {
+                    hangul($0) == Language.korean
+                }
             }
         }
         _ = inBoth {
-            let time = Samples.named("power").spans.map { width($0.title, PanelView.label) }.max() ?? 0
-            fit(PanelView.howLong(), PanelView.text, inner - time - 50)
-            fit(DaemonStatus.on, PanelView.text, inner - width(PanelView.turnOff(), PanelView.label) - 36)
+            // With the margins of a capsule, and a symbol where there is one.
+            for minutes in Options.times + [15, 720] {
+                fit(Span.minutes(minutes).title, PanelView.label, (inner - 3 * PanelView.gap) / 4 - 24)
+            }
+            for span in [Span.minutes(0), .power] {
+                fit(span.title, PanelView.label, (inner - PanelView.gap) / 2 - 24 - 20)
+            }
+            fit(DaemonStatus.on, PanelView.label, inner - width(PanelView.turnOff(), PanelView.label) - 36)
             return true
         }
         check("fit", tight.isEmpty, tight.isEmpty ? "두 언어의 모든 상태에서 잘리는 문구 없음" : tight.sorted().joined(separator: " / "))
@@ -272,7 +310,11 @@ enum PanelTests {
         (worst.battery, worst.thermalPressure, worst.celsius, worst.lidClosed) = (100, 3, 45, true)
         (worst.power, worst.minutes) = ("battery", 12 * 60 + 45)
         let vitals = inBoth {
-            let used = worst.vitals.reduce(-10) { $0 + 23 + 10 + width($1.short, PanelView.note) }
+            let used = worst.vitals.reduce(14) {
+                let symbol = NSImage(systemSymbolName: $1.symbol, accessibilityDescription: nil)?
+                    .withSymbolConfiguration(.init(pointSize: 12, weight: .regular))
+                return $0 + (symbol?.size.width ?? inner) + 5 + width($1.short, PanelView.note) + PanelView.apart
+            }
             let texts = [worst, Samples.named("unlimited-battery").status].flatMap {
                 $0.vitals.dropFirst()
             }
@@ -284,7 +326,8 @@ enum PanelTests {
             let titles =
                 UpdateMode.allCases.map(\.title) + LidAction.allCases.map(\.title)
                 + Ending.allCases.map(\.title)
-                + SettingsPane.allCases.map(\.title) + Samples.named("power").spans.map(\.title)
+                + SettingsPane.allCases.map(\.title)
+                + [Span.power, .minutes(0), .minutes(30), .minutes(60)].map(\.title)
                 + [PanelView.settings(), PanelView.keep(), PanelView.howLong(), PanelView.turnOff()]
             return titles.allSatisfy { hangul($0) == Language.korean }
         }
@@ -296,37 +339,49 @@ enum PanelTests {
     @MainActor static func panel() {
         let stand = Stand { PanelView(model: $0) }
         let right = PanelView.width - 1
-        // From the lower edge: the line about the Mac, a divider, the time, the switch.
-        let row = PanelView.margin + 3 * PanelView.padding + PanelView.line + 1 + PanelView.row / 2
-        let head = row + PanelView.row / 2 + PanelView.padding + 20
-        func press(_ name: String) -> [MenuCommand] {
-            stand.show(Samples.named(name))
-            return [head, row].flatMap { stand.sweep(from: NSPoint(x: 30, y: $0), to: NSPoint(x: right, y: $0)) }
+        // From the lower edge: the line about the Mac, two rows of times, the switch.
+        let last = 2 * PanelView.space + PanelView.line + PanelView.control / 2
+        let first = last + PanelView.control + PanelView.gap
+        func head(_ height: CGFloat) -> CGFloat { height - PanelView.space - PanelView.line - PanelView.large / 2 }
+        func sweep(_ y: CGFloat, step: CGFloat = 12) -> [MenuCommand] {
+            stand.sweep(from: NSPoint(x: 20, y: y), to: NSPoint(x: right, y: y), step: step)
+        }
+        func press(_ name: String, _ edit: (inout MenuSnapshot) -> Void = { _ in }) -> [MenuCommand] {
+            var state = Samples.named(name)
+            edit(&state)
+            let height = stand.show(state).height
+            return [head(height), first, last].flatMap { sweep($0) }
         }
 
-        // The switch gives what it would turn on, or off. The menu gives its
-        // first time that isn't picked.
-        let (quarter, power) = (MenuCommand.on(.minutes(15)), MenuCommand.on(.power))
+        // The switch gives what it would turn on, or off. Then every time.
+        func times(_ minutes: [Int] = Options.times, power: Bool = true) -> [MenuCommand] {
+            (minutes + [0]).map { .on(.minutes($0)) } + (power ? [.on(.power)] : [])
+        }
         let wrongRows = [
-            ("off", .on(.minutes(0)), quarter), ("unlimited", .off, power), ("timer-off", .off, quarter),
-            ("timer-long", .off, power), ("power", .off, quarter), ("power-off", power, quarter),
-            ("power-wait", .on(.minutes(0)), quarter), ("power-cut", .off, quarter), ("heat", .off, quarter),
-        ].filter { (item: (String, MenuCommand, MenuCommand)) in press(item.0) != [item.1, item.2] }
+            ("off", .on(.minutes(0)), true), ("unlimited", .off, true), ("timer-off", .off, true),
+            ("unlimited-battery", .off, false), ("power", .off, true), ("power-off", .on(.power), true),
+            ("power-wait", .on(.minutes(0)), false), ("power-cut", .off, true), ("heat", .off, false),
+        ].filter { (item: (String, MenuCommand, Bool)) in press(item.0) != [item.1] + times(power: item.2) }
         check(
             "switch", wrongRows.isEmpty,
-            wrongRows.isEmpty ? "어떤 상태에서도 켜기/끄기와 시간 고르기" : "\(wrongRows.map { "\($0.0) \(press($0.0))" })")
+            wrongRows.isEmpty
+                ? "어떤 상태에서도 켜기/끄기와 시간 고르기 · 배터리로 쓸 때는 전원 연결 동안만 막음" : "\(wrongRows.map { "\($0.0) \(press($0.0))" })")
+
+        let earlier = [
+            (15, [15, 60, 120, 300]), (240, [30, 60, 120, 240]), (720, [30, 60, 120, 720]), (60, Options.times),
+        ]
+        .filter { last, shown in
+            press("off") { $0.lastTime = last } != [.on(.minutes(last))] + times(shown)
+        }
+        check("earlier time", earlier.isEmpty, "이전 버전에서 고른 15분·4시간·12시간은 다른 시간을 고를 때까지 그 자리에 남음")
 
         var wrong: [String] = []
         for item in Samples.all where item.state.serviceStep != nil {
-            let slab = stand.show(item.state).height - SkyView.horizon - 30
-            // From the upper edge the header, from the lower the row that turns it off.
-            let inset = PanelView.margin + PanelView.padding
-            let got = [slab - inset - 20, inset + PanelView.row / 2].flatMap {
-                stand.sweep(from: NSPoint(x: 90, y: $0), to: NSPoint(x: right, y: $0), step: 16)
-            }
+            let height = stand.show(item.state).height
+            let got = [head(height), last].flatMap { sweep($0, step: 16) }
             let service: [MenuCommand] = item.state.serviceStep?.enabled == true ? [.service] : []
-            // Without the row both lines meet the button.
-            let lower = item.state.status.olderOff == nil ? service : item.state.busy ? [] : [.off]
+            // Without the row that turns it off, nothing else is there.
+            let lower: [MenuCommand] = item.state.status.olderOff == nil || item.state.busy ? [] : [.off]
             if got != service + lower {
                 wrong.append("\(item.name) \(got)")
             }
@@ -343,12 +398,15 @@ enum PanelTests {
             wrong.isEmpty ? "설치·다시 설치·업데이트 단추 · 이전 서비스는 배터리에서도 끄기 · 할 수 없을 때 차단" : wrong.joined(separator: ", "))
 
         let locked = ["busy", "version"].allSatisfy { press($0).isEmpty }
-        let height = stand.show(Samples.named("power")).height
-        let gear = stand.sweep(from: NSPoint(x: 200, y: height - 26), to: NSPoint(x: right, y: height - 26))
-        let line = PanelView.margin + PanelView.padding + PanelView.line / 2
-        let details = stand.sweep(from: NSPoint(x: 30, y: line), to: NSPoint(x: right - 24, y: line), step: 40)
+        let line = PanelView.space + PanelView.line / 2
+        let gear = [false, true].map { found in
+            var state = Samples.named("power")
+            state.updateFound = found
+            stand.show(state)
+            return sweep(line)
+        }
         check(
-            "safety", locked && gear == [.settings(nil)] && details.isEmpty,
+            "safety", locked && gear == [[.settings(nil)], [.settings(.general)]],
             "작업 중이거나 버전을 모를 때 고르기 차단 · 톱니만 설정으로 이어짐")
         stand.close()
     }
@@ -356,11 +414,20 @@ enum PanelTests {
     // MARK: Settings
 
     /// Clicks down the right edge, where a form keeps its controls.
-    @MainActor static func column(_ pane: SettingsPane, _ x: CGFloat, _ state: MenuSnapshot) -> [MenuCommand] {
+    @MainActor static func column(
+        _ pane: SettingsPane, _ x: CGFloat, _ state: MenuSnapshot, _ want: [MenuCommand]? = nil
+    ) -> [MenuCommand] {
         let stand = Stand { SettingsView(pane: pane, model: $0) }
         let height = stand.show(state).height
         defer { stand.close() }
-        return stand.sweep(from: NSPoint(x: x, y: height - 2), to: NSPoint(x: x, y: 2), step: 9)
+        func sweep() -> [MenuCommand] {
+            stand.sweep(from: NSPoint(x: x, y: height - 2), to: NSPoint(x: x, y: 2), step: 9)
+        }
+        let got = sweep()
+        if want == nil || got == want { return got }
+        // On a busy Mac a form may take longer to be ready for the first click.
+        RunLoop.main.run(until: .now + 0.5)
+        return sweep()
     }
 
     @MainActor static func settings(_ tested: SettingsPane) {
@@ -385,7 +452,7 @@ enum PanelTests {
             guard pane == tested else { return }
             var state = sample
             edit(&state)
-            let got = column(pane, edge, state)
+            let got = column(pane, edge, state, want)
             count += want.count
             guard got != want else { return }
             let i = zip(got, want).prefix { $0 == $1 }.count

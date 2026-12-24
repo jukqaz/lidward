@@ -17,8 +17,7 @@ final class SettingsWindow: NSWindow, NSWindowDelegate {
             contentRect: NSRect(x: 0, y: 0, width: SettingsView.width, height: 300), styleMask: [.titled, .closable],
             backing: .buffered, defer: true)
         contentViewController = tabs
-        toolbarStyle = .preference
-        appearance = .lidward
+        Self.dress(self)
         isReleasedWhenClosed = false
         collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         delegate = self
@@ -34,6 +33,14 @@ final class SettingsWindow: NSWindow, NSWindowDelegate {
         tabs.selectedTabViewItemIndex = last.flatMap(SettingsPane.allCases.firstIndex) ?? 0
         title = tabs.pane.title
         center()
+    }
+
+    /// Dark, with one colour from the title bar to the bottom.
+    static func dress(_ window: NSWindow) {
+        window.toolbarStyle = .preference
+        window.appearance = .lidward
+        window.backgroundColor = NSColor(Palette.window)
+        window.titlebarAppearsTransparent = true
     }
 
     func present(_ pane: SettingsPane? = nil) {

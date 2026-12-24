@@ -96,7 +96,8 @@ let pausing = status {
 }
 check(
     "the reason for a pause is known before the release is confirmed",
-    pausing.title == "끄는 중" && pausing.pause?.title == "배터리 부족으로 중지됨" && pausing.pause?.note == "20% 미만 · 전원을 연결하면 켜짐")
+    pausing.title == "끄는 중" && pausing.pause?.title == "배터리 부족으로 중지됨"
+        && pausing.pause?.note == "배터리 20% 미만 · 전원을 연결하면 켜짐")
 check(
     "a safety stop pauses only what the user chose",
     [(false, "AC"), (true, "battery")].allSatisfy { trigger, power in
@@ -515,7 +516,7 @@ check(
     "a warning only once macOS itself warns, everywhere in the panel",
     ["AC", "battery"].allSatisfy { power in
         stopped(38, 3, on: power).pause?.note == "macOS 과열 경고 · 끝나면 켜짐"
-            && stopped(38, 3, on: power).vitals.contains { $0.short == "38°C 과열" && $0.full == "38°C · macOS 과열 경고" }
+            && stopped(38, 3, on: power).vitals.contains { $0.short == "38°C" && $0.full == "38°C · macOS 과열 경고" }
     })
 check(
     "on battery it stops one level sooner, and says at which",
@@ -717,6 +718,9 @@ kept.upgrade()
 check("every setting is remembered, and the upgrade runs once", kept.options == changed)
 kept.lastTime = 120
 check("the last time too", kept.lastTime == 120)
+check(
+    "a time that only earlier versions had doesn't become no limit",
+    [15, 240, 480, 720].allSatisfy { preferences(["timerMinutes": $0]).lastTime == $0 })
 let unreadable = preferences([
     "updates": "always", "notices": 1, "ending": "restart", "idleDimMinutes": 7,
     "alertEnding": 7, "reconnectMinutes": 2,

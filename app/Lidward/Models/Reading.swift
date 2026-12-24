@@ -39,18 +39,16 @@ extension DaemonStatus {
             alert: discharging && battery < choice.floor)
     }
 
-    /// A number, and a word only once macOS itself warns.
+    /// A number, and words only once macOS itself warns.
     private var heat: Reading? {
-        let warning = overheated
-        guard celsius != nil || warning else { return nil }
         let degrees = celsius.map { "\($0)°C" }
-        func line(_ word: String, _ separator: String) -> String {
-            [degrees, warning ? word : nil].compactMap { $0 }.joined(separator: separator)
-        }
+        guard let short = degrees ?? (overheated ? tr("과열", "Too Hot") : nil) else { return nil }
+        let warning = overheated ? tr("macOS 과열 경고", "macOS heat warning") : nil
         return Reading(
-            symbol: warning ? "thermometer.high" : "thermometer.medium", title: tr("배터리 온도", "Battery temperature"),
-            short: line(tr("과열", "Too Hot"), " "), full: line(tr("macOS 과열 경고", "macOS heat warning"), " · "),
-            alert: warning || phase == "thermal")
+            symbol: overheated ? "thermometer.high" : "thermometer.medium",
+            title: tr("배터리 온도", "Battery temperature"), short: short,
+            full: [degrees, warning].compactMap { $0 }.joined(separator: " · "), alert: overheated || phase == "thermal"
+        )
     }
 
     private var lid: Reading? {

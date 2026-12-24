@@ -218,7 +218,10 @@ final class AppModel {
     func perform(_ command: MenuCommand) {
         guard live, !busy else { return }
         switch command {
-        case .on(.power): choose(byPower, now: ["--on-power", "on"])
+        case .on(.power):
+            var choice = byPower
+            choice.onPower = true
+            choose(choice, now: ["--on-power", "on"])
         case .on(.minutes(let minutes)):
             var choice = shown.choice
             choice.until = minutes > 0 ? Date().addingTimeInterval(Double(minutes) * 60) : nil
