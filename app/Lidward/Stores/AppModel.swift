@@ -49,7 +49,7 @@ final class AppModel {
         monitor.changed = { [weak self] in self?.statusChanged() }
         monitor.watch()
         monitor.reload()
-        preferences.upgrade()
+        preferences.upgrade(service: status.version)
         options = preferences.options
         AppLog.note(
             "app_start", "the app started", .info,

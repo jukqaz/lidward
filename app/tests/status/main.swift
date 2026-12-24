@@ -594,11 +594,11 @@ check("another app keeps it on", ranOut((0, timing), (61, foreignly), (200, fore
 // A path, because macOS never deletes a file in Library/Preferences.
 let suite = FileManager.default.temporaryDirectory.appending(path: "LidwardPreferencesTests.\(UUID().uuidString)").path
 let store = UserDefaults(suiteName: suite)!
-func preferences(_ old: [String: Any] = [:]) -> Preferences {
+func preferences(_ old: [String: Any] = [:], service: String? = nil) -> Preferences {
     store.removePersistentDomain(forName: suite)
     for (key, value) in old { store.set(value, forKey: key) }
     let p = Preferences(store)
-    p.upgrade()
+    p.upgrade(service: service)
     return p
 }
 check("a new user starts with nothing on", preferences().options == Options())
@@ -607,6 +607,41 @@ check(
     preferences(["notices": "all", "reconnectWiFi": true]).options
         == Options(alerts: every.alerts, wifiMinutes: 3)
         && preferences(["notices": "never", "reconnectWiFi": false]).options == Options())
+// 0.8 was on without being asked. A service from then is the sign.
+let early = Options(updates: .install, countdown: true, alerts: every.alerts)
+check("0.8 as it came", preferences(service: "0.8.0").options == early)
+check(
+    "what was turned off in 0.8 stays off",
+    preferences(
+        ["automaticUpdates": false, "notifyEvents": false, "menuBarCountdown": false, "idleDimMinutes": 5],
+        service: "0.8.0"
+    ).options == Options(updates: .never, idleMinutes: 5)
+        && preferences(["automaticUpdates": false]).options
+            == Options(updates: .never, countdown: true, alerts: every.alerts)
+)
+check(
+    "0.9 has asked, so only its own choices count",
+    preferences(["asksFirst": true], service: "0.9.0").options == Options()
+        && preferences(["asksFirst": true], service: "0.8.0").options == Options()
+        && preferences(["asksFirst": true, "updates": "install", "notices": "important"], service: "0.9.0").options
+            == Options(updates: .install, alerts: every.alerts)
+)
+check(
+    "someone who began with 0.10.0 gets nothing new",
+    preferences(service: "0.10.0").options == Options()
+        && preferences(["updates": "never", "alertEnding": 1], service: "0.10.0").options
+            == Options(updates: .never, alerts: Alerts(ending: 1))
+)
+check(
+    "nor someone who went from 0.8 through 0.10.0",
+    preferences(["automaticUpdates": false, "menuBarCountdown": true], service: "0.10.0").options
+        == Options(countdown: true)
+        && preferences(["updates": "never", "menuBarCountdown": false, "alertPaused": true], service: "0.8.0").options
+            == Options(updates: .never, alerts: Alerts(paused: true))
+)
+let fresh = preferences()
+fresh.upgrade(service: "0.8.0")
+check("asked once", fresh.options == Options())
 let kept = preferences()
 let changed = Options(
     updates: .notify, countdown: false, alerts: Alerts(paused: false, ending: 1, heat: 10), ending: .sleep,

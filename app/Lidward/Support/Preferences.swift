@@ -43,14 +43,24 @@ struct Preferences {
         }
     }
 
-    /// Carries over what 0.9 saved, once: one level for all notices, and one
-    /// delay for Wi-Fi.
-    func upgrade() {
-        if let level = store.object(forKey: "notices") as? String, level != "never" {
-            options.alerts = Alerts(paused: true, ending: 5, heat: 5)
-        }
+    /// Carries over what an earlier version saved, once. 0.9 had one level for
+    /// all notices, and one delay for Wi-Fi. Before 0.9 some settings were on
+    /// without being asked, and someone who used it then keeps them. The service
+    /// tells, because it is updated after the app.
+    func upgrade(service: String? = nil) {
+        let alerts = Alerts(paused: true, ending: 5, heat: 5)
+        if let level = store.object(forKey: "notices") as? String, level != "never" { options.alerts = alerts }
         if store.object(forKey: "reconnectWiFi") as? Bool == true { options.wifiMinutes = 3 }
-        for key in ["notices", "reconnectWiFi"] { store.removeObject(forKey: key) }
+        let automatic = store.object(forKey: "automaticUpdates") as? Bool
+        let early = service.map { LidwardVersion.isOlder($0, than: "0.9.0") == true } ?? (automatic != nil)
+        // 0.9 set this, too.
+        if early, !store.bool(forKey: "asksFirst") {
+            if store.object(forKey: "updates") == nil { options.updates = automatic == false ? .never : .install }
+            if store.object(forKey: "notifyEvents") as? Bool != false, !options.alerts.isOn { options.alerts = alerts }
+            if store.object(forKey: "menuBarCountdown") == nil { options.countdown = true }
+        }
+        store.set(true, forKey: "asksFirst")
+        for key in ["notices", "reconnectWiFi", "automaticUpdates", "notifyEvents"] { store.removeObject(forKey: key) }
     }
 
     /// When Lidward turned Wi-Fi off, until it is on again.
