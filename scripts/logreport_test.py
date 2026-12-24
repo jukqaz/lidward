@@ -6,6 +6,7 @@ import sys
 import tempfile
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 
 import logreport
 from logreport import CHECKS, Log, at, judge, parse_duration
@@ -115,6 +116,8 @@ for name, lines, expected, *since in [
     ("끝난 뒤 동작", [DARK, ended("screen"), *LATER], [True]),
     ("끝난 뒤 동작", [DARK, BRIGHT, ended("screen"), *LATER], [False]),
     ("끝난 뒤 동작", [DARK, ended("sleep"), *LATER], [False]),
+    # Nobody knows what a restart of the Mac left on the screen.
+    ("끝난 뒤 동작", [DARK, line(5, "start", version="0.10.0", awake_s=25), ended("screen"), *LATER], [False]),
     # Another wait chosen meanwhile makes the first one void.
     ("전원이 끊긴 뒤 유예", [*CUT, wait(10, 300), snapshot(200, dict(ON, power="battery"))], []),
     # A time that ended while the service was off needs nothing when it is read again.
@@ -123,7 +126,9 @@ for name, lines, expected, *since in [
     # A window judges by what was set before it, and only what is in it.
     ("전원이 끊긴 뒤 유예", [wait(1, 300), *CUT, line(305, "changed", "phase holding -> released", **OFF)], [True], 4),
     ("닫은 동안 화면 유지", [snapshot(2, ON), DARK, *LATER], [False, True], 1),
-    ("닫은 동안 화면 유지", [DARK, *LATER], [True], 300),
+    ("닫은 동안 화면 유지", [DARK, *LATER], [], 300),
+    # A sleep that began before the window but ended in it is a problem of the window.
+    ("닫은 채 깨어 있음", [line(400, "system_sleep", slept_s=300)], [False], 200),
 ]:
     seen = verdicts(name, lines, *since)
     assert seen == expected, f"{name}: {seen} instead of {expected}"
@@ -132,22 +137,27 @@ assert not Log([line(0, "start", version="0.9.0"), line(1, "holding", **OFF)]).e
 assert [parse_duration(s) for s in ("90", "30m", "12h", "7d", "1h30m")] == [5400, 1800, 43200, 604800, 5400]
 
 
-def report(lines, since):
-    """What is printed about a saved log. The period is a text, or starts at this second of the log."""
+def report(lines, since, live=False):
+    """What is printed about a saved log, or about what `lidward logs` says if it is asked for all of it.
+    The period is a text, or starts at this second of the log."""
     since = since if isinstance(since, str) else f"{time.time() - T0 - since:.0f}s"
-    with tempfile.NamedTemporaryFile("w", suffix=".jsonl") as f:
-        f.write("\n".join(lines))
-        f.flush()
-        command = [sys.executable, "-B", logreport.__file__, "--since", since, f.name]
+    with tempfile.TemporaryDirectory() as folder:
+        saved, lidward = Path(folder, "saved.jsonl"), Path(folder, "lidward")
+        saved.write_text("\n".join(lines))
+        lidward.write_text(f'#!/bin/sh\ncase "$*" in *--since*) exit 1;; esac\ncat "{saved}"\n')
+        lidward.chmod(0o755)
+        command = [sys.executable, "-B", logreport.__file__, "--since", since, lidward if live else saved]
         return subprocess.run(command, capture_output=True, text=True)
 
 
 HOUR = START + [line(10, "io", "too early", "ERROR"), snapshot(900, ON), snapshot(1800, ON),
                 line(1810, "service", "the service is silent", "WARN", **APP)]
 seen = report(HOUR, 600)
+assert seen.stdout == report(HOUR, 600, live=True).stdout, "what came before the period is needed too"
 assert seen.returncode == 0 and "the service is silent" in seen.stdout, "a warning is shown, but isn't a problem"
 assert "too early" not in seen.stdout and "모두 20분" in seen.stdout, f"counts what came before: {seen.stdout}"
 assert f"판정 기간 {at(T0 + 600)[:-2]}" in seen.stdout, "the period is missing"
-assert "기록이 없습니다" in report(HOUR, 2000).stderr, "an empty window has to say so"
+for start in 1805, 2000:
+    assert "기록이 없습니다" in report(HOUR, start).stderr, "a window without the service has to say so"
 assert "--since 7x" in report(HOUR, "7x").stderr, "a period it can't read has to say so"
 print(f"{len(CASES)} checks tell a failure from a success")

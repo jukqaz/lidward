@@ -57,6 +57,8 @@ class Log:
             now["version"] = tuple(map(int, e.get("version", "0").split(".")))
         if name == "start":
             now.update(dry=e.get("dry_run"), booted=e.get("awake_s", 1e9) < 300)
+            if now["booted"]:
+                now["screen"] = None
         if not app:
             now.update({k: e[k] for k in FACTS if k in e})
         if name == "changed":
@@ -125,14 +127,14 @@ def lasted(log, state):
 def stayed_awake(log):
     for i, e, was in log.all("system_sleep"):
         if closed_on(was):
-            yield e["t"] - e["slept_s"], False, f"켜 둔 채 {e['slept_s']}초 잠듦. 직접 재웠다면 정상"
+            yield e["t"], False, f"{at(e['t'] - e['slept_s'])}부터 켜 둔 채 {e['slept_s']}초 잠듦. 직접 재웠다면 정상"
     yield from lasted(log, closed_on)
 
 
 def display_stayed_on(log):
     # Only the app hears of the display.
     def kept(now):
-        return closed_on(now) and now.get("display") and now.get("app")
+        return closed_on(now) and now.get("display") and now.get("app") and now.get("screen") != "off"
 
     for i, e, was in log.all("mac", "the displays turned off"):
         if kept(was):
@@ -302,7 +304,7 @@ def main():
         lines = subprocess.run(command, capture_output=True, text=True).stdout.splitlines()
     log = Log(lines, since)
     events = [e for e in log.events if e["t"] >= since]
-    if not events:
+    if all(e.get("by") == "app" for e in events):
         sys.exit(f"{at(since) + '부터 ' if since else ''}{'.'.join(map(str, FIRST))} 이후 서비스의 기록이 없습니다. (전체 {len(lines)}줄)")
     print(f"판정 기간 {at(max(since, log.events[0]['t']))} ~ {at(events[-1]['t'])} · {len(events)}줄\n")
     failed = 0
