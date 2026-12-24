@@ -83,7 +83,7 @@ extension UpdateController {
         precondition(!busy && message.hasPrefix("업데이트 0.5.0 있음") && message.contains("전원"))
         pending = nil
         defer {
-            for key in ["updateCheckedVersion", "nextUpdateCheck", "updateResult"] {
+            for key in ["updateCheckedVersion", "updateLanguage", "nextUpdateCheck", "updateResult"] {
                 defaults.removeObject(forKey: key)
             }
         }
@@ -101,6 +101,13 @@ extension UpdateController {
         same.mode = .notify
         same.mode = .install
         precondition(!same.busy && same.message == message)
+        Language.korean = false
+        let english = UpdateController()
+        english.restoreSchedule()
+        Language.korean = true
+        precondition(english.message.isEmpty && english.nextCheck < Date())
+        failed(AppUpdate.Failure.installed)
+        precondition((3500...3600).contains(nextCheck.timeIntervalSinceNow) && note?.contains("태그") == true)
         defaults.removeObject(forKey: "updateCheckedVersion")
         let legacy = UpdateController()
         legacy.restoreSchedule()
