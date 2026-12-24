@@ -264,6 +264,7 @@ enum PanelTests {
         let cut = Samples.named("power-cut")
         let said = [
             Samples.named("timer-off").spoken.contains("Off at"), cut.spoken.contains("20 sec"),
+            cut.spokenCountdown == "20 seconds", Samples.named("off").spokenCountdown.isEmpty,
             [Span.minutes(30), .minutes(60), .minutes(120), .power].map(\.spoken)
                 == ["30 minutes", "1 hour", "2 hours", "If Plugged In"],
         ]

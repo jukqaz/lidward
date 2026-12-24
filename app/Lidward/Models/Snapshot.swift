@@ -74,10 +74,15 @@ struct MenuSnapshot: Equatable {
     /// The service takes up to a second to notice the end. Until then it is 0.
     private var left: Int? { secondsLeft ?? status.choice.until.map { _ in 0 } }
 
+    private var remaining: Int? { status.holding ? status.graceSeconds ?? left : nil }
+
     /// Counts down in the menu bar and in the panel.
-    var countdown: String? {
-        guard status.holding else { return nil }
-        return (status.graceSeconds ?? left).map(DaemonStatus.countdown)
+    var countdown: String? { remaining.map(DaemonStatus.countdown) }
+
+    /// The same for VoiceOver, which reads “1:59:48” like a time of day.
+    var spokenCountdown: String {
+        let locale = Locale(identifier: Language.korean ? "ko" : "en")
+        return remaining.map { Duration.seconds($0).formatted(.units(width: .wide).locale(locale)) } ?? ""
     }
 
     /// The panel's large line: the time left or the state, never a reading.

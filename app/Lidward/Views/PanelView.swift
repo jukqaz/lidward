@@ -73,7 +73,7 @@ struct PanelView: View {
             .accessibilityHidden(true)
             HStack(spacing: 0) {
                 // With the line below, so that it comes before the button.
-                headline.accessibilityLabel(state.spoken).accessibilityValue(state.countdown ?? "")
+                headline.accessibilityLabel(state.spoken).accessibilityValue(state.spokenCountdown)
                 Spacer(minLength: 8)
                 if let step = state.serviceStep {
                     Button {
