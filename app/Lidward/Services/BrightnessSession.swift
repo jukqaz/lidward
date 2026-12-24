@@ -167,8 +167,8 @@ final class BrightnessSession {
             idleDimmedAt = nil
         }
         // The level of an ended idle dim is no choice: take it back and restore.
-        if lid == false, !ownsPanel, let ended = givenBack, let current = panel.read() {
-            if ended.showsIdleLevel(current) { saved = ended } else if status.running { givenBack = nil }
+        if status.running, lid == false, !ownsPanel, let ended = givenBack, let current = panel.read() {
+            if ended.showsIdleLevel(current) { saved = ended } else { givenBack = nil }
         }
         var input = Policy.Inputs(
             holding: holding, displayHeld: settled, lidClosed: lid, idleDimMinutes: idleDelay, idleFloor: idleFloor,

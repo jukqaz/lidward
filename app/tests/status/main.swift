@@ -666,9 +666,9 @@ func preferences(_ old: [String: Any] = [:], service: String? = nil) -> Preferen
 check("a new user starts with nothing on", preferences().options == Options())
 check(
     "0.9 had one level for notices and one delay for Wi-Fi",
-    preferences(["notices": "all", "reconnectWiFi": true]).options
+    preferences(["asksFirst": true, "notices": "all", "reconnectWiFi": true]).options
         == Options(alerts: every.alerts, wifiMinutes: 3)
-        && preferences(["notices": "never", "reconnectWiFi": false]).options == Options())
+        && preferences(["asksFirst": true, "notices": "never", "reconnectWiFi": false]).options == Options())
 // 0.8 was on without being asked. A service from then is the sign.
 let early = Options(updates: .install, countdown: true, alerts: every.alerts)
 check("0.8 as it came", preferences(service: "0.8.0").options == early)
@@ -700,10 +700,14 @@ check(
         == Options(countdown: true)
         && preferences(["updates": "never", "menuBarCountdown": false, "alertPaused": true], service: "0.8.0").options
             == Options(updates: .never, alerts: Alerts(paused: true))
+        && preferences(["alertPaused": false], service: "0.8.0").options == Options(updates: .install, countdown: true)
 )
-let fresh = preferences()
+let fresh = preferences(service: "0.10.1")
 fresh.upgrade(service: "0.8.0")
 check("asked once", fresh.options == Options())
+let silent = preferences()
+silent.upgrade(service: "0.8.0")
+check("a service that was silent at first still tells", silent.options == early)
 let kept = preferences()
 let changed = Options(
     updates: .notify, countdown: false, alerts: Alerts(paused: false, ending: 1, heat: 10), ending: .sleep,

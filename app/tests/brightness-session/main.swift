@@ -743,6 +743,15 @@ test("turning up a dimmed screen past its first level wins") { r in
     r.tick(302, false, idle: 0)
     return r.panel.writes == [0.2] && r.panel.value == 0.8 && !r.session.ownsPanel
 }
+test("without a service the idle level is a choice like any other") { r in
+    r.dimToFloor()
+    r.status.fresh = false
+    for t in 302...306 { r.tick(t) }
+    guard r.panel.value == 0.64 else { return false }
+    r.panel.value = 0.2
+    for t in 400...404 { r.tick(t) }
+    return r.panel.value == 0.2 && !r.session.ownsPanel
+}
 test("duplicate notifications cannot turn a single missing report into a restore") { r in
     r.close()
     r.status.fresh = false
