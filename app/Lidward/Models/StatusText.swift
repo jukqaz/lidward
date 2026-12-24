@@ -196,7 +196,7 @@ extension DaemonStatus {
     static func duration(_ minutes: Int) -> String {
         let (hours, rest) = (minutes / 60, minutes % 60)
         let parts = [
-            hours > 0 ? tr("\(hours)시간", "\(hours)h") : nil, rest > 0 ? tr("\(rest)분", "\(rest)m") : nil,
+            hours > 0 ? tr("\(hours)시간", "\(hours)h") : nil, rest > 0 || hours == 0 ? tr("\(rest)분", "\(rest)m") : nil,
         ]
         return parts.compactMap { $0 }.joined(separator: " ")
     }

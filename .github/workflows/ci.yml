@@ -6,7 +6,7 @@ on:
     paths-ignore: &docs
       - '**/*.md'
       - 'docs/**'
-      - 'LICENSE-*'
+      - 'LICENSE'
       - '.github/workflows/publish.yml'
   pull_request:
     paths-ignore: *docs
@@ -59,10 +59,7 @@ jobs:
       - run: >-
           swift format lint --strict -r app/Lidward app/tests
           app/tools/make-icon.swift app/tools/verify-update.swift
-      - name: Build and verify the signed app
-        run: |
-          sh app/build.sh
-          codesign --verify --deep --strict app/build/Lidward.app
+      - run: sh app/build.sh # Verifies the signature, too.
       - name: Power simulations, app tests and the real windows
         shell: bash
         run: |

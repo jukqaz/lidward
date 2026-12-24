@@ -284,8 +284,7 @@ struct SettingsView: View {
                 range: Choice.heats, step: 1
             ) { Self.degrees($0) }
             LabeledContent {
-                Text(state.status.thermalPressure.map { tr("\($0)/4", "\($0) of 4") } ?? Self.unknown())
-                    .monospacedDigit()
+                Text(heatLevel.map { tr("\($0)/4", "\($0) of 4") } ?? Self.unknown()).monospacedDigit()
             } label: {
                 Text(tr("macOS 발열 단계", "macOS heat level"))
                 Text(tr("3부터 중지", "Pauses at 3"))
@@ -304,9 +303,12 @@ struct SettingsView: View {
         .disabled(!state.canChoose)
     }
 
+    /// A service that stopped leaves its last values behind.
+    private var heatLevel: Int? { state.status.running ? state.status.thermalPressure : nil }
+
     /// What the battery measures, to choose by.
     private var temperatureNote: String? {
-        guard let now = state.status.celsius else {
+        guard state.status.running, let now = state.status.celsius else {
             return tr("배터리 온도를 읽지 못함", "Couldn’t read the battery’s temperature")
         }
         let current = tr("지금 \(now)°C", "Now \(now)°C")
@@ -321,7 +323,7 @@ struct SettingsView: View {
                 otherApps
             } label: {
                 HStack(spacing: 10) {
-                    Icon.apps.view(20).foregroundStyle(.secondary).frame(width: 24, height: 24)
+                    Icon.apps.view(18).foregroundStyle(.secondary).frame(width: 24, height: 24)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(tr("절전 방지 중인 다른 앱", "Other apps keeping it awake"))
@@ -374,14 +376,11 @@ struct SettingsView: View {
         return LabeledContent {
             Text(known ?? Words.checking).monospacedDigit()
         } label: {
-            label(symbol.view(20).foregroundStyle(.secondary), title)
+            label(symbol.view(18).foregroundStyle(.secondary), title)
         }
     }
 
-    private static func lasted(_ seconds: Double) -> String {
-        let minutes = Int(seconds / 60)
-        return minutes > 0 ? DaemonStatus.duration(minutes) : tr("0분", "0m")
-    }
+    private static func lasted(_ seconds: Double) -> String { DaemonStatus.duration(Int(seconds / 60)) }
 
     @ViewBuilder private var activity: some View {
         if let recent = state.recent, !recent.events.isEmpty {

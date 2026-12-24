@@ -55,10 +55,10 @@ enum MenuBarIcon {
     /// On a grid of 18, whose lines fall on whole pixels at 2x.
     static func drawing(_ g: Glyph) -> Drawing {
         let box = Drawing.box
-        let lid = "M4.25 2h9.5A2.25 2.25 0 0 1 16 4.25v7.5a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-7.5A2.25 2.25 0 0 1 4.25 2z"
-        let glass = "M4.25 3.5h9.5a.75.75 0 0 1 .75.75v7.1H3.5v-7.1a.75.75 0 0 1 .75-.75z"
+        let lid = "M4.25 2h9.5A2.25 2.25 0 0 1 16 4.25v7.25a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-7.25A2.25 2.25 0 0 1 4.25 2z"
+        let glass = "M4.25 3.5h9.5a.75.75 0 0 1 .75.75v6.75H3.5v-6.75a.75.75 0 0 1 .75-.75z"
         let deck =
-            "M1.4 14h5.2l.4.75h4l.4-.75h5.2a.4.4 0 0 1 .4.4v.1a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 1 14.5v-.1"
+            "M1.4 14h5.2l.4.5h4l.4-.5h5.2a.4.4 0 0 1 .4.4v.1a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 1 14.5v-.1"
             + "a.4.4 0 0 1 .4-.4z"
         let (solid, empty) = (deck + lid, deck + lid + glass)
         return switch g {

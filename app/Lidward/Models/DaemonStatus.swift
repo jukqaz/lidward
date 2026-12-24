@@ -6,7 +6,6 @@ let statusPath = "/var/run/lidward/status.json"
 struct DaemonStatus: Equatable {
     var fresh = false
     var installed = false
-    var pid: Int?
     var phase = "unknown"
     var sleepDisabled: Bool?
     var pendingSleepDisabled: Bool?
@@ -24,8 +23,6 @@ struct DaemonStatus: Equatable {
     var settingsError: String?
     var version: String?
     var thermalPressure: Int?
-    /// Why it is on: “timer”, “on” without an end, or “ac”.
-    var reason: String?
     /// What 0.8 goes by without a running time: "auto" follows the power.
     var mode: String?
     var choice = Choice()
@@ -74,10 +71,9 @@ struct DaemonStatus: Equatable {
             let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         else { return s }
         let updated = (o["updated_at"] as? NSNumber)?.doubleValue ?? 0
-        s.pid = o["pid"] as? Int
         s.fresh =
             abs(Date().timeIntervalSince1970 - updated) <= 30
-            && processExists(s.pid) && o["dry_run"] as? Bool == false && o["discharging"] is Bool
+            && processExists(o["pid"] as? Int) && o["dry_run"] as? Bool == false && o["discharging"] is Bool
         s.sleepDisabled = o["sleep_disabled"] as? Bool
         s.pendingSleepDisabled = o["pending_sleep_disabled"] as? Bool
         if let error = o["last_error"] as? String, let at = o["last_error_at"] as? NSNumber {
@@ -99,7 +95,6 @@ struct DaemonStatus: Equatable {
         s.displayHeld = o["display_held"] as? Bool ?? false
         s.displayRequested = o["display_requested"] as? Bool
         s.settingsError = o["settings_error"] as? String
-        s.reason = o["reason"] as? String
         s.mode = o["mode"] as? String
         s.choice = Choice.read(o["conditions"] as? [String: Any] ?? [:])
         s.powerMuted = o["power_muted"] as? Bool ?? false

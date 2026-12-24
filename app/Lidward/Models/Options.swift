@@ -43,7 +43,7 @@ enum Ending: String, CaseIterable {
 /// What the app itself does, apart from the service. Nothing is on until chosen.
 struct Options: Equatable {
     var updates = UpdateMode.notify
-    /// Show the time left in the menu bar, in the place of the light.
+    /// Show the time left in the menu bar, next to the mark.
     var countdown = false
     var alerts = Alerts()
     var ending = Ending.nothing

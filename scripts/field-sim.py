@@ -32,7 +32,6 @@ BASE = Path(tempfile.mkdtemp(prefix="lidward-sim-"))
 
 class Sim:
     def __init__(self, name):
-        self.name = name
         self.root = BASE / name
         self.run = self.root / "var/run/lidward"
         self.log = self.root / "var/log/lidward/lidward.jsonl"
@@ -153,20 +152,18 @@ class Sim:
         while time.monotonic() - start < timeout:
             if pred():
                 self.ok(what, f"{time.monotonic() - start:.1f}s")
-                return True
+                return
             time.sleep(0.25)
         self.fail(what, f"not within {timeout}s (phase={self.phase()})")
-        return False
 
     def never(self, what, pred, duration):
         start = time.monotonic()
         while time.monotonic() - start < duration:
             if pred():
                 self.fail(what, f"happened after {time.monotonic() - start:.1f}s")
-                return False
+                return
             time.sleep(0.5)
         self.ok(what, f"held for {duration}s")
-        return True
 
     def ok(self, what, detail=""):
         self.checks.append((True, what, detail))
@@ -886,7 +883,7 @@ def run(fn, results):
     s = Sim(fn.__name__)
     try:
         fn(s)
-    except Exception as e:  # noqa: BLE001 - report, keep the others going
+    except Exception as e:  # Report, keep the others going.
         s.fail("crashed", repr(e))
     finally:
         s.stop()

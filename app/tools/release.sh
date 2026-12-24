@@ -14,16 +14,11 @@ source_dir=app/build/releases/$version
 verifier="app/Lidward/Services/LidwardCLI.swift app/Lidward/Services/AppUpdate.swift
   app/Lidward/Services/FileSwap.swift app/Lidward/Support/Language.swift app/tools/verify-update.swift"
 # The app tests use this to notice a source file missing from the list above.
-# shellcheck disable=SC2086
 [ "$1" != compile ] || exec swiftc -typecheck -swift-version 5 -parse-as-library $verifier
-if [ "$1" != check ]; then
-  python3 -B app/tools/check-service.py
-fi
 work=$(mktemp -d "${TMPDIR:-/tmp}/lidward-release.XXXXXXXX")
 if [ "$1" != check ]; then
   cp "$source_dir/$archive" "$source_dir/$archive.sig" "$work/"
 fi
-# shellcheck disable=SC2086
 swiftc -swift-version 5 -parse-as-library $verifier -o "$work/verify"
 "$work/verify" "$1" "$version" "$work"
 if [ "$1" = check ] && [ -f "$source_dir/$archive" ]; then

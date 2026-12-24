@@ -568,7 +568,7 @@ enum PanelTests {
         // Together with its title bar it fits the smallest built-in screen.
         let grows = heights[0] < heights[1] && heights[1] < heights[2] && heights[2] < 700
         let raw = String(repeating: "X", count: 2000)
-        let line = #"{"timestamp":"2026-01-01T03:04:05Z","event":"system_sleep","message":"\#(raw)"}"#
+        let line = #"{"timestamp":"2026-01-01T03:04:05.000Z","event":"system_sleep","message":"\#(raw)"}"#
         check(
             "history",
             grows && LogEvent.read(line).events.map(\.title) == ["깨어남"],

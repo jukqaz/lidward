@@ -258,7 +258,7 @@ struct PanelView: View {
         } label: {
             Icon.gear.view(19).foregroundStyle(Palette.quiet)
                 .overlay(alignment: .topTrailing) {
-                    if state.updateFound { Circle().fill(Palette.alert).frame(width: 7, height: 7).offset(x: 2, y: -2) }
+                    if state.updateFound { Circle().fill(Palette.alert).frame(width: 7, height: 7).offset(x: 1, y: -1) }
                 }
                 .frame(width: Self.control, height: Self.control).contentShape(.circle)
         }

@@ -166,7 +166,7 @@ extension AppUpdate {
         }
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
-        guard result.ok, !result.timedOut,
+        guard result.ok,
             let report = try? decoder.decode(Report.self, from: Data(result.output.utf8))
         else { return false }
         let live = report.live

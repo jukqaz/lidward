@@ -4,10 +4,7 @@ import Foundation
 /// Built-in panel brightness through private DisplayServices, loaded at run
 /// time so a missing symbol only disables the feature.
 ///
-/// macOS has no public API for this, so this file (with FileSwap.swift) is
-/// one of two in the app that use unsafe code: the symbol lookup, the C calls,
-/// and the CoreGraphics display lists. Each use is marked `unsafe`; the
-/// stored closures are safe.
+/// macOS has no public API for this. The stored closures are safe.
 final class Brightness: BrightnessPanel {
     private typealias GetFn = @convention(c) (UInt32, UnsafeMutablePointer<Float>) -> Int32
     private typealias SetFn = @convention(c) (UInt32, Float) -> Int32
@@ -34,27 +31,20 @@ final class Brightness: BrightnessPanel {
     var supported: Bool { getFn != nil && setFn != nil }
     var available: Bool { supported && builtin() != nil }
 
-    // With the lid closed macOS can drop the built-in panel from both display
-    // lists, so remember the last id seen while it was listed.
+    // With the lid closed macOS can drop the built-in panel from the display
+    // list, so remember the last id seen while it was listed.
     private var lastBuiltin: CGDirectDisplayID?
 
     func builtin() -> CGDirectDisplayID? {
         let limit: UInt32 = 16
         var ids = [CGDirectDisplayID](repeating: 0, count: Int(limit))
-        for online in [true, false] {
-            var n: UInt32 = 0
-            // Both functions write at most `limit` IDs into the same buffer.
-            let result: CGError
-            if online {
-                result = unsafe CGGetOnlineDisplayList(limit, &ids, &n)
-            } else {
-                result = unsafe CGGetActiveDisplayList(limit, &ids, &n)
-            }
-            guard result == .success else { continue }
-            if let d = ids.prefix(Int(n)).first(where: { CGDisplayIsBuiltin($0) != 0 }) {
-                lastBuiltin = d
-                return d
-            }
+        var n: UInt32 = 0
+        // It writes at most `limit` IDs into the buffer.
+        if unsafe CGGetOnlineDisplayList(limit, &ids, &n) == .success,
+            let d = ids.prefix(Int(n)).first(where: { CGDisplayIsBuiltin($0) != 0 })
+        {
+            lastBuiltin = d
+            return d
         }
         // Reconfiguration can invalidate a cached ID. Never send a write
         // to it unless CoreGraphics still identifies the internal panel.
@@ -67,7 +57,6 @@ final class Brightness: BrightnessPanel {
         return f(d)
     }
 
-    @discardableResult
     func write(_ v: Float) -> Bool {
         guard let f = setFn, let d = builtin() else { return false }
         return f(d, min(max(v, 0), 1))

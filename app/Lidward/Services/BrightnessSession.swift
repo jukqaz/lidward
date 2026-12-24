@@ -2,7 +2,7 @@ import Foundation
 
 protocol BrightnessPanel {
     func read() -> Float?
-    @discardableResult func write(_ value: Float) -> Bool
+    func write(_ value: Float) -> Bool
 }
 
 /// The display belongs to the active login session. Only the restore record
@@ -13,7 +13,7 @@ final class BrightnessSession {
     private typealias Policy = BrightnessPolicy
 
     enum State {
-        case normal, dark, checking, retrying
+        case normal, dark, retrying
     }
 
     struct Saved: Codable, Equatable {
@@ -117,22 +117,19 @@ final class BrightnessSession {
         saved = Self.pending(in: defaults)
         givenBack = Self.pending(in: defaults, Self.givenBackKey)
         leftover = ownsPanel
-        if ownsPanel { state = .checking }
     }
 
-    /// Only a reading that still describes the panel at the end of this
-    /// tick can be reused by the menu. Never carry it across ticks.
-    @discardableResult func tick(
+    func tick(
         status: DaemonStatus, idleMinutes: Int, idleFloor: Float = 0, replacingService: Bool = false,
         now: Instant = .now, sessionIdle: () -> TimeInterval
-    ) -> Float? {
+    ) {
         // A single missing report can trigger several folder notifications
         // and menu refreshes before the next one-second sample.
         if !status.running && status.installed && ownsPanel {
             let since = missingSince ?? now
             missingSince = since
             let grace = replacingService && state == .dark ? 10 : 1
-            guard now >= since.advanced(by: .seconds(grace)) else { return nil }
+            guard now >= since.advanced(by: .seconds(grace)) else { return }
         } else {
             missingSince = nil
         }
@@ -151,7 +148,7 @@ final class BrightnessSession {
                 lidChangedAt = nil
                 stableZero = true
                 recovered(.dark)
-                return 0
+                return
             }
             lidChangedAt = now
             stableZero = false
@@ -206,28 +203,27 @@ final class BrightnessSession {
                     openSample.map({ now >= $0.at.advanced(by: .seconds(10)) }) ?? true
                 {
                     openSample = (now, panel.read())
-                    return openSample?.value
                 }
             } else if lid == nil {
-                state = .checking
+                state = .normal
             }
-            return nil
+            return
         }
 
         if failure?.restoring == true { failure = nil }
         let observed = saved?.unconfirmed?.observed
-        if observed == nil && !ready(now) { return nil }
+        if observed == nil && !ready(now) { return }
         guard let current = panel.read(), (0...1).contains(current) else {
             openSample = nil
             if ready(now) { failed(now, restoring: false) }
-            return nil
+            return
         }
         input.brightness = current
         if lid == true, ownsPanel, current > Policy.lit { input.inputIdle = sessionIdle() }
 
         switch Policy.decide(input) {
         case .dim(let reason):
-            guard ready(now) else { return current }
+            guard ready(now) else { return }
             var target = current
             if lid == true, let sample = openSample, let previous = sample.value,
                 previous > current, previous <= 1, !Policy.matches(previous, current),
@@ -269,11 +265,9 @@ final class BrightnessSession {
             // stronger evidence than a fixed delay alone.
             stableZero = current == 0 && input.lidAge >= 2
             recovered(ownsPanel && (current == 0 || lid == false) ? .dark : .normal)
-            return current
         case .restore:
             break  // handled above
         }
-        return nil
     }
 
     private func remember(_ value: Float, withInput: Bool, now: Instant) {
@@ -297,7 +291,7 @@ final class BrightnessSession {
             restoring: restoring, observed: nil, from: from, writtenAt: ProcessInfo.processInfo.systemUptime)
     }
 
-    @discardableResult private func dim(_ now: Instant, from: Float, to level: Float, initial: Bool = false) -> Bool {
+    private func dim(_ now: Instant, from: Float, to level: Float, initial: Bool = false) -> Bool {
         openSample = nil
         recordWrite(from: from, restoring: false)
         // Before the write: the panel may confirm it only later.
