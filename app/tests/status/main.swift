@@ -33,6 +33,11 @@ for (old, off) in [
         status { ($0.version, $0.power) = (old, "battery") }.olderOff?.joined(separator: " ") == off
             && status { ($0.version, $0.phase, $0.sleepDisabled) = (old, "released", false) }.olderOff == nil)
 }
+for (power, off) in [("battery", "auto"), ("AC", "off")] {
+    check(
+        "a time over 0.8’s own choice to follow the power ends with --mode \(off) on \(power)",
+        status { ($0.version, $0.mode, $0.power) = ("0.8.0", "auto", power) }.olderOff == ["--mode", off])
+}
 check("do not downgrade a newer service", !status { $0.version = "9.0.0" }.needsServiceUpdate)
 check("ambiguous versions cannot force a reinstall", !status { $0.version = "0.5-beta" }.needsServiceUpdate)
 let current = DaemonStatus.minimumServiceVersion

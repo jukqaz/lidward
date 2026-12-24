@@ -26,6 +26,8 @@ struct DaemonStatus: Equatable {
     var thermalPressure: Int?
     /// Why it is on: “timer”, “on” without an end, or “ac”.
     var reason: String?
+    /// What 0.8 goes by without a running time: "auto" follows the power.
+    var mode: String?
     var choice = Choice()
     /// The user turned it off, so power has to come back before it counts.
     var powerMuted = false
@@ -98,6 +100,7 @@ struct DaemonStatus: Equatable {
         s.displayRequested = o["display_requested"] as? Bool
         s.settingsError = o["settings_error"] as? String
         s.reason = o["reason"] as? String
+        s.mode = o["mode"] as? String
         s.choice = Choice.read(o["conditions"] as? [String: Any] ?? [:])
         s.powerMuted = o["power_muted"] as? Bool ?? false
         s.closedMinutes = o["closed_min"] as? Int ?? 0
@@ -175,6 +178,8 @@ struct DaemonStatus: Equatable {
     var olderOff: [String]? {
         guard needsServiceUpdate, holding, let version, LidwardVersion.isOlder(version, than: "0.8.0") == false
         else { return nil }
-        return LidwardVersion.isOlder(version, than: "0.9.0") == false ? ["--for", "off"] : ["--mode", "off"]
+        if LidwardVersion.isOlder(version, than: "0.9.0") == false { return ["--for", "off"] }
+        // On battery only a time keeps "auto" on. Choosing it again ends that.
+        return ["--mode", mode == "auto" && power == "battery" ? "auto" : "off"]
     }
 }
