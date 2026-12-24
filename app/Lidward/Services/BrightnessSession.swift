@@ -40,22 +40,21 @@ final class BrightnessSession {
             }
         }
         var unconfirmed: Unconfirmed?
+
+        func showsIdleLevel(_ current: Float) -> Bool {
+            idleLevel.map { BrightnessPolicy.matches(current, $0) } == true
+        }
     }
 
     private let panel: BrightnessPanel
     private let defaults: UserDefaults
     private let log: (String) -> Void
     private static let key = "pendingBrightness"
-    private var saved: Saved? {
-        didSet {
-            guard saved != oldValue else { return }
-            if let saved {
-                defaults.set(try? PropertyListEncoder().encode(saved), forKey: Self.key)
-            } else {
-                defaults.removeObject(forKey: Self.key)
-            }
-        }
-    }
+    private static let givenBackKey = "givenBackBrightness"
+    private var saved: Saved? { didSet { if saved != oldValue { store(saved, Self.key) } } }
+    /// The last idle dim after its end. macOS can still show its level when
+    /// the lid opens.
+    private var givenBack: Saved? { didSet { if givenBack != oldValue { store(givenBack, Self.givenBackKey) } } }
     var ownsPanel: Bool { saved != nil }
     /// The record comes from a previous run. The user may have chosen another
     /// level since.
@@ -71,7 +70,15 @@ final class BrightnessSession {
     private var possibleOpen: (at: Instant, withInput: Bool)?
     private var failure: (restoring: Bool, count: Int, retryAt: Instant)?
 
-    static func pending(in defaults: UserDefaults = .standard) -> Saved? {
+    private func store(_ record: Saved?, _ key: String) {
+        if let record {
+            defaults.set(try? PropertyListEncoder().encode(record), forKey: key)
+        } else {
+            defaults.removeObject(forKey: key)
+        }
+    }
+
+    static func pending(in defaults: UserDefaults = .standard, _ key: String = key) -> Saved? {
         guard let data = defaults.data(forKey: key),
             let record = try? PropertyListDecoder().decode(Saved.self, from: data),
             record.level > Policy.lit, record.level <= 1
@@ -108,6 +115,7 @@ final class BrightnessSession {
         self.defaults = defaults
         self.log = log
         saved = Self.pending(in: defaults)
+        givenBack = Self.pending(in: defaults, Self.givenBackKey)
         leftover = ownsPanel
         if ownsPanel { state = .checking }
     }
@@ -158,6 +166,10 @@ final class BrightnessSession {
             saved?.forLid = true
             idleDimmedAt = nil
         }
+        // The level of an ended idle dim is no choice: take it back and restore.
+        if lid == false, !ownsPanel, let ended = givenBack, let current = panel.read() {
+            if ended.showsIdleLevel(current) { saved = ended } else if status.running { givenBack = nil }
+        }
         var input = Policy.Inputs(
             holding: holding, displayHeld: settled, lidClosed: lid, idleDimMinutes: idleDelay, idleFloor: idleFloor,
             idleLevel: saved?.idleLevel,
@@ -183,6 +195,8 @@ final class BrightnessSession {
             possibleOpen = nil
             if case .restore(let reason) = Policy.decide(input) {
                 restore(reason: reason, now: now, force: false, sessionIdle: sessionIdle)
+                // The service saw it open: what comes now is a choice.
+                if status.running, lid == false { givenBack = nil }
             } else if !ownsPanel {
                 failure = nil
                 state = .normal
@@ -224,7 +238,9 @@ final class BrightnessSession {
             }
             // Save before the first write, so an interrupted dim can recover.
             idleDimmedAt = lid == false ? now : nil
-            saved = Saved(level: target, original: target, forLid: lid == true)
+            let ended = lid == true ? givenBack : nil
+            if let ended, ended.showsIdleLevel(current) { target = ended.level }
+            saved = Saved(level: target, original: target, forLid: lid == true, idleLevel: ended?.idleLevel)
             let level = lid == true ? 0 : idleFloor
             if dim(now, from: current, to: level, initial: true) {
                 log("dimmed to \(level) (\(reason); restore \(target))")
@@ -235,7 +251,7 @@ final class BrightnessSession {
             }
             guard ready(now) else { break }
             // The lid closed on an idle dim: the only re-dim that isn't a correction.
-            let closing = lid == true && saved?.idleLevel.map { Policy.matches(current, $0) } == true
+            let closing = lid == true && saved?.showsIdleLevel(current) == true
             let level = lid == true ? 0 : idleFloor
             if dim(now, from: current, to: level), closing, let saved {
                 log("dimmed to \(level) (lid closed; restore \(saved.original))")
@@ -308,7 +324,7 @@ final class BrightnessSession {
     ) {
         possibleOpen = nil
         openSample = nil
-        guard let record = saved else { return }
+        guard var record = saved else { return }
         // A partial dim is still our write. Keep its read-back when switching
         // to restore, but never wait for the dim retry deadline.
         if failure?.restoring == false { failure = nil }
@@ -321,6 +337,10 @@ final class BrightnessSession {
             willWrite: { self.recordWrite(from: $0, restoring: true) }, write: panel.write)
         {
         case .done:
+            if record.idleLevel != nil {
+                record.unconfirmed = nil
+                givenBack = record
+            }
             saved = nil
             idleDimmedAt = nil
             stableZero = false

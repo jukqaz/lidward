@@ -668,6 +668,35 @@ test("closing and opening within a second still returns the first level") { r in
     r.tick(311, false, idle: 0)
     return r.panel.value == 0.64 && !r.session.ownsPanel
 }
+test("the idle level picked by hand right after a dim is a choice") { r in
+    r.dimToFloor()
+    r.tick(302, false, idle: 0)
+    guard r.panel.value == 0.64 else { return false }
+    r.panel.value = 0.2
+    r.tick(303, false, idle: 0)
+    return r.panel.value == 0.2 && !r.session.ownsPanel
+}
+for (name, again, restart) in [("", false, false), (", held again", true, false), (", after a restart", false, true)] {
+    for (level, expected) in [(Float(0.2), Float(0.64)), (0.35, 0.35)] {
+        test("hold ended on a closed idle dim\(name): macOS opens at \(level)") { r in
+            r.dimToFloor()
+            r.tick(310)
+            r.status.phase = "released"
+            r.tick(311)
+            guard r.panel.value == 0.64, !r.session.ownsPanel else { return false }
+            if restart { r.session = r.start() }
+            if again { r.status.phase = "holding" }
+            r.tick(330)
+            r.panel.value = level
+            for t in 340...342 { r.tick(t, false, idle: 0) }
+            // It counts once. The same level picked later is a choice.
+            guard r.panel.value == expected else { return false }
+            r.panel.value = 0.2
+            r.tick(343, false, idle: 0)
+            return r.panel.value == 0.2 && !r.session.ownsPanel
+        }
+    }
+}
 test("an idle dim at the chosen level survives an update and a restart") { r in
     r.dimToFloor()
     guard r.session.canHandOff(lidClosed: false), let saved = BrightnessSession.pending(in: store) else { return false }
