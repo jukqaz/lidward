@@ -33,4 +33,6 @@ fi
 /usr/bin/codesign --verify --strict -R='identifier "io.github.jukqaz.lidward.release"' "$out"
 # Only the sealed files belong in the ZIP. Omit local AppleDouble metadata.
 export DITTONORSRC=1
-exec "$out" "$@"
+"$out" "$@"
+# release.sh publishes this pair only from the same commit.
+[ "$1" != package ] || git rev-parse HEAD > "app/build/releases/$version/commit"

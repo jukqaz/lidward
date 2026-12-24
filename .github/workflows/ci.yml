@@ -68,5 +68,5 @@ jobs:
           sh app/tests/run.sh --panel &
           windows=$!
           sh app/tests/run.sh
+          wait "$windows" # First: a broken window must not wait for the simulations.
           wait "$simulation"
-          wait "$windows"

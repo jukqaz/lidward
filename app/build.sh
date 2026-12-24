@@ -38,6 +38,22 @@ cp "$here/Lidward/Resources/AppIcon.icns" "$here/Lidward/Resources/Assets.car" "
 cp "$here/../target/release/lidward" "$out/Contents/MacOS/lidward-cli"
 codesign --force --sign - --identifier io.github.jukqaz.lidward "$out/Contents/MacOS/lidward-cli"
 
+# The licences of what is linked into the CLI ask for their notices.
+cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" "$out/Contents/Resources/Licenses-Rust.html"
+cargo tree --locked --manifest-path "$here/../Cargo.toml" -e normal,no-proc-macro --target aarch64-apple-darwin \
+  --prefix none --no-dedupe --format '{p}' | sort -u | while read -r crate number _; do
+  [ "$crate" != lidward ] || continue
+  found=
+  for file in "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/"$crate-${number#v}"/LICENSE*; do
+    case "$file" in *APACHE | *\*) continue ;; esac
+    printf '\n== %s %s\n\n' "$crate" "${number#v}"
+    cat "$file"
+    found=1
+  done
+  [ "$found" ] || { echo "No licence notice for $crate" >&2; exit 1; }
+done > "$out/Contents/Resources/Licenses.txt"
+[ -s "$out/Contents/Resources/Licenses.txt" ] # A failing cargo tree must not leave it empty.
+
 cat > "$out/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

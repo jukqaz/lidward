@@ -1,12 +1,15 @@
 #!/bin/sh
 # Model tests and isolated app-update fixtures (no Xcode project needed).
-#   run.sh --panel [folder]   the real windows; saves pictures of them there
+#   run.sh --panel [folder [part ...]]   the real windows; saves pictures of them
+#                                        there. "pictures" alone doesn't test.
 set -eu
+folder=
+[ -z "${2-}" ] || { mkdir -p "$2"; folder=$(cd "$2" && pwd); }
 cd "$(dirname "$0")/.."
 out=$(mktemp -d "${TMPDIR:-/tmp}/lidward-app-tests.XXXXXXXX")
 cleanup() {
   for binary in panel brightness-policy brightness-session status updates wifi; do
-    rm -f "$out/$binary"
+    rm -f "$out/$binary" "$out/$binary.log"
   done
   rmdir "$out"
 }
@@ -19,15 +22,14 @@ if [ "${1-}" = --panel ]; then
   swiftc $flags -typecheck Lidward/Support/Palette.swift tools/make-icon.swift &
   pids=$!
   swiftc -j 8 $flags $sources tests/panel/*.swift -o "$out/panel"
-  for part in looks panel general awake safety window ${1:+pictures}; do
-    "$out/panel" $part "$@" &
+  if [ $# -gt 1 ]; then shift; else set -- looks panel general awake safety window ${folder:+pictures}; fi
+  for part; do
+    "$out/panel" "$part" "$folder" &
     pids="$pids $!"
   done
   for pid in $pids; do wait "$pid"; done
   exit 0
 fi
-(cd .. && sh app/tools/release.sh compile)
-echo "PASS  release verifier compiles"
 # Only two app files may contain unsafe code: DisplayServices has no public
 # API (Brightness.swift), and renamex_np has no safe wrapper (FileSwap.swift).
 # The build makes every use explicit.
@@ -39,12 +41,13 @@ if [ -n "$outside" ]; then
 fi
 echo "PASS  unsafe code only in Brightness.swift and FileSwap.swift"
 status="Lidward/Models/DaemonStatus.swift Lidward/Models/Reading.swift Lidward/Models/StatusText.swift Lidward/Models/Choice.swift Lidward/Models/Options.swift Lidward/Support/Icon.swift"
-# The builds don't depend on each other.
-pids=
+# The tests don't depend on each other.
+(cd .. && sh app/tools/release.sh compile && echo "PASS  release verifier compiles") &
+pids=$!
 build() {
   name=$1
   shift
-  swiftc "$@" -o "$out/$name" &
+  { swiftc -wmo "$@" -o "$out/$name" && "$out/$name" > "$out/$name.log"; } &
   pids="$pids $!"
 }
 build brightness-policy Lidward/Services/BrightnessPolicy.swift tests/brightness-policy/main.swift
@@ -58,5 +61,7 @@ build updates Lidward/Services/LidwardCLI.swift Lidward/Services/AppUpdate.swift
   Lidward/Support/Language.swift tests/updates/main.swift
 sh tests/handoff.sh compile &
 pids="$pids $!"
-for pid in $pids; do wait "$pid"; done
-for name in brightness-policy brightness-session status wifi updates; do "$out/$name"; done
+failed=0
+for pid in $pids; do wait "$pid" || failed=1; done
+cat "$out"/*.log
+exit $failed

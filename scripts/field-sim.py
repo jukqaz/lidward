@@ -8,6 +8,9 @@ clearing the flag, a wake from sleep). Dry runs change nothing on the
 system: actions are only logged as "would run".
 
     python3 scripts/field-sim.py [path/to/lidward] [scenario ...]
+
+SPEED=5 in the environment runs the clocks of the scenarios and of the service
+five times faster (fast-clock.c).
 """
 
 import json
@@ -16,7 +19,7 @@ import subprocess
 import sys
 import tempfile
 import threading
-import time
+import time as real
 from pathlib import Path
 
 from logreport import problems
@@ -28,6 +31,21 @@ if args and os.path.sep in args[0]:
     BIN = args.pop(0)
 ONLY = set(args)
 BASE = Path(tempfile.mkdtemp(prefix="lidward-sim-"))
+SPEED = int(os.environ.get("SPEED", "1"))
+FAST = {}
+
+
+class time:
+    """The clock of the scenarios."""
+    start, began = real.time_ns(), real.monotonic()
+    monotonic = staticmethod(lambda: (real.monotonic() - time.began) * SPEED)
+    time = staticmethod(lambda: time.start / 1e9 + time.monotonic())
+    sleep = staticmethod(lambda seconds: real.sleep(seconds / SPEED))
+
+
+if SPEED > 1:
+    FAST = dict(DYLD_INSERT_LIBRARIES=str(BASE / "clock"), SIM_SPEED=str(SPEED), SIM_START=str(time.start))
+    subprocess.run(["cc", "-dynamiclib", HERE / "fast-clock.c", "-o", BASE / "clock"], check=True)
 
 
 class Sim:
@@ -36,7 +54,7 @@ class Sim:
         self.run = self.root / "var/run/lidward"
         self.log = self.root / "var/log/lidward/lidward.jsonl"
         self.control = self.root / "Library/Application Support/lidward/control/conditions.json"
-        self.env = dict(os.environ, LIDWARD_ROOT=str(self.root))
+        self.env = dict(os.environ, LIDWARD_ROOT=str(self.root), **FAST)
         self.checks = []
         self.t0 = time.monotonic()
         self.proc = None
@@ -257,7 +275,7 @@ def heat_choice(s):
     s.conditions(on_power=True, heat_stop=45)
     s.start("power=ac lid=closed celsius=44")
     s.wait("holding", lambda: holding(s, "ac"), 5)
-    s.never("a degree less is fine", lambda: s.phase() == "thermal", 63)
+    time.sleep(12)  # the time below the limit must not count
     s.set("power=ac lid=closed celsius=45")
     s.never("not at once", lambda: s.phase() == "thermal", 55)
     s.wait("then stops", lambda: s.phase() == "thermal" and released(s) and s.has("action", **WOULD_SLEEP), 20)
@@ -269,6 +287,14 @@ def heat_choice(s):
     s.wait("hot again", lambda: s.phase() == "thermal", 76)
     s.choose("--heat-stop", "55")
     s.wait("a higher temperature holds again", lambda: holding(s, "ac"), 9)
+
+
+def heat_below(s):
+    """A degree less than the chosen temperature is fine."""
+    s.conditions(on_power=True, heat_stop=45)
+    s.start("power=ac lid=closed celsius=44")
+    s.wait("holding", lambda: holding(s, "ac"), 5)
+    s.never("a degree less is fine", lambda: s.phase() == "thermal", 63)
 
 
 def heat_from_0_9(s):
@@ -517,6 +543,7 @@ def thermal_battery(s):
 
 def bag_check(s):
     """Released in a bag but still awake: ask to sleep again, 3 times in all."""
+    s.conditions(on_power=True, power_wait=5)
     s.start("power=ac lid=closed")
     s.wait("holding (ac)", lambda: holding(s, "ac"), 10)
     m = s.mark()
@@ -870,7 +897,7 @@ def heat_in_a_bag(s):
     s.wait("stop and sleep", lambda: s.phase() == "thermal" and released(s) and s.has("action", **WOULD_SLEEP), 17)
 
 
-SCENARIOS = [fresh_install, manual_and_off, open_only, heat_choice, heat_from_0_9, heat_in_a_bag, heat_after_a_cut, lower_floor, app_in_the_trash, app_moved, app_put_back, power_wait, always_on,
+SCENARIOS = [fresh_install, manual_and_off, open_only, heat_choice, heat_below, heat_from_0_9, heat_in_a_bag, heat_after_a_cut, lower_floor, app_in_the_trash, app_moved, app_put_back, power_wait, always_on,
              timer_on_battery, timer_on_power, change_conditions, closed_limit, lid_close_unplug, power_cut, flickering_power, lock_on_open, unplug_then_close,
              battery_floor, thermal_ac, thermal_battery,
              weak_reconnect, thermal_unknown_power, restart_thermal, restart_drain,
