@@ -65,8 +65,6 @@ struct PanelView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 5) {
                 Image(nsImage: MenuBarIcon.image(state.glyph)).foregroundStyle(tone)
-                    // Off, both sides are empty.
-                    .padding(.horizontal, state.glyph == .off ? -4 : 0)
                 Text(Self.keep()).font(Font(Self.label))
             }
             .frame(height: Self.line)
@@ -150,8 +148,8 @@ struct PanelView: View {
         VStack(spacing: Self.gap) {
             HStack(spacing: Self.gap) { ForEach(state.times, id: \.self) { chip(.minutes($0)) } }
             HStack(spacing: Self.gap) {
-                chip(.minutes(0), symbol: "infinity")
-                chip(.power, symbol: "powerplug.fill")
+                chip(.minutes(0), symbol: .unlimited)
+                chip(.power, symbol: .power)
                     .disabled(!state.canFollowPower)
                     .help(
                         state.canFollowPower
@@ -164,13 +162,13 @@ struct PanelView: View {
         .accessibilityLabel(Self.howLong())
     }
 
-    private func chip(_ span: Span, symbol: String? = nil) -> some View {
+    private func chip(_ span: Span, symbol: Icon? = nil) -> some View {
         let chosen = span == state.span
         return Button {
             model.perform(.on(span))
         } label: {
             HStack(spacing: 5) {
-                if let symbol { Image(systemName: symbol).font(.system(size: 11, weight: .semibold)) }
+                if let symbol { symbol.view(15) }
                 Text(span.title).fontWeight(chosen ? .semibold : .medium)
             }
             .frame(maxWidth: .infinity)
@@ -238,7 +236,7 @@ struct PanelView: View {
         HStack(spacing: 0) {
             ForEach(state.status.vitals.filter { $0 != state.quoted }, id: \.title) { reading in
                 HStack(spacing: 5) {
-                    symbol(reading)
+                    reading.symbol.view(17)
                     Text(reading.short).font(Font(Self.note)).monospacedDigit().fixedSize()
                 }
                 .foregroundStyle(reading.alert ? Palette.alert : Palette.quiet)
@@ -253,24 +251,12 @@ struct PanelView: View {
         .frame(height: Self.line)
     }
 
-    @ViewBuilder private func symbol(_ reading: Reading) -> some View {
-        if reading.symbol == "macbook", state.status.lidClosed == true {
-            // SF Symbols only has an open one.
-            VStack(spacing: 1) {
-                UnevenRoundedRectangle(topLeadingRadius: 1.8, topTrailingRadius: 1.8).frame(width: 14, height: 2.5)
-                Capsule().frame(width: 17, height: 1.5)
-            }
-        } else {
-            Image(systemName: reading.symbol).font(.system(size: 12))
-        }
-    }
-
     private var gear: some View {
         let title = state.updateFound ? tr("설정 · 업데이트 있음", "Settings · Update available") : Self.settings()
         return Button {
             model.perform(.settings(state.updateFound ? .general : nil))
         } label: {
-            Image(systemName: "gearshape").font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.quiet)
+            Icon.gear.view(19).foregroundStyle(Palette.quiet)
                 .overlay(alignment: .topTrailing) {
                     if state.updateFound { Circle().fill(Palette.alert).frame(width: 7, height: 7).offset(x: 2, y: -2) }
                 }

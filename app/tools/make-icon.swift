@@ -1,18 +1,14 @@
-// Draws the app icon with the menu bar's lighthouse, and compiles the accent
-// colour. Needs Xcode for actool. In app/:
-//   swiftc -parse-as-library -target arm64-apple-macos26.0 \
-//     Lidward/{Models,Services,Stores,Support,Views}/*.swift tools/make-icon.swift -o /tmp/make-icon
-//   /tmp/make-icon Lidward/Resources
+// Makes the app icon from AppIcon.svg, and compiles the accent colour. Needs
+// Xcode for actool. In app/:
+//   swiftc -parse-as-library Lidward/Support/Palette.swift tools/make-icon.swift -o /tmp/make-icon
+//   /tmp/make-icon tools/AppIcon.svg Lidward/Resources
 import SwiftUI
 
 @main
 enum MakeIcon {
-    /// macOS leaves a margin of 100 around a body of 824 points on 1024.
-    private static let body: CGFloat = 164
-    private static let canvas = body * 1024 / 824
-
     @MainActor static func main() throws {
-        let resources = CommandLine.arguments[1]
+        let (drawing, resources) = (CommandLine.arguments[1], CommandLine.arguments[2])
+        guard let icon = NSImage(contentsOfFile: drawing) else { fatalError("no drawing") }
         let work = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID())")
         func folder(_ path: String) throws -> URL {
             let url = work.appendingPathComponent(path)
@@ -23,12 +19,7 @@ enum MakeIcon {
         let icons = try folder("AppIcon.iconset")
         for size in [16, 32, 128, 256] {
             for scale in [1, 2] {
-                let renderer = ImageRenderer(content: icon(small: size * scale <= 64))
-                renderer.scale = CGFloat(size * scale) / canvas
-                guard let image = renderer.cgImage,
-                    let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
-                else { fatalError("no image at \(size)") }
-                precondition(image.width == size * scale && image.height == size * scale)
+                let png = try draw(icon, size * scale)
                 let name = "icon_\(size)x\(size)\(scale == 2 ? "@2x" : "").png"
                 try png.write(to: icons.appendingPathComponent(name))
             }
@@ -60,66 +51,25 @@ enum MakeIcon {
         guard process.terminationStatus == 0 else { exit(process.terminationStatus) }
     }
 
-    /// The lamp shines into the night. Small sizes get a larger lighthouse with
-    /// one stripe, or it turns into a speck.
-    private static func icon(small: Bool) -> some View {
-        let shape = RoundedRectangle(cornerRadius: body * 186 / 824, style: .continuous)
-        let tower = Lighthouse.tower
-        let scale = body * (small ? 0.74 : 0.7) / tower.height
-        let ground = body * 0.902
-        let place = CGAffineTransform(translationX: body * 0.4 - tower.midX * scale, y: ground - tower.maxY * scale)
-            .scaledBy(x: scale, y: scale)
-        let lamp = Lighthouse.light.applying(place)
-        let centre = UnitPoint(x: lamp.x / body, y: lamp.y / body)
-        let warm = Color(0xFFCB6B)
-        let stripes = small ? Lighthouse.striped([12.8], gap: 1.7) : Lighthouse.striped([11.1, 14.05], gap: 1.15)
-        // Reaches under the roof and the gallery, so that no seam shows.
-        let glass = Path(CGRect(x: 2.5, y: 3.7, width: 4, height: 3.6)).applying(place)
-        return ZStack(alignment: .topLeading) {
-            down(0x3A538F, 0x1D2B57, 0x101934)
-            RadialGradient(
-                colors: [warm.opacity(0.5), warm.opacity(0.12), .clear], center: centre, startRadius: body * 0.05,
-                endRadius: body * 0.46)
-            ForEach([-1.0, 0, 1], id: \.self) { side in
-                ray(tilt: side * (small ? 19 : 17), half: small ? 5.5 : 4.6).applying(place)
-                    .fill(
-                        RadialGradient(
-                            colors: [Color(0xFFF0CF), Color(0xFFDD98), warm.opacity(0.7), warm.opacity(0.1)],
-                            center: centre, startRadius: body * 0.12, endRadius: body * 0.64))
-            }
-            Color(0x0B1228).offset(y: ground)
-            Color.white.opacity(0.22).frame(height: body * 0.005).offset(y: ground)
-            glass.fill(warm).blur(radius: body * 0.06).opacity(0.9)
-            glass.fill(down(0xFFF3D6, 0xFFD27A))
-            Lighthouse.roof.union(Lighthouse.gallery).union(stripes).applying(place)
-                .fill(
-                    LinearGradient(
-                        colors: [.white, Color(0xD3DAE8)], startPoint: UnitPoint(x: 0.25, y: 0),
-                        endPoint: UnitPoint(x: 0.55, y: 0)))
-        }
-        .frame(width: body, height: body)
-        .clipShape(shape)
-        .overlay(
-            shape.strokeBorder(
-                LinearGradient(
-                    colors: [.white.opacity(0.4), .white.opacity(0.06)], startPoint: .top, endPoint: .bottom),
-                lineWidth: 0.7)
-        )
-        .background { shape.fill(.black).shadow(color: .black.opacity(0.35), radius: 3, y: 2) }
-        .frame(width: canvas, height: canvas)
-    }
-
-    private static func down(_ colors: UInt...) -> LinearGradient {
-        LinearGradient(colors: colors.map { Color($0) }, startPoint: .top, endPoint: .bottom)
-    }
-
-    /// Light from the lamp that ends in an arc, in degrees.
-    private static func ray(tilt: Double, half: Double) -> Path {
-        Path { p in
-            let (a, b) = (Angle.degrees(tilt - half), Angle.degrees(tilt + half))
-            p.addArc(center: Lighthouse.light, radius: 40, startAngle: a, endAngle: b, clockwise: false)
-            p.addArc(center: Lighthouse.light, radius: 3.4, startAngle: b, endAngle: a, clockwise: true)
-            p.closeSubpath()
-        }
+    /// With the shadow that macOS expects around an icon.
+    private static func draw(_ icon: NSImage, _ pixels: Int) throws -> Data {
+        guard
+            let bitmap = NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels, bitsPerSample: 8, samplesPerPixel: 4,
+                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)?
+                .retagging(with: .sRGB),
+            let context = NSGraphicsContext(bitmapImageRep: bitmap)
+        else { fatalError("no image at \(pixels)") }
+        let side = CGFloat(pixels)
+        NSGraphicsContext.current = context
+        context.cgContext.setShadow(
+            offset: CGSize(width: 0, height: -side * 10 / 1024), blur: side * 24 / 1024,
+            color: CGColor(gray: 0, alpha: 0.3))
+        // One shadow for all of it.
+        context.cgContext.beginTransparencyLayer(auxiliaryInfo: nil)
+        icon.draw(in: NSRect(x: 0, y: 0, width: side, height: side))
+        context.cgContext.endTransparencyLayer()
+        guard let png = bitmap.representation(using: .png, properties: [:]) else { fatalError("no PNG") }
+        return png
     }
 }

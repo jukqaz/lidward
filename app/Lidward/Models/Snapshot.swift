@@ -119,7 +119,7 @@ struct MenuSnapshot: Equatable {
         status.phase == "thermal" ? status.vitals.first { $0.alert && note.contains($0.short) } : nil
     }
 
-    /// What the menu bar shows in the place of the light.
+    /// What the menu bar shows next to the mark.
     var menuTime: String? {
         options.countdown && [.on, .onPower].contains(glyph) ? countdown : nil
     }

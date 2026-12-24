@@ -27,7 +27,7 @@ python3 -B scripts/field-sim.py app/build/Lidward.app/Contents/MacOS/lidward-cli
 
 ## 화면 확인
 
-`sh app/tests/run.sh --panel <폴더>`는 실제 패널과 설정 창에 모의 상태를 넣어 검사하고, 두 언어의 그림을 폴더에 저장한다. 설치된 앱과 서비스는 건드리지 않는다. 빌드한 앱을 직접 열면 실제 서비스와 화면을 제어하므로 실기기 절차를 따른다. 앱 아이콘과 강조색은 `Resources`에 만들어 둔 파일이다. 등대나 색을 바꾸면 [make-icon.swift](app/tools/make-icon.swift)로 다시 만든다. 이때만 Xcode가 필요하다.
+`sh app/tests/run.sh --panel <폴더>`는 실제 패널과 설정 창에 모의 상태를 넣어 검사하고, 두 언어의 그림을 폴더에 저장한다. 설치된 앱과 서비스는 건드리지 않는다. 빌드한 앱을 직접 열면 실제 서비스와 화면을 제어하므로 실기기 절차를 따른다. 앱 아이콘과 강조색은 `Resources`에 만들어 둔 파일이다. [AppIcon.svg](app/tools/AppIcon.svg)나 색을 바꾸면 [make-icon.swift](app/tools/make-icon.swift)로 다시 만든다. 이때만 Xcode가 필요하다.
 
 ## 장애 확인과 복구
 

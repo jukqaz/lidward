@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<defs>
+<linearGradient id="night" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2F3F7E"/><stop offset="0.55" stop-color="#1A2450"/><stop offset="1" stop-color="#0E132C"/></linearGradient>
+<linearGradient id="lid" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFDC9C"/><stop offset="0.5" stop-color="#FFC05A"/><stop offset="1" stop-color="#FFA52B"/></linearGradient>
+<linearGradient id="shell" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#CBD4F0"/></linearGradient>
+<linearGradient id="deck" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F6F8FF"/><stop offset="1" stop-color="#BCC8EA"/></linearGradient>
+<linearGradient id="dark" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0F1531"/><stop offset="1" stop-color="#232E63"/></linearGradient>
+<linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.32"/><stop offset="0.4" stop-color="#fff" stop-opacity="0.05"/><stop offset="1" stop-color="#fff" stop-opacity="0.1"/></linearGradient>
+<radialGradient id="glow" gradientUnits="userSpaceOnUse" cx="512" cy="480" r="420"><stop offset="0" stop-color="#FFB13D" stop-opacity=".42"/><stop offset=".62" stop-color="#FFA24A" stop-opacity=".12"/><stop offset="1" stop-color="#FF9A3D" stop-opacity="0"/></radialGradient>
+<clipPath id="in"><path d="M285 100H739C863 100 924 161 924 285V739C924 863 863 924 739 924H285C161 924 100 863 100 739V285C100 161 161 100 285 100z"/></clipPath>
+</defs>
+<path d="M285 100H739C863 100 924 161 924 285V739C924 863 863 924 739 924H285C161 924 100 863 100 739V285C100 161 161 100 285 100z" fill="url(#night)"/>
+<g clip-path="url(#in)"><circle cx="512" cy="480" r="420" fill="url(#glow)"/></g>
+<path d="M285 100H739C863 100 924 161 924 285V739C924 863 863 924 739 924H285C161 924 100 863 100 739V285C100 161 161 100 285 100z" fill="none" stroke="url(#rim)" stroke-width="4"/>
+<path d="M316 256H708A92 92 0 0 1 800 348V632A40 40 0 0 1 760 672H264A40 40 0 0 1 224 632V348A92 92 0 0 1 316 256z" fill="url(#shell)"/>
+<path d="M316 298H708A50 50 0 0 1 758 348V622A8 8 0 0 1 750 630H274A8 8 0 0 1 266 622V348A50 50 0 0 1 316 298z" fill="url(#lid)"/>
+<rect x="330" y="380" width="118" height="188" rx="59" fill="url(#dark)"/><rect x="576" y="380" width="118" height="188" rx="59" fill="url(#dark)"/>
+<path d="M156 704H398L420 728H604L626 704H868A12 12 0 0 1 880 716A60 60 0 0 1 820 776H204A60 60 0 0 1 144 716A12 12 0 0 1 156 704z" fill="url(#deck)"/>
+</svg>

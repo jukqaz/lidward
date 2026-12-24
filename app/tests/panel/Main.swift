@@ -165,6 +165,12 @@ enum PanelTests {
     @MainActor static func looks() {
         let icons = MenuBarIcon.Glyph.allCases.map { MenuBarIcon.image($0) }
         let drawings = Set(icons.compactMap(\.tiffRepresentation))
+        let family: [Icon] = [
+            .open, .closed, .temperature, .battery(5), .battery(80), .powered, .unlimited, .power, .gear, .pause,
+            .gauge, .apps, .tool, .paused, .trouble, .slept, .woke, .update,
+        ]
+        let symbols = Set(family.map(\.image).filter(\.isTemplate).compactMap(\.tiffRepresentation))
+        check("symbols", symbols.count == family.count, "창 안의 기호 \(symbols.count)개가 모두 다르게 그려짐")
         let model = AppState()
         let dark = [PanelWindow(model: model), SettingsWindow(model: model), Dialogs.sleeping().window]
             .allSatisfy { $0.effectiveAppearance.name == .darkAqua }
@@ -172,7 +178,7 @@ enum PanelTests {
             "appearance",
             dark && drawings.count == MenuBarIcon.Glyph.allCases.count
                 && icons.allSatisfy { $0.isTemplate && $0.size == MenuBarIcon.size },
-            "창 세 가지 모두 다크 · 서로 다른 템플릿 등대 \(drawings.count)개")
+            "창 세 가지 모두 다크 · 서로 다른 템플릿 아이콘 \(drawings.count)개")
 
         let times = [
             "off": nil, "timer-off": "1:59:48", "timer-closed": "0:09", "unlimited": nil, "power": nil,
@@ -192,7 +198,7 @@ enum PanelTests {
         }
         check(
             "menu bar", wrong.isEmpty,
-            wrong.isEmpty ? "남은 시간은 빛 자리에 초까지, 나머지는 모두 같은 크기의 아이콘 하나" : "\(wrong.keys.sorted())")
+            wrong.isEmpty ? "남은 시간은 아이콘 옆에 초까지, 나머지는 모두 같은 크기의 아이콘 하나" : "\(wrong.keys.sorted())")
 
         let text = contrast(Palette.on)
         check("contrast", text >= 4.5, String(format: "강조색 위 검은 글자 %.1f∶1", text))
@@ -311,10 +317,9 @@ enum PanelTests {
         (worst.battery, worst.thermalPressure, worst.celsius, worst.lidClosed) = (100, 3, 45, true)
         (worst.power, worst.minutes) = ("battery", 12 * 60 + 45)
         let vitals = inBoth {
-            let used = worst.vitals.reduce(14) {
-                let symbol = NSImage(systemSymbolName: $1.symbol, accessibilityDescription: nil)?
-                    .withSymbolConfiguration(.init(pointSize: 12, weight: .regular))
-                return $0 + (symbol?.size.width ?? inner) + 5 + width($1.short, PanelView.note) + PanelView.apart
+            let used = worst.vitals.reduce(19) {
+                let symbol = $1.symbol.image.size
+                return $0 + symbol.width * 17 / symbol.height + 5 + width($1.short, PanelView.note) + PanelView.apart
             }
             let texts = [worst, Samples.named("unlimited-battery").status].flatMap {
                 $0.vitals.dropFirst()

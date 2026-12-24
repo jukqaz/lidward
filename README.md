@@ -10,7 +10,7 @@ A free, open-source menu bar app that keeps a closed MacBook awake, so you can r
 
 ## Turning it on
 
-Click the lighthouse in the menu bar and turn on the switch. Until then Lidward does nothing. While it is on, the lighthouse is solid. Beside it you see its light, or a plug while it depends on power. In the settings you can show the time left there instead.
+Click the small MacBook in the menu bar and turn on the switch. Until then Lidward does nothing. While it is on, the MacBook is solid and its eyes are open, or it shows a plug while it depends on power. Off, only its outline is left and the eyes are closed. In the settings you can show the time left next to it.
 
 - **Stay on**: choose 30 minutes, 1, 2 or 5 hours, or **No Limit**. It turns on right away, and the switch uses the same time from then on. This works on battery, too. **If Plugged In** keeps it on only while power is connected.
 - **Turn on while plugged in**: choose **If Plugged In**, or this in the settings, to turn it on whenever you connect power. It turns off 20 seconds after you unplug. In the settings you can have it turn off at once, or wait up to 10 minutes. With this on, the switch also stays on for as long as power is connected, not for the time you chose last.
@@ -20,7 +20,7 @@ What you switch yourself always comes first. A time you chose goes on when you u
 Lidward pauses, whatever you chose, when:
 
 - the battery drops below 20% while draining. You can choose 10% to 50%, but not turn it off.
-- the battery stays at 50 °C or more for a minute with the lid closed. You can choose 40 to 55 °C. It resumes more than 3 °C below that. On battery the limit is 5 °C lower, because a closed Mac may be in a bag. If macOS itself reports overheating, Lidward pauses at any temperature, and that can't be turned off.
+- the battery stays at 50 °C or more for a minute with the lid closed. You can choose 40 to 55 °C. It resumes more than 3 °C below that. On battery the limit is 5 °C lower, because a closed Mac may be in a bag. Lidward also pauses when macOS itself reports a heat level of 3 out of 4, or 2 on battery, at any temperature. That can't be turned off.
 - it has been awake on battery with the lid closed for 4 hours. You can choose 1 to 12, or no limit. Open the lid or connect power to start over.
 
 A pause never changes your choice: Lidward resumes when the cause is gone.
@@ -30,7 +30,7 @@ An external display or another app can also keep a Mac awake. If you chose **No 
 ## Install
 
 1. Copy `Lidward.app` to `/Applications` and open it. The app is not notarized by Apple, so macOS blocks it the first time: choose **Open Anyway** in **System Settings › Privacy & Security**. If macOS says the app is damaged, don't open it and read [Apple's advice](https://support.apple.com/102445).
-2. Click the lighthouse in the menu bar, choose **Install** and enter an administrator password once. If a new version needs a new service, **Update** appears in the same place.
+2. Click the small MacBook in the menu bar, choose **Install** and enter an administrator password once. If a new version needs a new service, **Update** appears in the same place.
 
 Lidward checks for a new version once a day and only tells you. In its settings you can let it install updates automatically, or stop checking. It downloads releases from this repository without an account and installs one only if its signature matches the key built into the app. Copies you build yourself have no key and don't update.
 

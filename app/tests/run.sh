@@ -38,7 +38,7 @@ if [ -n "$outside" ]; then
   exit 1
 fi
 echo "PASS  unsafe code only in Brightness.swift and FileSwap.swift"
-status="Lidward/Models/DaemonStatus.swift Lidward/Models/Reading.swift Lidward/Models/StatusText.swift Lidward/Models/Choice.swift Lidward/Models/Options.swift"
+status="Lidward/Models/DaemonStatus.swift Lidward/Models/Reading.swift Lidward/Models/StatusText.swift Lidward/Models/Choice.swift Lidward/Models/Options.swift Lidward/Support/Icon.swift"
 # The builds don't depend on each other.
 pids=
 build() {

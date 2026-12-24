@@ -12,24 +12,17 @@ enum SettingsPane: String, CaseIterable {
         case .status: tr("상태", "Status")
         }
     }
-    var icon: NSImage? {
-        switch self {
-        case .general: NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
-        case .awake: Self.lighthouse
-        case .safety: NSImage(systemSymbolName: "pause.circle", accessibilityDescription: nil)
-        case .status: NSImage(systemSymbolName: "gauge.with.dots.needle.50percent", accessibilityDescription: nil)
-        }
+    /// The toolbar draws every image as high, so the margin sets the size.
+    var icon: NSImage {
+        let (drawing, margin): (Drawing, CGFloat) =
+            switch self {
+            case .general: (Icon.gear.drawing, 2)
+            case .awake: (MenuBarIcon.drawing(.on), 3)
+            case .safety: (Icon.pause.drawing, 2)
+            case .status: (Icon.gauge.drawing, 2)
+            }
+        return drawing.image(x: -margin, y: -margin, width: 24, height: 24)
     }
-
-    /// With room around it, or the toolbar makes it larger than the symbols.
-    private static let lighthouse = {
-        let image = NSImage(size: NSSize(width: 30, height: 30), flipped: false) { frame in
-            MenuBarIcon.image(.on).draw(in: frame.insetBy(dx: 5, dy: 5))
-            return true
-        }
-        image.isTemplate = true
-        return image
-    }()
 }
 
 /// One pane of the settings window: standard grouped forms and controls.
@@ -62,6 +55,9 @@ struct SettingsView: View {
     }
 
     // MARK: Rows
+
+    /// Between two groups, no further from the upper one than groups without it.
+    private static func heading(_ text: String) -> some View { Text(text).padding(.top, -10) }
 
     /// A value the service follows.
     private func chosen<V>(_ path: WritableKeyPath<Choice, V>) -> Binding<V> {
@@ -150,7 +146,7 @@ struct SettingsView: View {
                 refused(tr("macOS가 Lidward 알림을 막고 있습니다", "macOS blocks notifications from Lidward"), .notices)
             }
         } header: {
-            Text(tr("알림", "Notifications"))
+            Self.heading(tr("알림", "Notifications"))
         } footer: {
             Button(tr("Lidward 종료", "Quit Lidward")) { model.perform(.quit) }
                 .frame(maxWidth: .infinity, alignment: .trailing).padding(.top, 6)
@@ -287,13 +283,20 @@ struct SettingsView: View {
                 title: tr("중지할 배터리 온도", "Pause at"), note: temperatureNote, value: chosen(\.heat),
                 range: Choice.heats, step: 1
             ) { Self.degrees($0) }
+            LabeledContent {
+                Text(state.status.thermalPressure.map { tr("\($0)/4", "\($0) of 4") } ?? Self.unknown())
+                    .monospacedDigit()
+            } label: {
+                Text(tr("macOS 발열 단계", "macOS heat level"))
+                Text(tr("3부터 중지", "Pauses at 3"))
+            }
         } header: {
-            Text(tr("발열 · 덮개를 닫은 동안", "Heat while the lid is closed"))
+            Self.heading(tr("발열 · 덮개를 닫은 동안", "Heat while the lid is closed"))
         } footer: {
             Text(
                 tr(
-                    "1분 동안 이어지면 중지합니다. 배터리로 쓸 때는 \(state.status.choice.heat - Choice.sooner)°C가 기준입니다. macOS가 과열로 경고하면 더 낮아도 중지합니다.",
-                    "It pauses once this lasts a minute, on battery at \(state.status.choice.heat - Choice.sooner)°C. If macOS itself reports overheating, it pauses below that, too."
+                    "둘 중 하나가 1분 동안 이어지면 중지합니다. 배터리로 쓸 때는 \(state.status.choice.heat - Choice.sooner)°C와 2단계가 기준입니다.",
+                    "It pauses once either lasts a minute. On battery the limits are \(state.status.choice.heat - Choice.sooner)°C and level 2."
                 )
             )
             .font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
@@ -318,7 +321,7 @@ struct SettingsView: View {
                 otherApps
             } label: {
                 HStack(spacing: 10) {
-                    Image(systemName: "macwindow.on.rectangle").foregroundStyle(.secondary).frame(width: 24, height: 24)
+                    Icon.apps.view(20).foregroundStyle(.secondary).frame(width: 24, height: 24)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(tr("절전 방지 중인 다른 앱", "Other apps keeping it awake"))
@@ -329,19 +332,19 @@ struct SettingsView: View {
             }
         }
         Section {
-            figure("laptopcomputer", tr("덮개를 닫고 켜 둔 시간", "On with the lid closed")) { Self.lasted($0.closed) }
-            figure("battery.75percent", tr("배터리로 켜 둔 시간", "On battery power")) { Self.lasted($0.battery) }
-            figure("pause.circle", tr("자동으로 중지된 횟수", "Times it paused by itself")) { usage in
+            figure(.closed, tr("덮개를 닫고 켜 둔 시간", "On with the lid closed")) { Self.lasted($0.closed) }
+            figure(.battery(75), tr("배터리로 켜 둔 시간", "On battery power")) { Self.lasted($0.battery) }
+            figure(.pause, tr("자동으로 중지된 횟수", "Times it paused by itself")) { usage in
                 let pauses = SafetyStop.allCases.compactMap { stop in usage.pauses[stop].map(stop.times) }
                 return pauses.isEmpty ? Self.none() : pauses.joined(separator: " · ")
             }
         } header: {
-            Text(tr("최근 7일", "Last 7 days"))
+            Self.heading(tr("최근 7일", "Last 7 days"))
         }
         Section {
             activity
         } header: {
-            Text(tr("최근 기록", "Recent activity"))
+            Self.heading(tr("최근 기록", "Recent activity"))
         }
     }
 
@@ -356,7 +359,7 @@ struct SettingsView: View {
                             Image(nsImage: NSWorkspace.shared.icon(forFile: path)).resizable()
                                 .frame(width: 18, height: 18).accessibilityHidden(true)
                         } else {
-                            Image(systemName: "terminal").frame(width: 18, height: 18).accessibilityHidden(true)
+                            Icon.tool.view(18).frame(width: 18, height: 18).accessibilityHidden(true)
                         }
                     }
                 }
@@ -366,12 +369,12 @@ struct SettingsView: View {
         }
     }
 
-    private func figure(_ symbol: String, _ title: String, _ value: (Usage) -> String) -> some View {
+    private func figure(_ symbol: Icon, _ title: String, _ value: (Usage) -> String) -> some View {
         let known = state.recent.map { $0.complete || !$0.events.isEmpty ? value($0.usage) : Self.unknown() }
         return LabeledContent {
             Text(known ?? Words.checking).monospacedDigit()
         } label: {
-            label(Image(systemName: symbol).foregroundStyle(.secondary), title)
+            label(symbol.view(20).foregroundStyle(.secondary), title)
         }
     }
 
@@ -421,16 +424,16 @@ struct SettingsView: View {
 }
 
 extension LogEvent.Kind {
-    /// The menu bar's lighthouse for on and off, one symbol for each other kind.
-    var icon: Image {
+    /// The menu bar's mark for on and off, one symbol for each other kind.
+    @ViewBuilder var icon: some View {
         switch self {
         case .on: Image(nsImage: MenuBarIcon.image(.on))
         case .off: Image(nsImage: MenuBarIcon.image(.off))
-        case .paused: Image(systemName: "pause.circle.fill")
-        case .trouble: Image(systemName: "exclamationmark.triangle.fill")
-        case .slept: Image(systemName: "sleep")
-        case .woke: Image(systemName: "wake")
-        case .updated: Image(systemName: "arrow.down.circle")
+        case .paused: Icon.paused.view(18)
+        case .trouble: Icon.trouble.view(18)
+        case .slept: Icon.slept.view(18)
+        case .woke: Icon.woke.view(18)
+        case .updated: Icon.update.view(18)
         }
     }
 
