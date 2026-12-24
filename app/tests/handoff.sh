@@ -6,7 +6,7 @@ out=$(mktemp -d "${TMPDIR:-/tmp}/lidward-handoff.XXXXXXXX")
 # Compile the fixture extension next to the controller to exercise private
 # failure handling without exposing hooks in the shipping app.
 cat Lidward/Stores/UpdateController.swift tests/updates/handoff.swift > "$out/Handoff.swift"
-swiftc -swift-version 5 -parse-as-library Lidward/Services/AppUpdate.swift \
+swiftc -wmo -swift-version 5 -parse-as-library Lidward/Services/AppUpdate.swift \
   Lidward/Services/FileSwap.swift Lidward/Services/LidwardCLI.swift Lidward/Support/Language.swift \
   Lidward/Support/AppLog.swift Lidward/Models/Options.swift "$out/Handoff.swift" -o "$out/HandoffTest"
 if [ "${1-}" = compile ]; then

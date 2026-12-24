@@ -129,7 +129,7 @@ import SwiftUI
                 window.put()
                 windows.append((window, "settings-\(language)-\(pane.rawValue)"))
             }
-            settle(1.5)
+            settle(0.5)
             for (window, name) in windows { shoot(window, "\(folder)/\(name).png") }
             for (window, _) in windows { window.orderOut(nil) }
         }
