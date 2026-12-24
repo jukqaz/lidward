@@ -294,6 +294,7 @@ pub fn confirm_power(source: Power, bat: macos::BatteryInfo) -> Power {
 mod tests {
     use super::*;
     use crate::conditions::{Reason, Reasons};
+    use crate::state::tests::inp;
     use crate::state::{self, Action, Battery, Inputs, Phase};
 
     const FLOOR: u8 = state::BATTERY_FLOOR;
@@ -596,24 +597,15 @@ mod tests {
         };
         let mut m = Memory::default();
         let mut tick = |now_ms, power, bat, slept| {
+            let discharging = discharging(&mut d, power, bat, FLOOR, m.low, now_ms, slept);
             let input = Inputs {
-                now_ms,
-                power,
-                lid_closed: Some(true),
-                clamshell_sleeps: Some(true),
-                sleep_disabled: Some(false),
                 battery: Battery {
                     percent: Some(10),
-                    discharging: discharging(&mut d, power, bat, FLOOR, m.low, now_ms, slept),
+                    discharging,
                 },
-                battery_floor: FLOOR,
-                closed_hours: state::CLOSED_HOURS,
-                awake_closed: true,
-                display: true,
-                lock_on_open: true,
                 reasons: plugged_in(),
-                hot: false,
                 slept,
+                ..inp(now_ms / 1_000, power, true, false)
             };
             state::step(&mut m, &input)
         };
@@ -752,25 +744,9 @@ mod tests {
 
     #[test]
     fn a_wait_goes_on_after_a_restart_and_ends_with_sleep() {
-        let reasons = plugged_in();
         let mut i = Inputs {
-            now_ms: 1_000_000,
-            power: Power::Ac,
-            lid_closed: Some(true),
-            clamshell_sleeps: Some(true),
-            sleep_disabled: Some(true),
-            battery: Battery {
-                percent: Some(80),
-                discharging: false,
-            },
-            battery_floor: state::BATTERY_FLOOR,
-            closed_hours: state::CLOSED_HOURS,
-            awake_closed: true,
-            reasons,
-            display: true,
-            lock_on_open: false,
-            hot: false,
-            slept: false,
+            reasons: plugged_in(),
+            ..inp(1_000, Power::Ac, true, true)
         };
         let mut saved = Protection::default();
         let waiting = Protection {

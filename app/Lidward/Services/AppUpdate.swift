@@ -287,7 +287,7 @@ extension AppUpdate {
     }
 
     /// Only a completed rollback permits an explicit retry. A rejected
-    /// signature, an interrupted exchange or an old unclassified block does not.
+    /// signature or an interrupted exchange does not.
     static func block(_ version: String?) {
         let defaults = UserDefaults.standard
         defaults.removeObject(forKey: "rolledBackUpdate")

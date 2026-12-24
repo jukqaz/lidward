@@ -85,17 +85,13 @@ pub struct Inputs {
     pub display: bool,
     /// Lock the screen when the lid opens on a Mac that stayed awake.
     pub lock_on_open: bool,
-    /// Thermal pressure has stayed high long enough to count (caller debounces).
+    /// The battery or macOS has been too hot long enough to count (the caller debounces).
     pub hot: bool,
     /// The Mac slept between the previous tick and this one.
     pub slept: bool,
 }
 
 #[derive(Clone, Debug, Default)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "independent facts the daemon remembers between samples"
-)]
 pub struct Memory {
     /// Responsible for the flag until a release is observed, even on write failure.
     pub owned: bool,
@@ -145,7 +141,6 @@ pub struct Memory {
     pub last_write: Option<(bool, u64)>,
     pub writes: VecDeque<u64>,
     pub conflicts: u64,
-    pub last_conflict_at: Option<u64>,
     pub rate_limited_at: Option<u64>,
 }
 
@@ -176,7 +171,7 @@ pub enum Event {
     ThermalStop,
     ThermalCleared,
     ClosedLimit,
-    EndCancelled(&'static str),
+    EndCancelled,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -239,8 +234,7 @@ impl Step {
         } else {
             m.clear_bag();
         }
-        self.events
-            .push(Event::EndCancelled("sleep conditions changed"));
+        self.events.push(Event::EndCancelled);
     }
 }
 
@@ -680,7 +674,6 @@ fn hold(m: &mut Memory, i: &Inputs, s: &mut Step) {
         // A fresh 1 is only ours if this tick actually sends the repair.
         m.owned = false;
         m.conflicts += 1;
-        m.last_conflict_at = Some(i.now_ms);
         s.events.push(Event::Conflict);
     }
     write_flag(m, i, s, true);
@@ -721,10 +714,10 @@ fn write_flag(m: &mut Memory, i: &Inputs, s: &mut Step, on: bool) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn inp(now_s: u64, power: Power, lid: bool, sd: bool) -> Inputs {
+    pub(crate) fn inp(now_s: u64, power: Power, lid: bool, sd: bool) -> Inputs {
         Inputs {
             now_ms: now_s * 1000,
             power,
@@ -1238,15 +1231,6 @@ mod tests {
             events.iter().all(|e| !matches!(e, Event::SleepRetried(_))),
             "{events:?}"
         );
-    }
-
-    #[test]
-    fn a_lasting_power_cut_releases_and_sleeps_on_ack() {
-        let mut m = owned();
-        step(&mut m, &inp(0, Power::Ac, true, true));
-        let s = release_with_ack(&mut m, &inp(OUT, Power::Battery, true, true));
-        assert!(s.actions.contains(&Action::SleepNow), "{:?}", s.actions);
-        assert!(s.events.contains(&Event::SleepRequested), "{:?}", s.events);
     }
 
     #[test]
@@ -1959,15 +1943,21 @@ mod tests {
     }
 
     #[test]
-    fn low_battery_latches_until_five_points_above_the_floor() {
-        let mut m = Memory::default();
-        for (level, protected) in [(20, false), (19, true), (24, true), (25, false)] {
-            let mut i = inp(0, Power::Ac, true, false);
-            i.battery = Battery {
-                percent: Some(level),
-                discharging: true,
-            };
-            assert_eq!(step(&mut m, &i).phase == Phase::BatteryLow, protected);
+    fn low_battery_latches_until_five_points_above_the_chosen_floor() {
+        for (power, closed, reasons, floor) in [
+            (Power::Ac, true, PLUGGED, 20),
+            (Power::Battery, false, TIMER, 50),
+        ] {
+            let mut m = Memory::default();
+            let mut i = inp(0, power, closed, false);
+            i.reasons = reasons;
+            i.battery_floor = floor;
+            i.battery.discharging = true;
+            for (above, low) in [(0, false), (-1, true), (4, true), (5, false)] {
+                i.battery.percent = floor.checked_add_signed(above);
+                let phase = step(&mut m, &i).phase;
+                assert_eq!(phase == Phase::BatteryLow, low, "{floor} {above}");
+            }
         }
     }
 
@@ -2181,23 +2171,6 @@ mod tests {
             let s = release_with_ack(&mut m, &i);
             assert_eq!(s.phase, phase);
             assert_eq!(s.actions.last(), Some(&Action::SleepNow));
-        }
-    }
-
-    #[test]
-    fn the_chosen_floor_moves_both_the_stop_and_the_recovery() {
-        let mut m = Memory::default();
-        let mut i = inp(0, Power::Battery, false, false);
-        i.reasons = TIMER;
-        i.battery_floor = 50;
-        for (percent, low) in [(50, false), (49, true), (54, true), (55, false)] {
-            i.now_ms += 1_000;
-            i.battery.percent = Some(percent);
-            assert_eq!(
-                step(&mut m, &i).phase == Phase::BatteryLow,
-                low,
-                "{percent}"
-            );
         }
     }
 

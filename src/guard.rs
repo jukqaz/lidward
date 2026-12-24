@@ -24,10 +24,6 @@ fn due(now: i64, last: i64, interval: i64) -> bool {
 /// A separate launchd job, run every minute. If the daemon stopped reporting,
 /// ask launchd to restart it, and on battery release the flag lidward set so a
 /// dead daemon can never keep a Mac awake in a bag.
-#[expect(
-    clippy::too_many_lines,
-    reason = "each safety check runs in sequence with its own early exit"
-)]
 pub fn run() -> i32 {
     if !nix::unistd::geteuid().is_root() {
         eprintln!("lidward guard runs as root under launchd");
@@ -144,7 +140,6 @@ pub fn run() -> i32 {
         } else {
             finish_release(&mut owner, false)
         };
-        owner.changed_at = files::now_s();
         let saved = files::save_owner(&owner).map_err(|e| e.to_string());
         let mut f = fields.clone();
         f.insert(

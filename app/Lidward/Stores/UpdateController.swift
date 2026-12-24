@@ -64,9 +64,9 @@ final class UpdateController {
     }
 
     private func restoreSchedule() {
-        // An old installation or a manual rollback may have left a future
-        // check date and a result that belongs to another app version. One in
-        // another language can't be shown, so check again.
+        // A manual rollback may have left a future check date and a result that
+        // belongs to another app version. One in another language can't be
+        // shown, so check again.
         guard defaults.string(forKey: "updateCheckedVersion") == appVersion,
             defaults.string(forKey: "updateLanguage") == Self.language
         else { return }
@@ -166,7 +166,8 @@ final class UpdateController {
                         release: release, installed: installed, current: appVersion, key: key, github: github)
                 }.value
                 var staging = candidate?.deletingLastPathComponent()
-                defer { if let staging { NSWorkspace.shared.recycle([staging]) } }
+                // The previous version, or one that isn't needed after all.
+                defer { if let staging { try? FileManager.default.removeItem(at: staging) } }
                 let reason = waitReason?(true)
                 guard let candidate, reason == nil else {
                     retryInstallAfter = .now.advanced(by: .seconds(60))

@@ -50,7 +50,7 @@ final class AppModel {
         monitor.changed = { [weak self] in self?.statusChanged() }
         monitor.watch()
         monitor.reload()
-        preferences.upgrade(service: status.version)
+        preferences.removeLeftovers()
         options = preferences.options
         AppLog.note(
             "app_start", "the app started", .info,
@@ -227,7 +227,7 @@ final class AppModel {
             choice.unlimited = minutes == 0
             if choose(choice) { preferences.lastTime = minutes }
         case .off:
-            if let older = status.olderOff { turnOff(older) } else { choose(byPower, now: ["--for", "off"]) }
+            if status.canOnlyTurnOff { turnOffOlder() } else { choose(byPower, now: ["--for", "off"]) }
         case .choose(let choice): choose(choice)
         case .set(let options): apply(options)
         case .open(let pane): pane.open()
@@ -298,12 +298,12 @@ final class AppModel {
     }
 
     /// The same for a service that waits for its update.
-    private func turnOff(_ older: [String]) {
+    private func turnOffOlder() {
         guard !status.sleepsAtOnce || Dialogs.confirmSleep() else {
             AppLog.note("choice", "cancelled, because the Mac would sleep")
             return
         }
-        save(older, older: true) { result in
+        save(["--for", "off"], older: true) { result in
             self.refresh()
             if !result.ok { Dialogs.notSaved() }
         }
@@ -318,8 +318,8 @@ final class AppModel {
     }
 
     private func quit() {
-        let older = status.olderOff
-        guard older != nil || (status.canChoose && (status.holding || shown.keepsAwake)) else {
+        let older = status.canOnlyTurnOff
+        guard older || (status.canChoose && (status.holding || shown.keepsAwake)) else {
             NSApp.terminate(nil)
             return
         }
@@ -328,7 +328,7 @@ final class AppModel {
         case .keep: NSApp.terminate(nil)
         case .turnOff:
             work = .quitting
-            save(older ?? ["--for", "off"], older: older != nil) { result in
+            save(["--for", "off"], older: older) { result in
                 self.work = nil
                 if result.ok {
                     NSApp.terminate(nil)

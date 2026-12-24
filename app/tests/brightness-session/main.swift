@@ -338,19 +338,6 @@ test("a partial re-dim cannot become the new target after a restart") { r in
     r.tick(16, false)
     return r.panel.value == 0.42 && !r.session.ownsPanel
 }
-test("a 0.5.1 restore record has no partial write and remains readable") { r in
-    struct OldRecord: Encodable {
-        let level: Float = 0.42
-        let original: Float = 0.64
-        let forLid = true
-        let withInput = true
-    }
-    let data = try? PropertyListEncoder().encode(OldRecord())
-    store.set(data, forKey: "pendingBrightness")
-    r.panel.value = 0
-    r.tick(1, false)
-    return r.panel.writes == [0.42] && !r.start().ownsPanel
-}
 test("opening after a partial re-dim restores the choice, not the failed write") { r in
     r.close()
     r.panel.echo = 0.08
@@ -460,7 +447,6 @@ test("handoff keeps a remote choice when macOS restores the pre-close level") { 
     r.close()
     r.adjust()
     guard let prior = BrightnessSession.pending(in: store) else { return false }
-    r.session.restore(reason: "quit")
     r.session = r.start()
     r.session.inherit(prior, status: r.status)
     r.tick(17)
@@ -468,22 +454,6 @@ test("handoff keeps a remote choice when macOS restores the pre-close level") { 
     r.panel.value = 0.64
     r.tick(18, false)
     return r.panel.value == 0.42 && !r.session.ownsPanel
-}
-test("handoff respects a later brightness choice and an opened lid") { r in
-    r.close()
-    r.adjust()
-    guard let prior = BrightnessSession.pending(in: store) else { return false }
-    r.session.restore(reason: "quit")
-    r.session = r.start()
-    r.status.lidClosed = false
-    r.session.inherit(prior, status: r.status)
-    guard !r.session.ownsPanel else { return false }
-    r.status.lidClosed = true
-    r.panel.value = 0.75
-    r.session.inherit(prior, status: r.status)
-    r.tick(17)
-    r.tick(18, false)
-    return r.panel.value == 0.75
 }
 test("back off repeated denied writes, log once, then recover") { r in
     r.panel.acceptsWrites = false

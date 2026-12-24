@@ -51,9 +51,9 @@ extension DaemonStatus {
             return tr("다른 앱의 절전 방지를 끄세요", "Turn off the other app")
         }
         // Nothing keeps a closed Mac on while the service changes.
-        if lidClosed, issue == nil, ["released", "off"].contains(phase) { return tr("덮개를 여세요", "Open the lid") }
+        if lidClosed, issue == nil, phase == "released" { return tr("덮개를 여세요", "Open the lid") }
         guard pendingSleepDisabled == nil, issue == nil,
-            lidClosed ? (phase == "holding" && displaySettled) : ["holding", "released", "off"].contains(phase)
+            lidClosed ? (phase == "holding" && displaySettled) : ["holding", "released"].contains(phase)
         else { return Words.checking }
         return nil
     }
@@ -95,14 +95,12 @@ extension DaemonStatus {
         switch phase {
         case "thermal":
             let cool = heatLimit - Choice.cooled
-            // An older service may stop at another number.
-            let known = !needsServiceUpdate
             let note =
-                if known, let celsius, celsius >= cool {
+                if let celsius, celsius >= cool {
                     tr("배터리 \(celsius)°C · \(cool)°C 미만이면 켜짐", "Battery \(celsius)°C · resumes below \(cool)°C")
                 } else if overheated {
                     tr("macOS 과열 경고 · 끝나면 켜짐", "macOS heat warning · resumes after")
-                } else if known, power == "battery", thermalPressure == 2 {
+                } else if power == "battery", thermalPressure == 2 {
                     tr("macOS 발열 단계 2/4 · 1 이하면 켜짐", "macOS heat level 2 of 4 · resumes at 1")
                 } else {
                     tr("온도가 내려가면 켜짐", "Resumes when it cools down")
@@ -132,7 +130,7 @@ extension DaemonStatus {
         if needsServiceUpdate { return tr("업데이트 필요", "Update Needed") }
         if let title = issue ?? pause?.title { return title }
         if wantsHold { return Self.on }
-        return protecting || phase == "released" || phase == "off"
+        return protecting || phase == "released"
             ? tr("절전 방지 꺼짐", "Keep Awake Off") : Words.checking
     }
 

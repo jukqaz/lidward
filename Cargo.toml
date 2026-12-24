@@ -1,11 +1,10 @@
 [package]
 name = "lidward"
-version = "0.12.1"
+version = "0.13.0"
 edition = "2021"
 description = "Keep a MacBook awake, even with the lid closed."
 license = "MIT"
 repository = "https://github.com/jukqaz/lidward"
-readme = "README.md"
 publish = false
 
 [dependencies]
@@ -16,7 +15,7 @@ libc = "0.2"
 nix = { version = "0.32.0", features = ["user", "fs", "signal", "event", "poll", "time"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-signal-hook = "0.4.6"
+signal-hook = { version = "0.4.6", default-features = false }
 thiserror = "2.0.21"
 tracing = { version = "0.1.45", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3.24", default-features = false, features = ["json", "fmt"] }

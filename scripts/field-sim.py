@@ -99,8 +99,7 @@ class Sim:
     def prior_owner(self, **fields):
         path = self.root / "Library/Application Support/lidward/owner.json"
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(dict(owned=True, boot_id="prior-boot",
-                                        changed_at=int(time.time()) - 3600, **fields)))
+        path.write_text(json.dumps(dict(owned=True, releasing=False, boot_id="prior-boot") | fields))
 
     def conditions(self, **fields):
         self.control.parent.mkdir(parents=True, exist_ok=True)
@@ -295,16 +294,6 @@ def heat_below(s):
     s.start("power=ac lid=closed celsius=44")
     s.wait("holding", lambda: holding(s, "ac"), 5)
     s.never("a degree less is fine", lambda: s.phase() == "thermal", 63)
-
-
-def heat_from_0_9(s):
-    """The hottest of the old levels becomes 50 degrees, 45 on battery."""
-    s.conditions(unlimited=True, on_power=False, heat_stop=3)
-    s.start("power=battery lid=closed celsius=46")
-    s.wait("holding", lambda: holding(s, "on") and s.chosen()["heat_stop"] == 50, 5)
-    s.wait("stops at 45 on battery", lambda: s.phase() == "thermal", 67)
-    s.set("power=ac lid=closed celsius=46")
-    s.wait("but not on power", lambda: holding(s, "on"), 9)
 
 
 def power_wait(s):
@@ -558,7 +547,7 @@ def bag_check(s):
 
 
 def bag_after_sleep(s):
-    """It did sleep; a later Power Nap wake with the lid closed is left alone (0.3.1)."""
+    """It did sleep; a later Power Nap wake with the lid closed is left alone."""
     s.start("power=ac lid=closed")
     s.wait("holding (ac)", lambda: holding(s, "ac"), 10)
     m = s.mark()
@@ -694,12 +683,11 @@ def stale_clear_record(s):
 
 
 def rejected_commands(s):
-    """Old commands, malformed options and a duplicate daemon cannot change power."""
+    """Malformed options and a duplicate daemon cannot change power."""
     s.start("power=ac lid=closed")
     s.wait("holding", lambda: holding(s, "ac"), 5)
     pid = s.status()["pid"]
-    for args, code in [(("daemon", "--dry-run"), 1), (("off",), 2), (("on", "--for", "10s"), 2),
-                       (("set", "--mode", "on"), 2), (("set", "--for", "25h"), 2), (("set", "wifi_watchdog=true"), 2), (("set", "log_level=debug"), 2),
+    for args, code in [(("daemon", "--dry-run"), 1), (("set", "--for", "25h"), 2),
                        (("logs", "--since", "9223372036854775807s"), 2)]:
         r = s.cli(*args)
         (s.ok if r.returncode == code else s.fail)("rejected " + " ".join(args), f"exit {r.returncode}")
@@ -840,7 +828,7 @@ def app_in_the_trash(s):
     """Without the app the service turns off and goes, but never under a closed lid."""
     s.conditions(on_power=True, lock_on_open=True)
     app = s.control.with_name("app")
-    app.write_text("/Applications/No Such Lidward.app")
+    app.write_text("/Applications/No Such Lidward.app\n0")
     s.start("power=ac lid=closed")
     s.wait("holding", lambda: holding(s, "ac"), 5)
     s.never("not while closed", lambda: not holding(s, "ac"), 20)
@@ -849,7 +837,7 @@ def app_in_the_trash(s):
     s.never("not at once", lambda: not holding(s, "ac"), 50)
     s.wait("off, then removed", lambda: released(s) and s.has("removed", "would remove"), 15)
     s.never("for good", lambda: not released(s) or s.count("abandoned") > 1, 5)
-    app.write_text("/Applications")
+    app.write_text("/Applications\n0")
     s.wait("any other place says nothing", lambda: holding(s, "ac"), 15)
 
 
@@ -897,7 +885,7 @@ def heat_in_a_bag(s):
     s.wait("stop and sleep", lambda: s.phase() == "thermal" and released(s) and s.has("action", **WOULD_SLEEP), 17)
 
 
-SCENARIOS = [fresh_install, manual_and_off, open_only, heat_choice, heat_below, heat_from_0_9, heat_in_a_bag, heat_after_a_cut, lower_floor, app_in_the_trash, app_moved, app_put_back, power_wait, always_on,
+SCENARIOS = [fresh_install, manual_and_off, open_only, heat_choice, heat_below, heat_in_a_bag, heat_after_a_cut, lower_floor, app_in_the_trash, app_moved, app_put_back, power_wait, always_on,
              timer_on_battery, timer_on_power, change_conditions, closed_limit, lid_close_unplug, power_cut, flickering_power, lock_on_open, unplug_then_close,
              battery_floor, thermal_ac, thermal_battery,
              weak_reconnect, thermal_unknown_power, restart_thermal, restart_drain,

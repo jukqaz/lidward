@@ -3,9 +3,9 @@
 //! run for years in a few megabytes and still explain what happened.
 //!
 //! Layout under the log directory:
-//!   lidward.jsonl                         current segment, plain JSON lines
-//!   lidward-20261216T041530Z.jsonl.zst    older segments, newest name sorts last
-//!   stderr.log                            launchd's stderr (panics before logging starts)
+//!   lidward.jsonl                            current segment, plain JSON lines
+//!   lidward-20261216T041530Z-0000.jsonl.zst  older segments, newest name sorts last
+//!   stderr.log                               launchd's stderr (panics before logging starts)
 //!
 //! The app keeps a log of its own in the same format (Support/AppLog.swift):
 //! `app.jsonl`, and `app.1.jsonl` before it, in the user's Library/Logs/Lidward.
@@ -19,11 +19,10 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::Mutex;
 use tracing::level_filters::LevelFilter;
 use tracing_subscriber::fmt::format::Writer;
 use tracing_subscriber::fmt::time::FormatTime;
-use tracing_subscriber::fmt::MakeWriter;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
@@ -239,8 +238,7 @@ fn archive_time(path: &Path) -> Option<Timestamp> {
         .strip_prefix(ARCHIVE_PREFIX)?;
     let stamp = match stem.split_once('-') {
         Some((stamp, n)) if n.len() >= 4 && n.bytes().all(|b| b.is_ascii_digit()) => stamp,
-        Some(_) => return None,
-        None => stem,
+        _ => return None,
     };
     if stamp.len() != 16 {
         return None;
@@ -270,34 +268,8 @@ pub fn prune(dir: &Path, limits: Limits) {
     }
 }
 
-#[derive(Clone)]
-pub struct SharedRotator(Arc<Mutex<Rotator>>);
-
-pub struct RotatorGuard<'a>(MutexGuard<'a, Rotator>);
-
-impl Write for RotatorGuard<'_> {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.0.write(buf)
-    }
-    fn flush(&mut self) -> io::Result<()> {
-        self.0.flush()
-    }
-}
-
-impl<'a> MakeWriter<'a> for SharedRotator {
-    type Writer = RotatorGuard<'a>;
-    fn make_writer(&'a self) -> Self::Writer {
-        RotatorGuard(
-            self.0
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-        )
-    }
-}
-
 // ---------- subscriber ----------
 
-#[derive(Clone)]
 struct LocalTime(TimeZone);
 
 impl FormatTime for LocalTime {
@@ -313,8 +285,8 @@ pub fn local_rfc3339(t: Timestamp, tz: &TimeZone) -> String {
 }
 
 /// Send `tracing` events to the rotating JSON log (and to stderr when `echo`).
-pub fn init(dir: &Path, limits: Limits, echo: bool) -> io::Result<()> {
-    let writer = SharedRotator(Arc::new(Mutex::new(Rotator::open(dir, limits)?)));
+pub fn init(dir: &Path, echo: bool) -> io::Result<()> {
+    let writer = Mutex::new(Rotator::open(dir, Limits::default())?);
     let file = tracing_subscriber::fmt::layer()
         .json()
         .flatten_event(true)
@@ -385,21 +357,16 @@ pub fn append_line(
 
 // ---------- error throttle ----------
 
+const ERROR_WINDOW_MS: u64 = 60_000;
+
 /// Log a repeating problem once, then at most once per window with a count of
 /// what was suppressed, so a failing command can't flood the log every second.
+#[derive(Default)]
 pub struct Throttle {
-    window_ms: u64,
     seen: HashMap<String, (u64, u32)>,
 }
 
 impl Throttle {
-    pub fn new(window_ms: u64) -> Self {
-        Throttle {
-            window_ms,
-            seen: HashMap::new(),
-        }
-    }
-
     /// `Some(suppressed)` when the caller should log now.
     pub fn check(&mut self, key: &str, now_ms: u64) -> Option<u32> {
         match self.seen.get_mut(key) {
@@ -408,7 +375,7 @@ impl Throttle {
                 Some(0)
             }
             Some((last, suppressed)) => {
-                if now_ms.saturating_sub(*last) >= self.window_ms {
+                if now_ms.saturating_sub(*last) >= ERROR_WINDOW_MS {
                     let n = *suppressed;
                     *last = now_ms;
                     *suppressed = 0;
@@ -431,7 +398,6 @@ impl Throttle {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level {
-    Debug,
     Info,
     Warn,
     Error,
@@ -440,7 +406,6 @@ pub enum Level {
 impl Level {
     pub fn parse(s: &str) -> Option<Level> {
         match s.to_ascii_lowercase().as_str() {
-            "debug" | "trace" => Some(Level::Debug),
             "info" => Some(Level::Info),
             "warn" | "warning" => Some(Level::Warn),
             "error" => Some(Level::Error),
@@ -467,8 +432,7 @@ impl Filter {
             return true;
         }
         let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(line) else {
-            // Legacy plain-text lines carry no level; keep them unless filtered by time.
-            return self.since.is_none() && self.min_level.is_none();
+            return false; // A damaged line has neither a time nor a level.
         };
         if let Some(min) = self.min_level {
             let level = obj
@@ -734,7 +698,7 @@ mod tests {
         // The app may write another offset, and the service's clock went back.
         let service = vec![
             line(1, "10:00:01.000+09:00"),
-            "old plain line".to_string(),
+            "damaged line".to_string(),
             line(3, "10:00:05.000+09:00"),
             line(4, "10:00:02.000+09:00"),
         ];
@@ -759,7 +723,7 @@ mod tests {
         for i in 0..5 {
             fs::write(
                 tmp.path()
-                    .join(format!("lidward-2026121{i}T000000Z.jsonl.zst")),
+                    .join(format!("lidward-2026121{i}T000000Z-0000.jsonl.zst")),
                 vec![0u8; 400],
             )
             .unwrap();
@@ -779,8 +743,8 @@ mod tests {
         assert_eq!(
             names,
             vec![
-                "lidward-20261213T000000Z.jsonl.zst",
-                "lidward-20261214T000000Z.jsonl.zst"
+                "lidward-20261213T000000Z-0000.jsonl.zst",
+                "lidward-20261214T000000Z-0000.jsonl.zst"
             ]
         );
     }
@@ -788,16 +752,24 @@ mod tests {
     #[test]
     fn age_cap_drops_old_archives() {
         let tmp = tempfile::tempdir().unwrap();
-        fs::write(tmp.path().join("lidward-20000101T000000Z.jsonl.zst"), b"x").unwrap();
+        fs::write(
+            tmp.path().join("lidward-20000101T000000Z-0000.jsonl.zst"),
+            b"x",
+        )
+        .unwrap();
         let recent = Timestamp::now().strftime("%Y%m%dT%H%M%SZ").to_string();
-        fs::write(tmp.path().join(format!("lidward-{recent}.jsonl.zst")), b"x").unwrap();
+        fs::write(
+            tmp.path().join(format!("lidward-{recent}-0000.jsonl.zst")),
+            b"x",
+        )
+        .unwrap();
         prune(tmp.path(), small());
         assert_eq!(archives(tmp.path()).len(), 1);
     }
 
     #[test]
     fn throttle_logs_first_then_summarizes() {
-        let mut t = Throttle::new(60_000);
+        let mut t = Throttle::default();
         assert_eq!(t.check("pmset", 0), Some(0));
         assert_eq!(t.check("pmset", 1_000), None);
         assert_eq!(t.check("pmset", 2_000), None);
@@ -830,16 +802,13 @@ mod tests {
     }
 
     #[test]
-    fn renders_json_and_passes_plain_text_through() {
+    fn renders_json_and_passes_a_damaged_line_through() {
         let line = r#"{"timestamp":"2026-12-16T13:20:01.123+09:00","level":"INFO","message":"holding","reason":"ac","pct":80}"#;
         assert_eq!(
             render(line),
             "2026-12-16 13:20:01 INFO  holding  pct=80  reason=ac"
         );
-        assert_eq!(
-            render("2026-12-08 10:49:47 legacy"),
-            "2026-12-08 10:49:47 legacy"
-        );
+        assert_eq!(render(&line[..40]), &line[..40]);
     }
 
     #[test]

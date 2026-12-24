@@ -57,10 +57,9 @@ struct Notices {
         return list
     }
 
-    /// Once, until it has cooled down again. A missing reading is no news, and
-    /// a service before 0.10 doesn’t stop at a temperature.
+    /// Once, until it has cooled down again. A missing reading is no news.
     private mutating func isWarmer(_ s: DaemonStatus, _ before: Int) -> Bool {
-        guard before > 0, s.lidClosed != false, !s.needsServiceUpdate else {
+        guard before > 0, s.lidClosed != false else {
             warm = false
             return false
         }

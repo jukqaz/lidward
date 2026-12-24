@@ -93,7 +93,7 @@ fn parse_assertions(out: &str) -> Vec<Assertion> {
 fn other_holds(list: &[Assertion], path: impl Fn(u32) -> Option<String>) -> Vec<String> {
     list.iter()
         .filter(|a| keeps_awake(&a.kind) && a.age_s >= ASSERTION_MIN_AGE_S && a.owner != "powerd")
-        .map(|a| path(a.for_pid.unwrap_or(a.pid)).unwrap_or_else(|| a.owner.clone()))
+        .filter_map(|a| path(a.for_pid.unwrap_or(a.pid)))
         .filter(|app| !macos::app_label(app).to_lowercase().contains("lidward"))
         .collect()
 }
@@ -109,7 +109,7 @@ pub fn print(json: bool) -> i32 {
     };
     let mut paths: Vec<String> = other_holds(&parse_assertions(&text), macos::process_app)
         .into_iter()
-        .filter(|path| path.starts_with('/') && !macos::system_service(path))
+        .filter(|path| !macos::system_service(path))
         .collect();
     paths.sort_by_key(|path| macos::app_label(path).to_lowercase());
     paths.dedup();
@@ -153,7 +153,7 @@ mod tests {
             _ => None,
         };
         let holds = other_holds(&list, path);
-        assert_eq!(holds, ["/Applications/oMLX.app", "zoom.us"]);
+        assert_eq!(holds, ["/Applications/oMLX.app"]);
     }
 
     #[test]
