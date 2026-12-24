@@ -23,8 +23,6 @@ struct DaemonStatus: Equatable {
     var settingsError: String?
     var version: String?
     var thermalPressure: Int?
-    /// What 0.8 goes by without a running time: "auto" follows the power.
-    var mode: String?
     var choice = Choice()
     /// The user turned it off, so power has to come back before it counts.
     var powerMuted = false
@@ -95,7 +93,6 @@ struct DaemonStatus: Equatable {
         s.displayHeld = o["display_held"] as? Bool ?? false
         s.displayRequested = o["display_requested"] as? Bool
         s.settingsError = o["settings_error"] as? String
-        s.mode = o["mode"] as? String
         s.choice = Choice.read(o["conditions"] as? [String: Any] ?? [:])
         s.powerMuted = o["power_muted"] as? Bool ?? false
         s.closedMinutes = o["closed_min"] as? Int ?? 0
@@ -116,7 +113,7 @@ struct DaemonStatus: Equatable {
     // Display management follows the service's own display assertion.
     var holding: Bool { running && wantsHold && sleepDisabled == true }
     var protecting: Bool { ["thermal", "battery-low", "closed-limit"].contains(phase) }
-    /// Older services ignore the conditions file.
+    /// The settings only match the service this app needs.
     var canChoose: Bool { running && !needsServiceUpdate && !serviceVersionUnknown }
     /// The user's choice asks for a hold on this supply. An unknown supply
     /// doesn't end one, nor does a power cut that may be over in a moment.
@@ -160,21 +157,14 @@ struct DaemonStatus: Equatable {
 
     // First release with the current service. The signing preflight verifies
     // that the service sources and dependencies still match this release.
-    static let minimumServiceVersion = "0.10.1"
+    static let minimumServiceVersion = "0.13.0"
 
     private var olderService: Bool? {
         version.flatMap { LidwardVersion.isOlder($0, than: Self.minimumServiceVersion) }
     }
     var needsServiceUpdate: Bool { running && olderService == true }
     var serviceVersionUnknown: Bool { running && olderService == nil }
-
-    /// Turns off an older service that keeps the Mac awake. Only the command
-    /// installed with it writes what it reads. 0.8 was the first release.
-    var olderOff: [String]? {
-        guard needsServiceUpdate, holding, let version, LidwardVersion.isOlder(version, than: "0.8.0") == false
-        else { return nil }
-        if LidwardVersion.isOlder(version, than: "0.9.0") == false { return ["--for", "off"] }
-        // On battery only a time keeps "auto" on. Choosing it again ends that.
-        return ["--mode", mode == "auto" && power == "battery" ? "auto" : "off"]
-    }
+    /// An older service that keeps the Mac awake can be turned off before its
+    /// update, by the command installed with it.
+    var canOnlyTurnOff: Bool { needsServiceUpdate && holding }
 }

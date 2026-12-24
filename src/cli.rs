@@ -1,7 +1,7 @@
 //! Command-line interface.
 
 use crate::apps;
-use crate::conditions::{Conditions, HEAT_SECS, OVERHEATED, SOONER, TIMER_MAX_S};
+use crate::conditions::{self, Conditions, HEAT_SECS, OVERHEATED, SOONER, TIMER_MAX_S};
 use crate::daemon;
 use crate::files::{self, RunState, Status};
 use crate::guard;
@@ -22,12 +22,7 @@ const EXIT_USAGE: i32 = 2;
 const EXIT_NOT_RUNNING: i32 = 3;
 
 #[derive(Parser)]
-#[command(
-    name = "lidward",
-    version,
-    about = "Keep a MacBook awake, even with the lid closed.",
-    long_about = None
-)]
+#[command(version, about)]
 struct Cli {
     #[command(subcommand)]
     command: Cmd,
@@ -131,16 +126,16 @@ struct Choices {
     /// With the lid closed, let the Mac sleep once the battery reaches this
     /// temperature, 40 to 55, or 5 less without external power. It always
     /// sleeps if macOS reports overheating
-    #[arg(long, value_name = "CELSIUS", value_parser = clap::value_parser!(u8).range(40..=55))]
+    #[arg(long, value_name = "CELSIUS", value_parser = clap::value_parser!(u8).range(conditions::HEAT_STOPS))]
     heat_stop: Option<u8>,
     /// Stay awake this long after the power is gone, 0 to 600 seconds
-    #[arg(long, value_name = "SECONDS", value_parser = clap::value_parser!(u16).range(0..=600))]
+    #[arg(long, value_name = "SECONDS", value_parser = clap::value_parser!(u16).range(conditions::POWER_WAITS))]
     power_wait: Option<u16>,
     /// Let the Mac sleep below this battery level, 10 to 50
-    #[arg(long, value_name = "PERCENT", value_parser = clap::value_parser!(u8).range(10..=50))]
+    #[arg(long, value_name = "PERCENT", value_parser = clap::value_parser!(u8).range(conditions::FLOORS))]
     floor: Option<u8>,
     /// Let the Mac sleep after this many hours awake on battery with the lid closed, 1 to 12. 0 is no limit
-    #[arg(long, value_name = "HOURS", value_parser = clap::value_parser!(u8).range(0..=12))]
+    #[arg(long, value_name = "HOURS", value_parser = clap::value_parser!(u8).range(conditions::CLOSED_LIMITS))]
     closed_hours: Option<u8>,
 }
 
@@ -174,8 +169,9 @@ impl Choices {
 
 pub fn run() -> i32 {
     let cli = Cli::parse();
+    // The daemon and guard keep ignoring SIGPIPE so a broken child pipe can't kill them.
     if !matches!(cli.command, Cmd::Daemon { .. } | Cmd::Guard) {
-        restore_sigpipe();
+        crate::ffi::restore_default_sigpipe();
     }
     match cli.command {
         Cmd::Status { json } => status(json),
@@ -207,12 +203,12 @@ fn flag(v: Option<bool>) -> &'static str {
 }
 
 /// A policy decision is not evidence that powerd applied it.
-fn flag_issue(s: &Status, actual: Option<bool>) -> Option<&'static str> {
-    match (s.phase.as_str(), actual) {
+fn flag_issue(s: &Status) -> Option<&'static str> {
+    match (s.phase.as_str(), s.sleep_disabled) {
         ("unknown-power", _) => None,
         (_, None) => Some("SleepDisabled is unreadable"),
         ("holding", Some(false)) => Some("hold requested but SleepDisabled=0"),
-        ("off" | "released" | "battery-low" | "thermal" | "closed-limit", Some(true)) => {
+        ("released" | "battery-low" | "thermal" | "closed-limit", Some(true)) => {
             Some(if s.pending_sleep_disabled == Some(false) {
                 "SleepDisabled=1, release pending"
             } else {
@@ -224,7 +220,7 @@ fn flag_issue(s: &Status, actual: Option<bool>) -> Option<&'static str> {
 }
 
 pub fn phase_text(s: &Status) -> String {
-    if let Some(issue) = flag_issue(s, s.sleep_disabled) {
+    if let Some(issue) = flag_issue(s) {
         return format!("{}: {issue}", s.phase);
     }
     let reason = s.reason.as_deref().unwrap_or("-");
@@ -250,7 +246,6 @@ pub fn phase_text(s: &Status) -> String {
             "awake on battery with the lid closed for {} h: released so the Mac can sleep",
             s.conditions.closed_hours
         ),
-        "off" => "off: sleep allowed".into(),
         "unknown-power" => "power source unreadable: changing nothing".into(),
         other => other.into(),
     }
@@ -365,10 +360,6 @@ fn set(choices: &Choices) -> i32 {
 
 // ---------- status ----------
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one linear report of every status field"
-)]
 fn status(json: bool) -> i32 {
     let now = files::now_s();
     let daemon = files::read_status();
@@ -487,15 +478,8 @@ fn status(json: bool) -> i32 {
 
 /// What the service can't tell about itself.
 fn print_repairs() {
-    if files::plist_path().exists() {
-        for (part, there) in [
-            ("guard job", files::guard_plist_path().exists()),
-            ("conditions folder", files::control_dir().is_dir()),
-        ] {
-            if !there {
-                println!("  REPAIR         {part} missing: rerun `sudo lidward install`");
-            }
-        }
+    if files::plist_path().exists() && !files::guard_plist_path().exists() {
+        println!("  REPAIR         guard job missing: rerun `sudo lidward install`");
     }
     if let Ok(Some(RunState {
         unclean_exits: n @ 1..,
@@ -619,24 +603,10 @@ impl Follow {
     }
 }
 
-/// Rust ignores SIGPIPE, so `lidward status | head` would panic on a closed
-/// pipe. Interactive commands get the default (quiet exit) back; the daemon
-/// and guard keep ignoring it so a broken child pipe can't kill them.
-fn restore_sigpipe() {
-    crate::ffi::restore_default_sigpipe();
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use clap::CommandFactory;
-
-    #[test]
-    fn retired_commands_are_rejected_without_dispatching() {
-        for cmd in ["selftest", "restart", "doctor", "set"] {
-            assert!(Cli::try_parse_from(["lidward", cmd]).is_err(), "{cmd}");
-        }
-    }
 
     #[test]
     fn set_accepts_only_known_conditions_within_limits() {
@@ -655,21 +625,15 @@ mod tests {
         }
         for bad in [
             &[][..],
-            &["power=on"],
             &["--on-power", "maybe"],
-            &["--auto", "on"],
-            &["--mode", "on"],
             &["--for", "10s"],
             &["--for", "25h"],
             &["--for", "0"],
             &["--for", "-5m"],
             &["--for", "soon"],
             &["--awake-closed", "maybe"],
-            &["--others", "on"],
-            &["--linger", "20s"],
             &["--heat-stop", "3"],
             &["--heat-stop", "56"],
-            &["--heat-secs", "60"],
             &["--power-wait", "601"],
             &["--floor", "9"],
             &["--floor", "51"],
@@ -773,9 +737,7 @@ mod tests {
             "battery-low",
             "thermal",
             "closed-limit",
-            "off",
             "unknown-power",
-            "starting",
         ];
         for phase in phases {
             let hold = phase == "holding";
@@ -796,6 +758,13 @@ mod tests {
             ..Status::default()
         };
         let _ = writeln!(out, "battery-low, no reading: {}", phase_text(&unreadable));
+        let clearing = Status {
+            phase: "released".into(),
+            sleep_disabled: Some(true),
+            pending_sleep_disabled: Some(false),
+            ..Status::default()
+        };
+        let _ = writeln!(out, "released, clearing: {}", phase_text(&clearing));
         let lingering = Status {
             phase: "holding".into(),
             reason: Some("ac".into()),
@@ -830,24 +799,5 @@ mod tests {
             let _ = write!(out, "chosen:\n{}", choice_rows(&c));
         }
         insta::assert_snapshot!(out);
-    }
-
-    #[test]
-    fn a_flag_that_differs_from_the_phase_is_reported() {
-        let mut s = Status {
-            phase: "holding".into(),
-            sleep_disabled: Some(false),
-            ..Status::default()
-        };
-        assert!(phase_text(&s).contains("SleepDisabled=0"));
-        assert!(flag_issue(&s, None).is_some());
-        assert_eq!(flag_issue(&s, Some(true)), None);
-        s.phase = "off".into();
-        s.pending_sleep_disabled = Some(false);
-        assert_eq!(
-            flag_issue(&s, Some(true)),
-            Some("SleepDisabled=1, release pending")
-        );
-        assert_eq!(flag_issue(&s, Some(false)), None);
     }
 }

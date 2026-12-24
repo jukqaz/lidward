@@ -9,15 +9,15 @@ use serde_json::{Map, Value};
 use std::io;
 use std::ops::RangeInclusive;
 
-pub const FLOORS: RangeInclusive<u8> = 10..=50;
+pub const FLOORS: RangeInclusive<i64> = 10..=50;
 /// 0 is no limit.
-pub const CLOSED_LIMITS: RangeInclusive<u8> = 0..=12;
+pub const CLOSED_LIMITS: RangeInclusive<i64> = 0..=12;
 /// Battery temperature in °C.
-pub const HEAT_STOPS: RangeInclusive<u8> = 40..=55;
+pub const HEAT_STOPS: RangeInclusive<i64> = 40..=55;
 /// How long the heat has to last.
 pub const HEAT_SECS: u64 = 60;
 /// How long a hold outlasts the power, in seconds.
-pub const POWER_WAITS: RangeInclusive<u16> = 0..=600;
+pub const POWER_WAITS: RangeInclusive<i64> = 0..=600;
 /// The thermal pressure at which macOS itself calls the Mac overheated. It
 /// ends a hold whatever the battery's temperature is.
 pub const OVERHEATED: u64 = 3;
@@ -27,9 +27,6 @@ pub const SOONER: i64 = 5;
 const COOLED: i64 = 3;
 /// Also bounds a timer after the wall clock is set back.
 pub const TIMER_MAX_S: i64 = 24 * 3600;
-
-/// `Conditions::plugged_in` in the words that every version understands.
-pub const PLUGGED_IN: &str = r#"{"power":true}"#;
 
 /// How hot the Mac is, as far as it can be read.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -42,10 +39,6 @@ pub struct Heat {
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(default)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "each one is a switch in the settings"
-)]
 pub struct Conditions {
     /// Stay awake until this wall-clock second.
     pub until: Option<i64>,
@@ -111,16 +104,7 @@ impl Conditions {
     }
 
     pub fn parse(text: &str) -> Result<Self, String> {
-        let mut fields: Map<String, Value> =
-            serde_json::from_str(text).map_err(|e| e.to_string())?;
-        // 0.9 left such a file as it was until the next change.
-        if !fields.contains_key("on_power") {
-            upgrade(&mut fields)?;
-        }
-        // 0.9 had three levels of thermal pressure instead of a temperature.
-        if let Some(level @ 1..=3) = fields.get("heat_stop").and_then(Value::as_u64) {
-            fields.insert("heat_stop".into(), (35 + 5 * level).into());
-        }
+        let fields: Map<String, Value> = serde_json::from_str(text).map_err(|e| e.to_string())?;
         let names: Vec<_> = fields.keys().cloned().collect();
         let c: Conditions =
             serde_json::from_value(Value::Object(fields)).map_err(|e| e.to_string())?;
@@ -128,12 +112,11 @@ impl Conditions {
         if let Some(name) = names.iter().find(|n| known.get(n).is_none()) {
             return Err(format!("unknown field {name}"));
         }
-        let wide = |r: RangeInclusive<u8>| u16::from(*r.start())..=u16::from(*r.end());
         for (name, value, range) in [
-            ("battery_floor", c.battery_floor.into(), wide(FLOORS)),
-            ("closed_hours", c.closed_hours.into(), wide(CLOSED_LIMITS)),
-            ("heat_stop", c.heat_stop.into(), wide(HEAT_STOPS)),
-            ("power_wait", c.power_wait, POWER_WAITS),
+            ("battery_floor", c.battery_floor.into(), FLOORS),
+            ("closed_hours", c.closed_hours.into(), CLOSED_LIMITS),
+            ("heat_stop", c.heat_stop.into(), HEAT_STOPS),
+            ("power_wait", c.power_wait.into(), POWER_WAITS),
         ] {
             if !range.contains(&value) {
                 return Err(format!("{name} must be {range:?}"));
@@ -168,11 +151,7 @@ impl Conditions {
             unlimited: self.unlimited,
             off_at: self.off_at,
             on_power: self.on_power,
-            linger_ms: if self.on_power {
-                u64::from(self.power_wait) * 1000
-            } else {
-                0
-            },
+            linger_ms: u64::from(self.power_wait) * 1000,
         }
     }
 
@@ -188,27 +167,6 @@ impl Conditions {
         }
         heat.pressure.map(|p| p >= OVERHEATED - u64::from(sooner))
     }
-}
-
-/// Instead of the separate choices, 0.8 had one mode, and 0.6 a switch for
-/// external power and one for tasks.
-fn upgrade(fields: &mut Map<String, Value>) -> Result<(), String> {
-    fields.remove("task");
-    let power = match fields.remove("power") {
-        None | Some(Value::Bool(true)) => "auto",
-        Some(Value::Bool(false)) => "off",
-        Some(_) => return Err("power must be true or false".into()),
-    };
-    let mode = fields.remove("mode").unwrap_or_else(|| power.into());
-    let (on_power, unlimited) = match mode.as_str() {
-        Some("off") => (false, false),
-        Some("auto") => (true, false),
-        Some("on") => (false, true),
-        _ => return Err("mode must be off, auto or on".into()),
-    };
-    fields.insert("on_power".into(), on_power.into());
-    fields.entry("unlimited").or_insert(unlimited.into());
-    Ok(())
 }
 
 /// Why the Mac stays awake.
@@ -272,58 +230,10 @@ mod tests {
             assert_eq!(c.reasons(0).on(power), None);
         }
         assert!(!c.lock_on_open && c.awake_closed && c.heat_stop == 50);
-        assert_eq!(Conditions::parse(PLUGGED_IN), Ok(Conditions::plugged_in()));
         assert_eq!(
             Conditions::plugged_in().reasons(0).on(Power::Ac),
             Some(Reason::Ac)
         );
-    }
-
-    #[test]
-    fn a_file_from_an_earlier_version_keeps_the_choice() {
-        for (old, on_power, unlimited) in [
-            (
-                r#"{"mode":"auto","until":null,"battery_floor":30}"#,
-                true,
-                false,
-            ),
-            (
-                r#"{"mode":"off","battery_floor":30,"closed_hours":4}"#,
-                false,
-                false,
-            ),
-            (
-                r#"{"mode":"on","power":false,"battery_floor":30}"#,
-                false,
-                true,
-            ),
-            (
-                r#"{"power":true,"task":false,"battery_floor":30}"#,
-                true,
-                false,
-            ),
-            (
-                r#"{"power":false,"task":true,"battery_floor":30}"#,
-                false,
-                false,
-            ),
-            (r#"{"battery_floor":30}"#, true, false),
-        ] {
-            let c = Conditions::parse(old).unwrap();
-            assert_eq!((c.on_power, c.unlimited), (on_power, unlimited), "{old}");
-            let rest = Conditions {
-                on_power,
-                unlimited,
-                battery_floor: 30,
-                ..Conditions::default()
-            };
-            assert_eq!(c, rest, "nothing else turns on by itself");
-            let saved = serde_json::to_string(&c).unwrap();
-            for old in ["\"mode\"", "\"power\"", "\"task\""] {
-                assert!(!saved.contains(old), "{saved}");
-            }
-            assert_eq!(Conditions::parse(&saved).unwrap(), c);
-        }
     }
 
     #[test]
@@ -337,18 +247,12 @@ mod tests {
             r#"{"closed_hours":13}"#,
             r#"{"closed_hours":-1}"#,
             r#"{"heat_stop":0}"#,
-            r#"{"heat_stop":4}"#,
             r#"{"heat_stop":39}"#,
             r#"{"heat_stop":56}"#,
             r#"{"power_wait":601}"#,
             r#"{"until":"tomorrow"}"#,
             r#"{"on_power":1}"#,
-            r#"{"power":1}"#,
-            r#"{"mode":"always"}"#,
-            r#"{"mode":"On"}"#,
             r#"{"always":true}"#,
-            r#"{"on_power":true,"auto":true}"#,
-            r#"{"on_power":true,"mode":"on"}"#,
         ] {
             assert!(Conditions::parse(bad).is_err(), "{bad}");
         }
@@ -436,24 +340,14 @@ mod tests {
         assert_eq!(c.too_hot(only(49), Power::Ac, false), None);
     }
 
-    #[test]
-    fn the_levels_of_0_9_become_temperatures() {
-        for (level, celsius) in [(1, 40), (2, 45), (3, 50)] {
-            let old = format!(r#"{{"on_power":true,"heat_stop":{level},"battery_floor":30}}"#);
-            let c = Conditions::parse(&old).unwrap();
-            assert_eq!((c.heat_stop, c.battery_floor), (celsius, 30));
-            assert_eq!(c.power_wait, 20);
-        }
-    }
-
     proptest! {
         #[test]
         fn accepted_files_round_trip(
             (until, off_at) in any::<(Option<i64>, Option<i64>)>(),
             (unlimited, on_power, awake_closed) in any::<(bool, bool, bool)>(),
             (display, lock_on_open) in any::<(bool, bool)>(),
-            (heat_stop, power_wait) in (HEAT_STOPS, POWER_WAITS),
-            battery_floor in FLOORS, closed_hours in CLOSED_LIMITS,
+            (heat_stop, power_wait) in (40..=55u8, 0..=600u16),
+            battery_floor in 10..=50u8, closed_hours in 0..=12u8,
             noise in "\\PC{0,80}",
         ) {
             let c = Conditions {
@@ -467,8 +361,8 @@ mod tests {
                 prop_assert_eq!(c.too_hot(heat, power, false), Some(true));
             }
             if let Ok(parsed) = Conditions::parse(&noise) {
-                prop_assert!(FLOORS.contains(&parsed.battery_floor));
-                prop_assert!(CLOSED_LIMITS.contains(&parsed.closed_hours));
+                prop_assert!(FLOORS.contains(&parsed.battery_floor.into()));
+                prop_assert!(CLOSED_LIMITS.contains(&parsed.closed_hours.into()));
             }
         }
     }

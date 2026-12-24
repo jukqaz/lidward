@@ -1,13 +1,16 @@
 //! Installs, updates and removes the service.
 
 use crate::cli::{phase_text, EXIT_ERROR};
-use crate::conditions::{OVERHEATED, PLUGGED_IN};
+use crate::conditions::{Conditions, OVERHEATED};
 use crate::daemon;
 use crate::files::{self, Status};
 use crate::macos;
 use crate::sense;
 use crate::state::{Power, BATTERY_FLOOR};
-use std::fmt::Write as _;
+use nix::errno::Errno;
+use nix::fcntl::{open, OFlag};
+use nix::sys::stat::Mode;
+use nix::unistd::{unlinkat, UnlinkatFlags};
 use std::fs;
 use std::io;
 use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
@@ -22,12 +25,14 @@ fn is_root() -> bool {
 }
 
 fn need_root(what: &str) -> Result<(), i32> {
-    if is_root() {
-        Ok(())
-    } else {
+    if !is_root() {
         eprintln!("lidward {what} needs administrator rights: sudo lidward {what}");
-        Err(EXIT_ERROR)
+    } else if files::root_overridden() {
+        eprintln!("lidward: refusing to {what} while LIDWARD_ROOT is set");
+    } else {
+        return Ok(());
     }
+    Err(EXIT_ERROR)
 }
 
 fn wait_for_status(pred: impl Fn(&Status) -> bool, timeout: Duration) -> Option<Status> {
@@ -50,14 +55,15 @@ fn launchctl(args: &[&str]) -> (bool, String) {
     }
 }
 
-fn prepare_dir(path: &Path, gid: u32) -> io::Result<()> {
+fn prepare_dir(path: &Path, gid: u32, mode: u32) -> io::Result<()> {
     fs::create_dir_all(path)?;
     nix::unistd::chown(
         path,
         Some(nix::unistd::Uid::from_raw(0)),
         Some(nix::unistd::Gid::from_raw(gid)),
     )
-    .map_err(io::Error::other)
+    .map_err(io::Error::other)?;
+    fs::set_permissions(path, fs::Permissions::from_mode(mode))
 }
 
 fn confirmed_hold(s: &Status, actual: Option<bool>) -> bool {
@@ -69,11 +75,7 @@ fn confirmed_hold(s: &Status, actual: Option<bool>) -> bool {
         && actual == Some(true)
 }
 
-fn plist_text(label: &str, args: &[&str], keep_alive: bool) -> String {
-    let args: String = args.iter().fold(String::new(), |mut out, a| {
-        let _ = writeln!(out, "    <string>{a}</string>");
-        out
-    });
+fn plist_text(label: &str, arg: &str, keep_alive: bool) -> String {
     let schedule = if keep_alive {
         "  <key>RunAtLoad</key>\n  <true/>\n  <key>KeepAlive</key>\n  <true/>\n  <key>ProcessType</key>\n  <string>Interactive</string>\n  <key>ThrottleInterval</key>\n  <integer>5</integer>\n".to_string()
     } else {
@@ -89,7 +91,8 @@ fn plist_text(label: &str, args: &[&str], keep_alive: bool) -> String {
   <key>ProgramArguments</key>
   <array>
     <string>{bin}</string>
-{args}  </array>
+    <string>{arg}</string>
+  </array>
 {schedule}  <key>StandardErrorPath</key>
   <string>{stderr}</string>
 </dict>
@@ -108,13 +111,6 @@ fn stable_for_handoff(thermal: Option<u64>, percent: Option<u8>) -> bool {
 /// The display assertion is held, unless the user lets the display sleep.
 fn display_as_wanted(s: &Status) -> bool {
     s.display_held || s.display_requested == Some(false)
-}
-
-/// Every version before 0.9 stayed awake on power without being asked, also
-/// without a file. Later ones wait for the user.
-fn was_automatic(version: &str) -> bool {
-    let mut parts = version.split('.').map(|p| p.parse::<u32>().ok());
-    matches!((parts.next(), parts.next()), (Some(Some(0)), Some(Some(minor))) if minor < 9)
 }
 
 fn can_replace_service(
@@ -183,10 +179,6 @@ pub fn install() -> i32 {
     if let Err(code) = need_root("install") {
         return code;
     }
-    if files::root_overridden() {
-        eprintln!("lidward: refusing to install while LIDWARD_ROOT is set");
-        return EXIT_ERROR;
-    }
     match install_files() {
         Ok(s) => {
             println!(
@@ -232,39 +224,33 @@ fn install_files() -> io::Result<Status> {
                 "check external power and the active sleep and display holds",
             ));
         }
-        if status.is_some_and(|s| s.display_held) {
-            bridge.set(true).map_err(io::Error::other)?;
+        if let Some(s) = status {
+            if s.display_held {
+                bridge.set(true).map_err(io::Error::other)?;
+            }
+            // The running service may read an older file, which this one can't.
+            if s.settings_error.is_none() && Conditions::load().is_err() {
+                s.conditions.save()?;
+            }
         }
     }
     secure_folders(&bin)?;
     if let Some(dir) = link.parent() {
         fs::create_dir_all(dir)?;
     }
-    prepare_dir(&files::support_dir(), 0)?;
-    prepare_dir(&files::log_dir(), 0)?;
-    prepare_dir(&files::control_dir(), ADMIN_GID)?;
-    fs::set_permissions(files::control_dir(), fs::Permissions::from_mode(0o770))?;
-    let missing = fs::symlink_metadata(files::conditions_path())
-        .is_err_and(|e| e.kind() == io::ErrorKind::NotFound);
-    if missing && files::load_runstate()?.is_some_and(|r| was_automatic(&r.version)) {
-        // Also readable for the old service, in case it has to come back.
-        files::write_atomic(
-            &files::conditions_path(),
-            PLUGGED_IN.as_bytes(),
-            0o644,
-            true,
-        )?;
-    }
+    prepare_dir(&files::support_dir(), 0, 0o755)?;
+    prepare_dir(&files::log_dir(), 0, 0o755)?;
+    prepare_dir(&files::control_dir(), ADMIN_GID, 0o770)?;
     let files = [
         (bin, exe, 0o755),
         (
             files::plist_path(),
-            plist_text(files::LABEL, &["daemon"], true).into_bytes(),
+            plist_text(files::LABEL, "daemon", true).into_bytes(),
             0o644,
         ),
         (
             files::guard_plist_path(),
-            plist_text(files::GUARD_LABEL, &["guard"], false).into_bytes(),
+            plist_text(files::GUARD_LABEL, "guard", false).into_bytes(),
             0o644,
         ),
     ];
@@ -360,16 +346,31 @@ fn replace_and_start(
 fn restart_jobs(version: Option<&str>) -> io::Result<Status> {
     let previous_pid = files::read_status().map(|s| s.pid);
     let before = files::now_s();
+    match stop_jobs() {
+        // Nobody else writes here now. What stays is the user's choice, where
+        // the app is, and what the next daemon goes on with.
+        Ok(_lock) if version.is_some() => {
+            for (dir, keep) in [
+                (files::support_dir(), ["owner.json", "runstate.json"]),
+                (files::control_dir(), ["conditions.json", "app"]),
+            ] {
+                if let Err(e) = clear(&dir, &keep) {
+                    eprintln!("lidward: kept old files: {e}");
+                }
+            }
+        }
+        Err(e) if version.is_some() => return Err(e),
+        // Going back, the previous service gets its chance even if this failed.
+        _ => {}
+    }
     // Register the safety job before a new daemon can take a hold.
     for (label, plist) in [
         (files::GUARD_LABEL, files::guard_plist_path()),
         (files::LABEL, files::plist_path()),
     ] {
-        let _ = launchctl(&["bootout", &format!("system/{label}")]);
-        if label == files::GUARD_LABEL && version.is_none() && !plist.exists() {
+        if !plist.exists() {
             continue;
         }
-        std::thread::sleep(Duration::from_millis(500));
         let (ok, out) = launchctl(&["bootstrap", "system", &plist.to_string_lossy()]);
         if !ok {
             return Err(io::Error::other(format!(
@@ -416,21 +417,17 @@ fn stop_jobs() -> io::Result<fs::File> {
     for label in [files::GUARD_LABEL, files::LABEL] {
         let service = format!("system/{label}");
         let (ok, err) = launchctl(&["bootout", &service]);
+        std::thread::sleep(Duration::from_millis(500));
         if !ok && launchctl(&["print", &service]).0 {
             return Err(io::Error::other(format!("could not stop {label}: {err}")));
         }
     }
-    std::thread::sleep(Duration::from_millis(500));
     files::daemon_lock().map_err(|e| io::Error::other(format!("cannot verify daemon stopped: {e}")))
 }
 
 pub fn uninstall(release: bool) -> i32 {
     if let Err(code) = need_root("uninstall") {
         return code;
-    }
-    if files::root_overridden() {
-        eprintln!("lidward: refusing to uninstall while LIDWARD_ROOT is set");
-        return EXIT_ERROR;
     }
     // Check before stopping either service and re-read under the lock.
     let plan = || -> io::Result<_> {
@@ -487,14 +484,29 @@ pub(crate) fn remove_service() -> io::Result<()> {
     remove_installation()
 }
 
-// Never recursively remove unrecognized files from a shared Mac.
+/// Removes every file but `keep` from one of our own folders. Admins may write
+/// to `control`, so root deletes only in the folder it opened: never through a
+/// link, and never a folder, because none is ours.
+fn clear(dir: &Path, keep: &[&str]) -> io::Result<()> {
+    let flags = OFlag::O_DIRECTORY | OFlag::from_bits_retain(libc::O_NOFOLLOW_ANY);
+    let folder = match open(dir, flags, Mode::empty()) {
+        Err(Errno::ENOENT) => return Ok(()),
+        folder => folder?,
+    };
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if !entry.file_type()?.is_dir() && !keep.iter().any(|k| name == *k) {
+            unlinkat(&folder, name.as_os_str(), UnlinkatFlags::NoRemoveDir)?;
+        }
+    }
+    Ok(())
+}
+
 fn remove_installation() -> io::Result<()> {
     for path in [
-        files::owner_path(),
         files::plist_path(),
         files::guard_plist_path(),
-        files::runstate_path(),
-        files::guard_state_path(),
         files::status_path(),
         files::lock_path(),
     ] {
@@ -502,12 +514,8 @@ fn remove_installation() -> io::Result<()> {
     }
     // Last, because a daemon whose app is gone reads here whether to try again.
     let control = files::control_dir();
-    if fs::symlink_metadata(&control).is_ok_and(|m| m.is_dir()) {
-        // Older versions kept the choice in other files.
-        for name in ["conditions.json", "app", "mode", "settings", "working.json"] {
-            files::remove_if_present(&control.join(name))?;
-        }
-    }
+    clear(&files::support_dir(), &[])?;
+    clear(&control, &[])?;
     for path in [control, files::support_dir(), files::run_dir()] {
         if let Err(e) = fs::remove_dir(&path) {
             if e.kind() != io::ErrorKind::NotFound {
@@ -524,21 +532,6 @@ fn remove_installation() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_an_old_version_counts_as_automatic() {
-        for (version, automatic) in [
-            ("0.5.5", true),
-            ("0.8.0", true),
-            ("0.9.0", false),
-            ("0.10.0", false),
-            ("1.0.0", false),
-            ("", false),
-            ("x.1", false),
-        ] {
-            assert_eq!(was_automatic(version), automatic, "{version}");
-        }
-    }
 
     #[test]
     fn uninstall_preserves_recovery_on_ambiguous_power_or_lid() {
@@ -572,7 +565,7 @@ mod tests {
             assert!(!confirmed_hold(&s, Some(true)));
         }
         s.pending_sleep_disabled = None;
-        for phase in ["released", "battery-low", "thermal", "off", "unknown-power"] {
+        for phase in ["released", "battery-low", "thermal", "unknown-power"] {
             s.phase = phase.into();
             assert!(!confirmed_hold(&s, Some(true)));
         }
@@ -654,6 +647,37 @@ mod tests {
         s.sleep_disabled = Some(false);
         s.dry_run = true;
         assert!(!new_daemon(&s, None, 101, None));
+    }
+
+    #[test]
+    fn an_update_clears_our_folders_but_keeps_the_choice_and_follows_no_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let (control, outside) = (root.join("control"), root.join("outside"));
+        fs::create_dir_all(control.join("folder")).unwrap();
+        fs::create_dir(&outside).unwrap();
+        for name in ["conditions.json", "settings", ".lidward.a1b2c3", "folder/x"] {
+            fs::write(control.join(name), b"x").unwrap();
+        }
+        fs::write(outside.join("theirs"), b"x").unwrap();
+        symlink(&outside, control.join("link")).unwrap();
+        symlink(outside.join("theirs"), control.join("app")).unwrap();
+        clear(&control, &["conditions.json"]).unwrap();
+        let mut left: Vec<_> = fs::read_dir(&control)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["conditions.json", "folder"]);
+        assert!(control.join("folder/x").exists());
+        // Neither the folder itself nor one above it may be a link.
+        symlink(&root, root.join("alias")).unwrap();
+        symlink(&outside, root.join("swapped")).unwrap();
+        for path in ["alias/outside", "swapped"] {
+            assert!(clear(&root.join(path), &[]).is_err(), "{path}");
+        }
+        assert!(outside.join("theirs").exists());
+        clear(&root.join("missing"), &[]).unwrap();
     }
 
     fn service_fixture(dir: &Path) -> [(PathBuf, Vec<u8>, u32); 3] {
@@ -831,22 +855,13 @@ mod tests {
         assert_eq!(fs::read(&files[0].0).unwrap(), b"old");
     }
 
-    #[test]
-    fn plists_differ_by_schedule() {
-        let d = plist_text("x", &["daemon"], true);
-        assert!(d.contains("KeepAlive") && !d.contains("StartInterval"));
-        let g = plist_text("y", &["guard"], false);
-        assert!(g.contains("StartInterval") && !g.contains("KeepAlive"));
-        assert!(g.contains("<string>guard</string>"));
-    }
-
     /// The launchd jobs the installer writes as root.
     #[test]
     fn launchd_job_files() {
-        insta::assert_snapshot!("daemon_plist", plist_text(files::LABEL, &["daemon"], true));
+        insta::assert_snapshot!("daemon_plist", plist_text(files::LABEL, "daemon", true));
         insta::assert_snapshot!(
             "guard_plist",
-            plist_text(files::GUARD_LABEL, &["guard"], false)
+            plist_text(files::GUARD_LABEL, "guard", false)
         );
     }
 }

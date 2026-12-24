@@ -39,7 +39,7 @@ extension UpdateController {
         }
         action()
         precondition(!busy && rechecks == 1 && message.contains("전원"))
-        // Rejected, interrupted or legacy attempts lack a verified rollback.
+        // Rejected or interrupted attempts lack a verified rollback.
         AppUpdate.block(release.version)
         try consider(release, manual: true)
         precondition(pending == nil && message.contains("건너뜀"))
@@ -108,10 +108,6 @@ extension UpdateController {
         precondition(english.message.isEmpty && english.nextCheck < Date())
         failed(AppUpdate.Failure.installed)
         precondition((3500...3600).contains(nextCheck.timeIntervalSinceNow) && note?.contains("태그") == true)
-        defaults.removeObject(forKey: "updateCheckedVersion")
-        let legacy = UpdateController()
-        legacy.restoreSchedule()
-        precondition(legacy.message.isEmpty && legacy.nextCheck < Date())
     }
 
     fileprivate func checkFailedRestore() {

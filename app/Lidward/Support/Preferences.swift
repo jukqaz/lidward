@@ -43,28 +43,12 @@ struct Preferences {
         }
     }
 
-    /// Carries over what an earlier version saved, once. 0.9 had one level for
-    /// all notices, and one delay for Wi-Fi. Before 0.9 some settings were on
-    /// without being asked, and someone who used it then keeps them. The service
-    /// tells, because it is updated after the app.
-    func upgrade(service: String? = nil) {
-        let automatic = store.object(forKey: "automaticUpdates") as? Bool
-        let early = service.map { LidwardVersion.isOlder($0, than: "0.9.0") == true } ?? (automatic != nil)
-        // 0.9 set this, too.
-        let asked = store.bool(forKey: "asksFirst")
-        // A silent service may say at the next start that this was 0.8.
-        guard service != nil || early || asked else { return }
-        let alerts = Alerts(paused: true, ending: 5, heat: 5)
-        if let level = store.object(forKey: "notices") as? String, level != "never" { options.alerts = alerts }
-        if store.object(forKey: "reconnectWiFi") as? Bool == true { options.wifiMinutes = 3 }
-        if early, !asked {
-            if store.object(forKey: "updates") == nil { options.updates = automatic == false ? .never : .install }
-            let chosen = ["alertPaused", "alertEnding", "alertHeat"].contains { store.object(forKey: $0) != nil }
-            if store.object(forKey: "notifyEvents") as? Bool != false, !chosen { options.alerts = alerts }
-            if store.object(forKey: "menuBarCountdown") == nil { options.countdown = true }
-        }
-        store.set(true, forKey: "asksFirst")
-        for key in ["notices", "reconnectWiFi", "automaticUpdates", "notifyEvents"] { store.removeObject(forKey: key) }
+    /// What no version reads any more.
+    func removeLeftovers() {
+        for key in [
+            "asksFirst", "notices", "reconnectWiFi", "automaticUpdates", "notifyEvents", "dimOnLidClose", "settingsTab",
+            "NSWindow Frame com_apple_SwiftUI_Settings_window",
+        ] { store.removeObject(forKey: key) }
     }
 
     /// When Lidward turned Wi-Fi off, until it is on again.

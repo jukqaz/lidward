@@ -11,7 +11,7 @@ use core_foundation::base::{CFAllocatorRef, CFType, CFTypeRef, TCFType};
 use core_foundation::dictionary::{CFDictionary, CFDictionaryRef};
 use core_foundation::number::CFNumber;
 use core_foundation::string::{CFString, CFStringRef};
-use std::ffi::{c_void, CStr, CString};
+use std::ffi::{c_void, CString};
 use std::os::raw::{c_char, c_int, c_uint};
 
 type IoObject = c_uint;
@@ -196,12 +196,8 @@ pub fn sysctl_string(name: &str) -> Option<String> {
     if rc != 0 {
         return None;
     }
-    let bytes = buf.get(..len)?;
-    let s = CStr::from_bytes_until_nul(bytes).map_or_else(
-        |_| String::from_utf8_lossy(bytes).into_owned(),
-        |c| c.to_string_lossy().into_owned(),
-    );
-    Some(s.trim_end_matches('\0').to_string())
+    let text = buf.get(..len)?.split(|b| *b == 0).next()?;
+    Some(String::from_utf8_lossy(text).into_owned())
 }
 
 /// The executable path of a process.
@@ -210,10 +206,6 @@ pub fn process_path(pid: libc::pid_t) -> Option<String> {
     let cap = u32::try_from(buf.len()).ok()?;
     // SAFETY: `cap` is the length of `buf`, so the path is written within it.
     let len = unsafe { libc::proc_pidpath(pid, buf.as_mut_ptr().cast(), cap) };
-    text(&buf, len)
-}
-
-fn text(buf: &[u8], len: c_int) -> Option<String> {
     let len = usize::try_from(len).ok().filter(|&n| n > 0)?;
     Some(String::from_utf8_lossy(buf.get(..len)?).into_owned())
 }

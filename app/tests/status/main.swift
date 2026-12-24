@@ -21,23 +21,13 @@ func status(_ change: (inout DaemonStatus) -> Void) -> DaemonStatus {
 check("confirmed hold", ready.holding && ready.title == "절전 방지 켜짐" && ready.updateWaitReason == nil)
 check("service absent", DaemonStatus().serviceAction == "설치" && !DaemonStatus().holding)
 check("a silent service hides the old state", status { $0.fresh = false }.title == "다시 설치 필요")
-for old in ["0.4.6", "0.5.5", "0.6.9", "0.8.0"] {
-    check("\(old) doesn’t know these options", status { $0.version = old }.needsServiceUpdate)
-}
-for (old, off) in [
-    ("0.5.5", nil), ("0.8.0", "--mode off"), ("0.9.0", "--for off"), ("0.10.0", "--for off"),
-    (DaemonStatus.minimumServiceVersion, nil),
-] as [(String, String?)] {
-    check(
-        "\(old) \(off.map { "is turned off with \($0)" } ?? "takes no command of its own"), only while it is on",
-        status { ($0.version, $0.power) = (old, "battery") }.olderOff?.joined(separator: " ") == off
-            && status { ($0.version, $0.phase, $0.sleepDisabled) = (old, "released", false) }.olderOff == nil)
-}
-for (power, off) in [("battery", "auto"), ("AC", "off")] {
-    check(
-        "a time over 0.8’s own choice to follow the power ends with --mode \(off) on \(power)",
-        status { ($0.version, $0.mode, $0.power) = ("0.8.0", "auto", power) }.olderOff == ["--mode", off])
-}
+let old = status { ($0.version, $0.power) = ("0.10.1", "battery") }
+check(
+    "an older service needs its update, and can be turned off without it", old.needsServiceUpdate && old.canOnlyTurnOff)
+check(
+    "but only while it is on, and not a current one",
+    !status { ($0.version, $0.phase, $0.sleepDisabled) = ("0.10.1", "released", false) }.canOnlyTurnOff
+        && !ready.canOnlyTurnOff)
 check("do not downgrade a newer service", !status { $0.version = "9.0.0" }.needsServiceUpdate)
 check("ambiguous versions cannot force a reinstall", !status { $0.version = "0.5-beta" }.needsServiceUpdate)
 let current = DaemonStatus.minimumServiceVersion
@@ -68,7 +58,7 @@ check(
         && effective.updateWaitReason == nil)
 let foreign = status {
     $0.owned = false
-    $0.phase = "off"
+    $0.phase = "released"
 }
 check(
     "external hold after release explains the conflict",
@@ -126,8 +116,8 @@ for (thermal, percent, ok) in [
         "service change requires confirmed safe readings",
         (s.serviceWaitReason == nil) == ok && s.updateWaitReason == nil)
 }
-var legacy = status {
-    $0.version = "0.6.0"
+var broken = status {
+    $0.version = "0.10.1"
     $0.settingsError = "bad settings"
     $0.phase = "released"
     $0.owned = false
@@ -136,14 +126,14 @@ var legacy = status {
     $0.displayHeld = false
 }
 check(
-    "repair a legacy configuration without hiding its error",
-    legacy.serviceWaitReason == nil && legacy.updateWaitReason != nil && legacy.issue != nil)
+    "an older service with unreadable settings can be updated, but not hide it",
+    broken.serviceWaitReason == nil && broken.updateWaitReason != nil && broken.issue != nil)
 for change in [
     { $0.lidClosed = true }, { $0.lidClosed = nil }, { $0.power = "battery" },
     { $0.discharging = true }, { $0.pendingSleepDisabled = false },
     { $0.version = DaemonStatus.minimumServiceVersion }, { $0.version = nil }, { $0.displayRequested = true },
 ] as [(inout DaemonStatus) -> Void] {
-    var s = legacy
+    var s = broken
     change(&s)
     check("other conditions still prevent repair", s.serviceWaitReason != nil)
 }
@@ -251,14 +241,9 @@ let partial = LogEvent.read(line("holding", 1) + "\nmalformed")
 check("partial output is visible and marked", !partial.complete && partial.events.count == 1)
 check(
     "routine samples are hidden",
-    ["phase", "inputs", "snapshot", "power", "conditions", "task", "stop"].allSatisfy {
+    ["changed", "snapshot", "conditions", "stop"].allSatisfy {
         LogEvent.read(line($0, 0)).events.isEmpty
     })
-
-let oldNetworkEvents = LogEvent.read(
-    [line("wifi", 1, message: "power cycle starting"), line("network", 2, message: "network is back")].joined(
-        separator: "\n"))
-check("ignore retired network events", oldNetworkEvents.complete && oldNetworkEvents.events.isEmpty)
 
 let settingsFile = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 if mkfifo(settingsFile.path, 0o600) != 0 { fatalError("fixture") }
@@ -324,7 +309,7 @@ saved = [
 report["conditions"] = saved
 check("unknown values read as the defaults", try loadReport().choice == Choice())
 report.removeValue(forKey: "conditions")
-check("an older service has no options", try loadReport().choice == Choice())
+check("nor does a report without them have any", try loadReport().choice == Choice())
 check("invalid battery percentage is hidden", try loadReport().battery == nil)
 let link = settingsFile.appendingPathExtension("alias")
 try FileManager.default.createSymbolicLink(at: link, withDestinationURL: settingsFile)
@@ -552,9 +537,6 @@ check("5° before the stop, once", told(every, warm(44), warm(45), warm(46), war
 check(
     "a missing reading or a short stop is no reason to say it again",
     told(every, warm(44), warm(46), warm(nil), warm(46), status { $0.lidClosed = nil }, warm(46)) == [.heat])
-check(
-    "a service that measures no temperature promises nothing about it",
-    told(every, warm(44), status { ($0.lidClosed, $0.celsius, $0.version) = (true, 46, "0.9.0") }).isEmpty)
 check("again after it cooled down", told(every, warm(44), warm(45), warm(41), warm(45)) == [.heat, .heat])
 check("not with the lid open or unread", told(every, ready, status { $0.celsius = 49 }, warm(nil)).isEmpty)
 check("nor if nothing is wanted", told(Options(), warm(30), warm(49)).isEmpty)
@@ -653,72 +635,26 @@ check("another app keeps it on", ranOut((0, timing), (61, foreignly), (200, fore
 // A path, because macOS never deletes a file in Library/Preferences.
 let suite = FileManager.default.temporaryDirectory.appending(path: "LidwardPreferencesTests.\(UUID().uuidString)").path
 let store = UserDefaults(suiteName: suite)!
-func preferences(_ old: [String: Any] = [:], service: String? = nil) -> Preferences {
+func preferences(_ old: [String: Any] = [:]) -> Preferences {
     store.removePersistentDomain(forName: suite)
     for (key, value) in old { store.set(value, forKey: key) }
-    let p = Preferences(store)
-    p.upgrade(service: service)
-    return p
+    return Preferences(store)
 }
 check("a new user starts with nothing on", preferences().options == Options())
-check(
-    "0.9 had one level for notices and one delay for Wi-Fi",
-    preferences(["asksFirst": true, "notices": "all", "reconnectWiFi": true]).options
-        == Options(alerts: every.alerts, wifiMinutes: 3)
-        && preferences(["asksFirst": true, "notices": "never", "reconnectWiFi": false]).options == Options())
-// 0.8 was on without being asked. A service from then is the sign.
-let early = Options(updates: .install, countdown: true, alerts: every.alerts)
-check("0.8 as it came", preferences(service: "0.8.0").options == early)
-check(
-    "what was turned off in 0.8 stays off",
-    preferences(
-        ["automaticUpdates": false, "notifyEvents": false, "menuBarCountdown": false, "idleDimMinutes": 5],
-        service: "0.8.0"
-    ).options == Options(updates: .never, idleMinutes: 5)
-        && preferences(["automaticUpdates": false]).options
-            == Options(updates: .never, countdown: true, alerts: every.alerts)
-)
-check(
-    "0.9 has asked, so only its own choices count",
-    preferences(["asksFirst": true], service: "0.9.0").options == Options()
-        && preferences(["asksFirst": true], service: "0.8.0").options == Options()
-        && preferences(["asksFirst": true, "updates": "install", "notices": "important"], service: "0.9.0").options
-            == Options(updates: .install, alerts: every.alerts)
-)
-check(
-    "someone who began with 0.10.0 gets nothing new",
-    preferences(service: "0.10.0").options == Options()
-        && preferences(["updates": "never", "alertEnding": 1], service: "0.10.0").options
-            == Options(updates: .never, alerts: Alerts(ending: 1))
-)
-check(
-    "nor someone who went from 0.8 through 0.10.0",
-    preferences(["automaticUpdates": false, "menuBarCountdown": true], service: "0.10.0").options
-        == Options(countdown: true)
-        && preferences(["updates": "never", "menuBarCountdown": false, "alertPaused": true], service: "0.8.0").options
-            == Options(updates: .never, alerts: Alerts(paused: true))
-        && preferences(["alertPaused": false], service: "0.8.0").options == Options(updates: .install, countdown: true)
-)
-let fresh = preferences(service: "0.10.1")
-fresh.upgrade(service: "0.8.0")
-check("asked once", fresh.options == Options())
-let silent = preferences()
-silent.upgrade(service: "0.8.0")
-check("a service that was silent at first still tells", silent.options == early)
 let kept = preferences()
 let changed = Options(
     updates: .notify, countdown: false, alerts: Alerts(paused: false, ending: 1, heat: 10), ending: .sleep,
     idleMinutes: 10, idleFloor: 0, wifiMinutes: 10)
 kept.options = changed
-kept.upgrade()
-check("every setting is remembered, and the upgrade runs once", kept.options == changed)
+kept.removeLeftovers()
+check("every setting is remembered", kept.options == changed)
 kept.lastTime = 120
 check("the last time too", kept.lastTime == 120)
 check(
     "a time that only earlier versions had doesn't become no limit",
     [15, 240, 480, 720].allSatisfy { preferences(["timerMinutes": $0]).lastTime == $0 })
 let unreadable = preferences([
-    "updates": "always", "notices": 1, "ending": "restart", "idleDimMinutes": 7,
+    "updates": "always", "ending": "restart", "idleDimMinutes": 7,
     "alertEnding": 7, "reconnectMinutes": 2,
     "idleDimFloor": 90, "timerMinutes": 7,
 ])

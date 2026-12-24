@@ -387,7 +387,7 @@ enum PanelTests {
             let got = [head(height), last].flatMap { sweep($0, step: 16) }
             let service: [MenuCommand] = item.state.serviceStep?.enabled == true ? [.service] : []
             // Without the row that turns it off, nothing else is there.
-            let lower: [MenuCommand] = item.state.status.olderOff == nil || item.state.busy ? [] : [.off]
+            let lower: [MenuCommand] = item.state.status.canOnlyTurnOff && !item.state.busy ? [.off] : []
             if got != service + lower {
                 wrong.append("\(item.name) \(got)")
             }

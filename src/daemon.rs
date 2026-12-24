@@ -4,7 +4,7 @@
 use crate::conditions::{Conditions, Heat, Reason, HEAT_SECS};
 use crate::files::{self, Owner, Protection, RunState, Status};
 use crate::install;
-use crate::logging::{self, Limits, Throttle};
+use crate::logging::{self, Throttle};
 use crate::macos::{self, DisplayAssertion, Readings};
 use crate::sense::{
     confirm_power, discharging, overheated, Abandoned, Debounce, Drain, LastGood, PowerProbe,
@@ -30,7 +30,6 @@ const GAP_REPORT_MS: u64 = 5_000;
 /// How long a sleep request waits for a just-cleared `SleepDisabled` to
 /// reach the kernel.
 const SLEEP_ALLOWED_WAIT: Duration = Duration::from_secs(3);
-const ERROR_WINDOW_MS: u64 = 60_000;
 const STDERR_MAX_BYTES: u64 = 1024 * 1024;
 
 static LAST_TICK: AtomicU64 = AtomicU64::new(0);
@@ -111,7 +110,6 @@ struct Daemon {
     dry: Option<Dry>,
     /// Only isolated dry runs should inherit their own recovery history.
     record_run: bool,
-    started_at: i64,
     shutdown: Arc<AtomicBool>,
     wake: macos::Wake,
 
@@ -144,8 +142,8 @@ struct Daemon {
     throttle: Throttle,
     failures: Failures,
     recent: VecDeque<String>,
-    /// (monotonic ms, wall s) of the last conflict.
-    conflict: Option<(u64, i64)>,
+    /// When the last conflict was, on the wall clock.
+    conflict_at: Option<i64>,
     readings: Readings,
     last_status: Option<Status>,
     last_status_write: u64,
@@ -162,9 +160,6 @@ pub fn run(dry_run: bool) -> i32 {
         eprintln!("lidward: the daemon runs as root under launchd. Install it with `sudo lidward install`.");
         return 1;
     }
-    for dir in [files::support_dir(), files::log_dir()] {
-        let _ = std::fs::create_dir_all(dir);
-    }
 
     // One daemon at a time: two would fight over the same flag.
     let _lock = match files::daemon_lock() {
@@ -176,7 +171,7 @@ pub fn run(dry_run: bool) -> i32 {
     };
 
     trim_stderr_log();
-    if let Err(e) = logging::init(&files::log_dir(), Limits::default(), dry_run) {
+    if let Err(e) = logging::init(&files::log_dir(), dry_run) {
         eprintln!("lidward: logging unavailable, continuing without it: {e}");
     }
     logging::install_panic_hook();
@@ -208,20 +203,18 @@ impl Daemon {
         for sig in signals {
             let _ = signal_hook::flag::register(sig, Arc::clone(&shutdown));
         }
-        let started_at = files::now_s();
         Daemon {
             dry: dry_run.then_some(Dry {
                 flag: Some(false),
                 display: false,
             }),
             record_run,
-            started_at,
             shutdown,
             wake: macos::Wake::new(&signals),
             runstate: RunState {
                 pid: std::process::id(),
                 version: env!("CARGO_PKG_VERSION").into(),
-                started_at,
+                started_at: files::now_s(),
                 ..RunState::default()
             },
             record_dirty: false,
@@ -244,10 +237,10 @@ impl Daemon {
             last_tick: None,
             assertion: DisplayAssertion::new(),
             next_display_check: 0,
-            throttle: Throttle::new(ERROR_WINDOW_MS),
+            throttle: Throttle::default(),
             failures: Failures::default(),
             recent: VecDeque::new(),
-            conflict: None,
+            conflict_at: None,
             readings: Readings::default(),
             last_status: None,
             last_status_write: 0,
@@ -286,16 +279,8 @@ impl Daemon {
         let mut step = state::step(&mut self.mem, &inputs);
         self.claim(now, &mut step);
         self.recheck_sleep(&mut step, &inputs, &seen);
-        if let Some(target) = pending.filter(|v| seen.flag == Some(*v)) {
-            if let Some(n) = self.throttle.clear("pmset_disablesleep") {
-                info!(
-                    event = "recovered",
-                    action = "pmset_disablesleep",
-                    target,
-                    suppressed = n,
-                    "SleepDisabled confirmed"
-                );
-            }
+        if pending.is_some_and(|v| seen.flag == Some(v)) {
+            self.recovered("pmset_disablesleep", "SleepDisabled confirmed");
         }
         let warmth = self.warmth(now, &seen);
         let ctx = Ctx {
@@ -524,13 +509,7 @@ impl Daemon {
                 self.mem.owned = saved.owned && !self.saw_clear;
                 self.mem.pending = (self.mem.owned && saved.releasing).then_some(false);
                 self.owner = Some(saved);
-                if self.throttle.clear("owner_read").is_some() {
-                    info!(
-                        event = "recovered",
-                        action = "owner_read",
-                        "ownership readable again"
-                    );
-                }
+                self.recovered("owner_read", "ownership readable again");
             }
             Err(e) => {
                 if self.throttle.check("owner_read", now.ms).is_some() {
@@ -644,7 +623,6 @@ impl Daemon {
         let mut owner = self.owner.take().unwrap_or_default();
         owner.owned = self.mem.owned;
         owner.releasing = self.mem.releases_on_stop(inputs, self.last_phase);
-        owner.changed_at = files::now_s();
         if self.dry.is_none() && loaded {
             if owner.releasing {
                 if let Err(e) = finish_release(&mut owner, self.mem.pending == Some(true)) {
@@ -657,7 +635,6 @@ impl Daemon {
         }
         if !self.runstate.boot_id.is_empty() {
             self.runstate.clean_exit = true;
-            self.runstate.stopped_at = Some(files::now_s());
             if let Err(e) = files::save_runstate(&self.runstate) {
                 error!(event = "io", error = %e, "could not record protection on stop");
             }
@@ -706,7 +683,7 @@ impl Daemon {
         let Some(owner) = self.owner.as_mut().filter(|_| self.dry.is_none()) else {
             return;
         };
-        if let Err(e) = sync_owner(owner, &mut self.mem, step, now.wall, files::save_owner) {
+        if let Err(e) = sync_owner(owner, &mut self.mem, step, files::save_owner) {
             if self.throttle.check("owner_file", now.ms).is_some() {
                 self.failures
                     .add(format!("can't save ownership: {e}"), now.wall);
@@ -814,7 +791,7 @@ impl Daemon {
             let Some(owner) = &mut self.owner else {
                 return;
             };
-            if let Err(e) = sync_owner(owner, &mut self.mem, step, now.wall, files::save_owner) {
+            if let Err(e) = sync_owner(owner, &mut self.mem, step, files::save_owner) {
                 error!(event = "io", error = %e, "could not roll back ownership; retrying");
             }
         }
@@ -831,13 +808,13 @@ impl Daemon {
             Action::SleepNow | Action::PromoteWake => {}
         }
         let key = command(action);
-        if let Some(n) = self.throttle.clear(key) {
-            info!(
-                event = "recovered",
-                action = key,
-                suppressed = n,
-                "{key} works again"
-            );
+        self.recovered(key, &format!("{key} works again"));
+    }
+
+    /// Says once that a problem reported before is over.
+    fn recovered(&mut self, action: &str, message: &str) {
+        if let Some(suppressed) = self.throttle.clear(action) {
+            info!(event = "recovered", action, suppressed, "{message}");
         }
     }
 
@@ -928,15 +905,7 @@ impl Daemon {
             }
         }
         if verified && self.assertion.held() == want {
-            if let Some(n) = self.throttle.clear("display_assertion") {
-                info!(
-                    event = "recovered",
-                    action = "display_assertion",
-                    held = want,
-                    suppressed = n,
-                    "display assertion matches policy"
-                );
-            }
+            self.recovered("display_assertion", "display assertion matches policy");
         }
     }
 
@@ -951,13 +920,8 @@ impl Daemon {
         seen: &Reading,
         step: &Step,
     ) {
-        // Convert the conflict time to wall time once; recomputing it every
-        // tick would wobble by a second and rewrite the status for nothing.
-        if let Some(t) = self.mem.last_conflict_at {
-            if self.conflict.map(|(m, _)| m) != Some(t) {
-                let ago = (now.ms.saturating_sub(t) / 1000).cast_signed();
-                self.conflict = Some((t, now.wall - ago));
-            }
+        if step.events.contains(&Event::Conflict) {
+            self.conflict_at = Some(now.wall);
         }
         let due = now.ms.saturating_sub(self.last_status_write) >= STATUS_REFRESH_MS;
         // On their own clock: a countdown rewrites the status every second.
@@ -980,7 +944,7 @@ impl Daemon {
             version: env!("CARGO_PKG_VERSION").into(),
             pid: std::process::id(),
             updated_at: 0,
-            started_at: self.started_at,
+            started_at: self.runstate.started_at,
             dry_run: self.dry.is_some(),
             power: seen.power.label().into(),
             battery_percent: seen.percent(),
@@ -1005,7 +969,7 @@ impl Daemon {
             readings: self.readings,
             settings_error: self.conditions.as_ref().err().cloned(),
             conflicts: self.mem.conflicts,
-            last_conflict_at: self.mem.last_conflict_at.and(self.conflict.map(|(_, w)| w)),
+            last_conflict_at: self.conflict_at,
             errors: self.failures.total,
             last_error: self.failures.last.as_ref().map(|(e, _)| e.clone()),
             last_error_at: self.failures.last.as_ref().map(|(_, t)| *t),
@@ -1083,7 +1047,6 @@ fn sync_owner(
     owner: &mut Owner,
     mem: &mut Memory,
     step: &mut state::Step,
-    wall: i64,
     save: impl FnOnce(&Owner) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
     let releasing = mem.releasing();
@@ -1093,7 +1056,6 @@ fn sync_owner(
     let next = Owner {
         owned: mem.owned,
         releasing,
-        changed_at: wall,
         boot_id: owner.boot_id.clone(),
     };
     if let Err(e) = save(&next) {
@@ -1251,10 +1213,10 @@ fn describe(event: &Event, wanted: &Conditions) -> (Lv, &'static str, String) {
                 wanted.closed_hours
             ),
         ),
-        Event::EndCancelled(why) => (
+        Event::EndCancelled => (
             Lv::Info,
             "end_cancelled",
-            format!("release follow-up cancelled: {why}"),
+            "release follow-up cancelled: sleep conditions changed".into(),
         ),
     }
 }
@@ -1300,46 +1262,35 @@ mod tests {
     #[test]
     fn owner_write_failure_blocks_only_new_holds_and_retries() {
         let mut i = Inputs {
-            now_ms: 0,
-            power: Power::Ac,
-            lid_closed: Some(true),
-            clamshell_sleeps: Some(true),
-            sleep_disabled: Some(false),
-            battery: Battery::default(),
-            battery_floor: state::BATTERY_FLOOR,
-            closed_hours: state::CLOSED_HOURS,
-            awake_closed: true,
-            display: true,
             lock_on_open: true,
             reasons: Conditions::plugged_in().reasons(0),
-            hot: false,
-            slept: false,
+            ..state::tests::inp(0, Power::Ac, true, false)
         };
         let mut owner = Owner::default();
         let mut mem = Memory::default();
         let fail = |_: &Owner| Err(std::io::Error::other("disk full"));
         let mut s = state::step(&mut mem, &i);
-        assert!(sync_owner(&mut owner, &mut mem, &mut s, 10, fail).is_err());
+        assert!(sync_owner(&mut owner, &mut mem, &mut s, fail).is_err());
         assert!(s.actions.is_empty() && !mem.owned && !owner.owned);
         i.now_ms = 1_000;
         assert_eq!(state::step(&mut mem, &i).actions, []);
         assert_eq!(mem.pending, None);
         i.now_ms = state::SETTLE_MS;
         let mut s = state::step(&mut mem, &i);
-        sync_owner(&mut owner, &mut mem, &mut s, 13, |_| Ok(())).unwrap();
+        sync_owner(&mut owner, &mut mem, &mut s, |_| Ok(())).unwrap();
         assert!(owner.owned && mem.owned);
         assert_eq!(s.actions, [Action::SetSleepDisabled(true)]);
         i.reasons = Reasons::default();
         i.lid_closed = Some(false);
         i.sleep_disabled = Some(true);
         let mut s = state::step(&mut mem, &i);
-        assert!(sync_owner(&mut owner, &mut mem, &mut s, 14, fail).is_err());
+        assert!(sync_owner(&mut owner, &mut mem, &mut s, fail).is_err());
         let both = [Action::LockScreen, Action::SetSleepDisabled(false)];
         assert_eq!(s.actions, both);
         assert!(mem.owned && owner.owned);
         mem.flag_rejected(None, Some(true));
         assert_eq!(mem.pending, None);
-        sync_owner(&mut owner, &mut mem, &mut s, 15, |_| Ok(())).unwrap();
+        sync_owner(&mut owner, &mut mem, &mut s, |_| Ok(())).unwrap();
         assert!(owner.owned && owner.releasing);
     }
 
@@ -1358,7 +1309,7 @@ mod tests {
             Event::ThermalStop,
             Event::ThermalCleared,
             Event::ClosedLimit,
-            Event::EndCancelled("test"),
+            Event::EndCancelled,
         ];
         for e in events {
             let (_, name, msg) = describe(&e, &Conditions::default());

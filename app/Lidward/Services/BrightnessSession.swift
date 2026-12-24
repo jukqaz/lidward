@@ -94,17 +94,9 @@ final class BrightnessSession {
 
     func inherit(_ prior: Saved, status: DaemonStatus) {
         // An idle dim already passed its delay. The next tick checks for input.
-        if saved == prior, !prior.forLid, prior.unconfirmed == nil, status.lidClosed == false {
-            lastLid = false
-            leftover = false
-            return
-        }
-        // Older apps restore on quit. Recover the source only if that same level is still lit.
-        guard saved == nil, prior.forLid, status.holding, status.lidClosed == true,
-            status.displaySettled, let current = panel.read(),
-            current > Policy.lit, Policy.matches(current, prior.level)
-        else { return }
-        saved = prior
+        guard saved == prior, !prior.forLid, prior.unconfirmed == nil, status.lidClosed == false else { return }
+        lastLid = false
+        leftover = false
     }
 
     init(

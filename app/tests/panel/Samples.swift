@@ -185,17 +185,17 @@ enum Samples {
                 ($0.busy, $0.installing) = (true, true)
             },
             Item("silent", .alert, "다시 설치 필요", password) { $0.status.fresh = false },
-            Item("old", .alertOn, "업데이트 필요", password) { $0.status.version = "0.8.0" },
+            Item("old", .alertOn, "업데이트 필요", password) { $0.status.version = "0.10.1" },
             Item("old-battery", .alertOn, "업데이트 필요", "전원을 연결하세요") {
                 onBattery(&$0)
-                $0.status.version = "0.9.0"
+                $0.status.version = "0.10.1"
             },
             Item("old-off", .alert, "업데이트 필요", password) {
                 released(&$0)
-                $0.status.version = "0.9.0"
+                $0.status.version = "0.10.1"
             },
             Item("old-installing", .alertOn, "업데이트 필요", "설치 중") {
-                $0.status.version = "0.9.0"
+                $0.status.version = "0.10.1"
                 ($0.busy, $0.installing) = (true, true)
             },
             Item("version", .alertOn, "상태를 알 수 없음", wait) { $0.status.version = nil },

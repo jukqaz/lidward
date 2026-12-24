@@ -259,10 +259,11 @@ pub fn app_gone() -> bool {
         .is_some_and(|note| left_applications(&note))
 }
 
-/// The note is the app's path and the file number of its folder. 0.10.0 wrote
-/// only the path.
+/// The note is the app's path and the file number of its folder.
 fn left_applications(note: &str) -> bool {
-    let (path, number) = note.split_once('\n').unwrap_or((note, ""));
+    let Some((path, number)) = note.split_once('\n') else {
+        return false;
+    };
     path.starts_with('/')
         && path.contains("/Applications/")
         && path.ends_with(".app")
@@ -306,8 +307,6 @@ pub struct Owner {
     #[serde(default)]
     pub releasing: bool,
     pub boot_id: String,
-    #[serde(default)]
-    pub changed_at: i64,
 }
 
 pub fn load_owner() -> io::Result<Owner> {
@@ -376,8 +375,6 @@ pub struct RunState {
     pub started_at: i64,
     pub clean_exit: bool,
     #[serde(default)]
-    pub stopped_at: Option<i64>,
-    #[serde(default)]
     pub unclean_exits: u64,
     #[serde(default)]
     pub protection: Protection,
@@ -428,10 +425,6 @@ pub fn save_runstate(state: &RunState) -> io::Result<()> {
 
 #[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
 #[serde(default)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "mirrors the flags in the status file"
-)]
 pub struct Status {
     pub version: String,
     pub pid: u32,
@@ -459,7 +452,6 @@ pub struct Status {
     pub display_requested: Option<bool>,
     pub thermal_pressure: Option<u64>,
     pub readings: Readings,
-    // The installer still checks an older daemon's settings error before a handoff.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub settings_error: Option<String>,
     pub conflicts: u64,
@@ -612,14 +604,18 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let folder = tmp.path().join("Applications");
         let app = folder.join("Lidward.app");
+        // Nothing has this number.
+        let gone = |path: &str| left_applications(&format!("{path}\n0"));
+        let path = app.to_str().unwrap();
         fs::create_dir_all(&app).unwrap();
-        assert!(!left_applications(app.to_str().unwrap()));
+        assert!(!gone(path));
         fs::remove_dir(&app).unwrap();
-        assert!(left_applications(app.to_str().unwrap()));
+        assert!(gone(path));
+        assert!(!left_applications(path), "half a note says nothing");
         // Unreadable is not missing.
         fs::remove_dir(&folder).unwrap();
         fs::write(&folder, "").unwrap();
-        assert!(!left_applications(app.to_str().unwrap()));
+        assert!(!gone(path));
         for path in [
             "",
             "Applications/No Such.app",
@@ -627,7 +623,7 @@ mod tests {
             "/Users/nobody/Downloads/No Such.app",
             "/Volumes/No Such/Applications/Lidward.app",
         ] {
-            assert!(!left_applications(path), "{path}");
+            assert!(!gone(path), "{path}");
         }
     }
 
@@ -650,7 +646,6 @@ mod tests {
         };
         let mut at = move_to(&app, "Applications/Keep Awake.app");
         assert!(!left_applications(&note), "renamed");
-        assert!(left_applications(path), "0.10.0 noted no number");
         assert!(left_applications(&format!("{path}\nx")));
         at = move_to(&at, "elsewhere/Lidward.app");
         assert!(!left_applications(&note), "moved");

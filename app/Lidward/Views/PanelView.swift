@@ -31,7 +31,7 @@ struct PanelView: View {
             header
             if state.serviceStep == nil {
                 times
-            } else if state.status.olderOff != nil {
+            } else if state.status.canOnlyTurnOff {
                 off
             }
             footer
