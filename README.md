@@ -71,7 +71,7 @@ lidward logs --since 15m
 
 ## Uninstall
 
-Open the lid, quit the app and move it to the Trash. If it was in an Applications folder, the service restores the sleep setting and removes itself 10 minutes later, once the lid is open. To remove it at once, or if the app was elsewhere, run `sudo lidward uninstall`. Logs stay in `/var/log/lidward` and `~/Library/Logs/Lidward`.
+Open the lid, quit the app and move it to the Trash. If it was in an Applications folder, the service restores the sleep setting and removes itself 10 minutes later, once the lid is open. Moving the app on the same disk or renaming it keeps the service. To remove it at once, or if the app was elsewhere, run `sudo lidward uninstall`. Logs stay in `/var/log/lidward` and `~/Library/Logs/Lidward`.
 
 ---
 
