@@ -217,6 +217,13 @@ try Update.validate(old, version: "0.4.0", key: publicKey)
 check(true, "atomic rollback")
 try Data("unexpected".utf8).write(to: candidate.appendingPathComponent("Contents/MacOS/Lidward"))
 rejects("tampered app seal") { try Update.validate(candidate, version: "0.5.0", key: publicKey) }
+// Finder keeps a custom icon and a colour tag in the bundle's own attributes.
+let finderInfo = "0000000000000000000C00000000000000000000000000000000000000000000"
+guard LidwardCLI.exec("/usr/bin/xattr", ["-wx", "com.apple.FinderInfo", finderInfo, old.path]).ok else {
+    fatalError("tag")
+}
+fails(.installed, "a tag on the installed app isn't the release's fault") { _ = try prepare(onAC) }
+check(downloads == 2, "and nothing is downloaded for it")
 // Only the directories created by this test and its stub download belong to the fixture.
 let staging = candidate.deletingLastPathComponent()
 guard try staged().subtracting(stagedBefore) == [staging.lastPathComponent] else {

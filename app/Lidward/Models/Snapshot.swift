@@ -8,7 +8,8 @@ enum MenuCommand: Equatable {
     case off
     case choose(Choice)
     case set(Options)
-    case login, update, quit
+    case login(Bool)
+    case update, quit
     case open(SystemPane)
     case settings(SettingsPane?)
 }
@@ -66,7 +67,8 @@ struct MenuSnapshot: Equatable {
     }
 
     var glyph: MenuBarIcon.Glyph {
-        if serviceStep != nil || status.issue != nil || status.pause != nil { return .alert }
+        if serviceStep != nil || status.issue != nil { return .alert }
+        if status.pause != nil { return .pause }
         if status.holding { return .on }
         return status.externalHold ? .alert : .off
     }

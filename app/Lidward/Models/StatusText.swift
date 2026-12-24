@@ -50,6 +50,8 @@ extension DaemonStatus {
         if externalHold && (lidClosed || !wantsHold) {
             return tr("다른 앱의 절전 방지를 끄세요", "Turn off the other app")
         }
+        // Nothing keeps a closed Mac on while the service changes.
+        if lidClosed, issue == nil, ["released", "off"].contains(phase) { return tr("덮개를 여세요", "Open the lid") }
         guard pendingSleepDisabled == nil, issue == nil,
             lidClosed ? (phase == "holding" && displaySettled) : ["holding", "released", "off"].contains(phase)
         else { return Words.checking }
@@ -58,6 +60,7 @@ extension DaemonStatus {
 
     // MARK: Words
 
+    static var on: String { tr("절전 방지 켜짐", "Keep Awake On") }
     private static var unknown: String { tr("상태를 알 수 없음", "Status Unknown") }
     private static var turningOn: String { tr("켜는 중", "Turning On") }
     private static var turningOff: String { tr("끄는 중", "Turning Off") }
@@ -92,15 +95,19 @@ extension DaemonStatus {
         switch phase {
         case "thermal":
             let cool = heatLimit - Choice.cooled
-            // Below that, only macOS itself still calls the Mac too hot. Services
-            // before 0.10 know nothing else.
-            guard let celsius, celsius >= cool, !needsServiceUpdate else {
-                return (SafetyStop.heat.title, tr("macOS 과열 경고 · 끝나면 켜짐", "macOS heat warning · resumes after"))
-            }
-            return (
-                SafetyStop.heat.title,
-                tr("배터리 \(celsius)°C · \(cool)°C 미만이면 켜짐", "Battery \(celsius)°C · resumes below \(cool)°C")
-            )
+            // An older service may stop at another number.
+            let known = !needsServiceUpdate
+            let note =
+                if known, let celsius, celsius >= cool {
+                    tr("배터리 \(celsius)°C · \(cool)°C 미만이면 켜짐", "Battery \(celsius)°C · resumes below \(cool)°C")
+                } else if overheated {
+                    tr("macOS 과열 경고 · 끝나면 켜짐", "macOS heat warning · resumes after")
+                } else if known, power == "battery", thermalPressure == 2 {
+                    tr("macOS 발열 단계 2/4 · 1 이하면 켜짐", "macOS heat level 2 of 4 · resumes at 1")
+                } else {
+                    tr("온도가 내려가면 켜짐", "Resumes when it cools down")
+                }
+            return (SafetyStop.heat.title, note)
         case "battery-low":
             return (
                 SafetyStop.battery.title,
@@ -122,14 +129,14 @@ extension DaemonStatus {
         if !fresh { return tr("다시 설치 필요", "Reinstall Needed") }
         if needsServiceUpdate { return tr("업데이트 필요", "Update Needed") }
         if let title = issue ?? pause?.title { return title }
-        if wantsHold { return tr("절전 방지 켜짐", "Keep Awake On") }
+        if wantsHold { return Self.on }
         return protecting || phase == "released" || phase == "off"
             ? tr("절전 방지 꺼짐", "Keep Awake Off") : Words.checking
     }
 
     /// One line on what changes the state in the title, or what to do.
     var summary: String {
-        guard running, !needsServiceUpdate else { return tr("관리자 암호 한 번 입력", "Needs your password once") }
+        guard running, !needsServiceUpdate else { return tr("관리자 암호 한 번 입력", "Needs an admin password once") }
         if settingsError != nil { return tr("아래에서 다시 고르세요", "Choose again below") }
         if let issue {
             return issue == Self.notOn || issue == Self.notOff

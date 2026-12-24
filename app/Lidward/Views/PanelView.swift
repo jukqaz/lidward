@@ -52,6 +52,7 @@ struct PanelView: View {
     static let settings = { tr("설정", "Settings") }
     static let keep = { tr("절전 방지", "Keep Awake") }
     static let howLong = { tr("켜 둘 시간", "Stay on") }
+    static let turnOff = { tr("끄기", "Turn Off") }
     private var gear: String {
         state.updateFound ? tr("설정 · 업데이트 있음", "Settings · Update available") : Self.settings()
     }
@@ -70,6 +71,8 @@ struct PanelView: View {
                 time
                 Divider()
                 vitals
+            } else if state.status.olderOff != nil {
+                off
             }
         }
         .padding(Self.padding)
@@ -81,12 +84,12 @@ struct PanelView: View {
     private var slab: some Shape { .rect(cornerRadius: Self.radius - Self.margin, style: .continuous) }
 
     private var header: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
                     // Setup is a next step, not a fault.
-                    if state.glyph == .alert, state.serviceStep == nil {
-                        Image(systemName: LogEvent.Kind.symbol(paused: state.status.pause != nil))
+                    if [.alert, .pause].contains(state.glyph), state.serviceStep == nil {
+                        Image(systemName: LogEvent.Kind.symbol(paused: state.glyph == .pause))
                             .font(.system(size: 14))
                             .foregroundStyle(Palette.alert)
                     }
@@ -96,7 +99,7 @@ struct PanelView: View {
                     .foregroundStyle(.primary.opacity(0.75)).lineLimit(1)
             }
             .accessibilityElement(children: .combine)
-            Spacer(minLength: 0)
+            Spacer(minLength: 10)
             if let step = state.serviceStep {
                 Button {
                     model.perform(.service)
@@ -130,13 +133,10 @@ struct PanelView: View {
                     if span == .power { Divider() }
                 }
             } label: {
-                HStack(spacing: 5) {
+                capsule {
                     Text(state.span.title).font(Font(Self.label)).fixedSize()
                     Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .bold))
                 }
-                .padding(.horizontal, 12).frame(height: Self.row)
-                .background(Capsule().fill(.white.opacity(0.14))).contentShape(Capsule())
-                .contentShape(.focusEffect, Capsule())
             }
             .menuStyle(.button).buttonStyle(Press()).menuIndicator(.hidden).fixedSize()
             .accessibilityLabel(Self.howLong()).accessibilityValue(state.span.title)
@@ -144,6 +144,30 @@ struct PanelView: View {
         .frame(height: Self.row)
         .disabled(!state.canChoose)
         .opacity(state.canChoose ? 1 : 0.45)
+    }
+
+    /// All that an older service still does before its update.
+    private var off: some View {
+        HStack {
+            Text(DaemonStatus.on).font(Font(Self.text))
+            Spacer(minLength: 0)
+            Button {
+                model.perform(.off)
+            } label: {
+                capsule { Text(Self.turnOff()).font(Font(Self.label)) }
+            }
+            .buttonStyle(Press())
+        }
+        .frame(height: Self.row)
+        .disabled(state.busy)
+        .opacity(state.busy ? 0.45 : 1)
+    }
+
+    private func capsule(@ViewBuilder _ label: () -> some View) -> some View {
+        HStack(spacing: 5, content: label)
+            .padding(.horizontal, 12).frame(height: Self.row)
+            .background(Capsule().fill(.white.opacity(0.14))).contentShape(Capsule())
+            .contentShape(.focusEffect, Capsule())
     }
 
     /// One line about the Mac itself, spread from edge to edge.

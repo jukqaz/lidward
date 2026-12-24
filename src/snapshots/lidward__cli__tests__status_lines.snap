@@ -28,8 +28,38 @@ starting, SleepDisabled Some(true): starting
 starting, SleepDisabled None: starting: SleepDisabled is unreadable
 battery-low, no reading: battery unreadable while discharging: sleep allowed
 lingering: holding (ac): the power is gone, staying awake 12s more
-chosen: off | stops below 20% battery, 4 h closed on battery | opened leaves the screen as it is | sleeps after 1m 0s at 50 °C or more, 45 °C on battery
-chosen: while external power is connected | stops below 20% battery, 4 h closed on battery | opened leaves the screen as it is | sleeps after 1m 0s at 50 °C or more, 45 °C on battery
-chosen: until turned off | stops below 20% battery, no time limit | opened leaves the screen as it is | sleeps after 1m 0s at 50 °C or more, 45 °C on battery
-chosen: while external power is connected, only with the lid open | stops below 20% battery, 4 h closed on battery | opened locks the screen | sleeps after 1m 0s at 45 °C or more, 40 °C on battery
-chosen: off | stops below 20% battery, 4 h closed on battery | opened leaves the screen as it is | sleeps after 1m 0s at 40 °C or more, 35 °C on battery
+chosen:
+  stay awake     off
+  stops          below 20% battery, 4 h closed on battery
+  when opened    leaves the screen as it is
+  when closed    sleeps after 1m 0s at 50 °C or more, 45 °C on battery
+  display        stays on, too
+  power wait     20s after the power is gone
+chosen:
+  stay awake     while external power is connected
+  stops          below 20% battery, 4 h closed on battery
+  when opened    leaves the screen as it is
+  when closed    sleeps after 1m 0s at 50 °C or more, 45 °C on battery
+  display        stays on, too
+  power wait     20s after the power is gone
+chosen:
+  stay awake     until turned off
+  stops          below 20% battery, no time limit
+  when opened    leaves the screen as it is
+  when closed    sleeps after 1m 0s at 50 °C or more, 45 °C on battery
+  display        stays on, too
+  power wait     20s after the power is gone
+chosen:
+  stay awake     while external power is connected, only with the lid open
+  stops          below 20% battery, 4 h closed on battery
+  when opened    locks the screen
+  when closed    sleeps
+  display        stays on, too
+  power wait     20s after the power is gone
+chosen:
+  stay awake     off
+  stops          below 20% battery, 4 h closed on battery
+  when opened    leaves the screen as it is
+  when closed    sleeps after 1m 0s at 40 °C or more, 35 °C on battery
+  display        left to macOS
+  power wait     none

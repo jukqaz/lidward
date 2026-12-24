@@ -139,6 +139,46 @@ fn can_replace_service(
         }
 }
 
+/// launchd runs the executable as root, so nobody else may change it or the
+/// two folders above it. Creates a missing folder. The app shows the command.
+fn secure_folders(bin: &Path) -> io::Result<()> {
+    let ours =
+        |m: &fs::Metadata| m.uid() == nix::unistd::geteuid().as_raw() && m.mode() & 0o022 == 0;
+    let mut missing = Vec::new();
+    let mut open = Vec::new();
+    let inner = bin.parent();
+    for dir in inner.and_then(Path::parent).into_iter().chain(inner) {
+        match fs::symlink_metadata(dir) {
+            Ok(m) if !m.is_dir() => {
+                return Err(io::Error::other(format!(
+                    "{} is not a folder",
+                    dir.display()
+                )))
+            }
+            Ok(m) if ours(&m) => {}
+            Ok(_) => open.push(dir.display().to_string()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => missing.push(dir),
+            Err(e) => return Err(e),
+        }
+    }
+    // Whoever opened the folders with -R opened this one, too.
+    if fs::symlink_metadata(bin).is_ok_and(|m| m.is_file() && !ours(&m)) {
+        open.push(bin.display().to_string());
+    }
+    if !open.is_empty() {
+        let open = open.join(" ");
+        return Err(io::Error::other(format!(
+            "{open} can be changed without sudo. Repair it first: \
+             sudo chown root:wheel {open} && sudo chmod 755 {open}"
+        )));
+    }
+    for dir in missing {
+        fs::create_dir(dir)?;
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o755))?;
+    }
+    Ok(())
+}
+
 pub fn install() -> i32 {
     if let Err(code) = need_root("install") {
         return code;
@@ -196,10 +236,9 @@ fn install_files() -> io::Result<Status> {
             bridge.set(true).map_err(io::Error::other)?;
         }
     }
-    for path in [&bin, &link] {
-        if let Some(dir) = path.parent() {
-            fs::create_dir_all(dir)?;
-        }
+    secure_folders(&bin)?;
+    if let Some(dir) = link.parent() {
+        fs::create_dir_all(dir)?;
     }
     prepare_dir(&files::support_dir(), 0)?;
     prepare_dir(&files::log_dir(), 0)?;
@@ -620,6 +659,62 @@ mod tests {
     fn service_fixture(dir: &Path) -> [(PathBuf, Vec<u8>, u32); 3] {
         [("bin", 0o755), ("main", 0o644), ("guard", 0o644)]
             .map(|(name, mode)| (dir.join(name), b"new".to_vec(), mode))
+    }
+
+    #[test]
+    fn only_folders_that_nobody_else_can_change_hold_the_executable() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("usr/local");
+        let libexec = local.join("libexec");
+        let bin = libexec.join("lidward");
+        let mode = |path: &Path| fs::metadata(path).unwrap().mode() & 0o777;
+        let set = |path: &Path, mode| {
+            fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+        };
+        let refused = |folders: &str| {
+            let error = secure_folders(&bin).unwrap_err().to_string();
+            let repair = format!("sudo chown root:wheel {folders} && sudo chmod 755 {folders}");
+            assert!(
+                error.starts_with(folders) && error.ends_with(&repair),
+                "{error}"
+            );
+        };
+        let [first, second, third] = [&local, &libexec, &bin].map(|p| p.display().to_string());
+        fs::create_dir_all(&local).unwrap();
+        for open in [0o775, 0o757, 0o777] {
+            set(&local, open);
+            refused(&first);
+            assert!(!libexec.exists() && mode(&local) == open);
+        }
+        set(&local, 0o755);
+        secure_folders(&bin).unwrap();
+        assert_eq!(mode(&libexec), 0o755);
+        set(&libexec, 0o775);
+        refused(&second);
+        set(&local, 0o775);
+        refused(&format!("{first} {second}"));
+        // One command has to repair everything that chmod -R opened.
+        fs::write(&bin, b"old").unwrap();
+        set(&bin, 0o775);
+        refused(&format!("{first} {second} {third}"));
+        for path in [&local, &libexec, &bin] {
+            set(path, 0o755);
+        }
+        secure_folders(&bin).unwrap();
+        fs::remove_file(&bin).unwrap();
+        // Its target could be swapped.
+        fs::remove_dir(&libexec).unwrap();
+        symlink(dir.path(), &libexec).unwrap();
+        assert!(secure_folders(&bin).is_err());
+        fs::remove_file(&libexec).unwrap();
+        fs::remove_dir(&local).unwrap();
+        secure_folders(&bin).unwrap();
+        assert_eq!((mode(&local), mode(&libexec)), (0o755, 0o755));
+        // Someone else's folders, without any extra rights.
+        if !is_root() {
+            let error = secure_folders(Path::new("/usr/libexec/lidward")).unwrap_err();
+            assert!(error.to_string().starts_with("/usr /usr/libexec can"));
+        }
     }
 
     #[test]

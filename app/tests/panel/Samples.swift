@@ -123,16 +123,20 @@ enum Samples {
                 timer(9, picked: 30, &$0)
                 $0.status.lidClosed = true
             },
-            Item("heat", .cloudy, .alert, "발열로 중지됨", "배터리 46°C · 42°C 미만이면 켜짐") {
+            Item("heat", .cloudy, .pause, "발열로 중지됨", "배터리 46°C · 42°C 미만이면 켜짐") {
                 paused("thermal", &$0)
                 $0.status.celsius = 46
             },
-            Item("heat-macos", .cloudy, .alert, "발열로 중지됨", "macOS 과열 경고 · 끝나면 켜짐") {
+            Item("heat-macos", .cloudy, .pause, "발열로 중지됨", "macOS 과열 경고 · 끝나면 켜짐") {
                 paused("thermal", &$0)
                 ($0.status.thermalPressure, $0.status.celsius) = (3, 41)
             },
-            Item("low", .cloudy, .alert, "배터리 부족으로 중지됨", "20% 미만 · 전원을 연결하면 켜짐") { paused("battery-low", &$0) },
-            Item("low-weak", .cloudy, .alert, "배터리 부족으로 중지됨", "20% 미만 · 충전이 시작되면 켜짐") {
+            Item("heat-level", .cloudy, .pause, "발열로 중지됨", "macOS 발열 단계 2/4 · 1 이하면 켜짐") {
+                paused("thermal", &$0)
+                ($0.status.thermalPressure, $0.status.celsius) = (2, 38)
+            },
+            Item("low", .cloudy, .pause, "배터리 부족으로 중지됨", "20% 미만 · 전원을 연결하면 켜짐") { paused("battery-low", &$0) },
+            Item("low-weak", .cloudy, .pause, "배터리 부족으로 중지됨", "20% 미만 · 충전이 시작되면 켜짐") {
                 paused("battery-low", &$0)
                 $0.status.power = "AC"
             },
@@ -145,7 +149,7 @@ enum Samples {
                 paused("battery-low", &$0)
                 $0.status.choice.unlimited = false
             },
-            Item("limit", .cloudy, .alert, "시간 제한으로 중지됨", "배터리로 4시간 · 덮개를 열면 켜짐") {
+            Item("limit", .cloudy, .pause, "시간 제한으로 중지됨", "배터리로 4시간 · 덮개를 열면 켜짐") {
                 paused("closed-limit", &$0)
             },
             Item("other", .cloudy, .alert, off, "다른 앱이 절전 방지 중") {
@@ -169,10 +173,18 @@ enum Samples {
                 ($0.busy, $0.installing) = (true, true)
             },
             Item("silent", .night, .alert, "다시 설치 필요", password) { $0.status.fresh = false },
-            Item("old", .day, .alert, "업데이트 필요", password) { $0.status.version = "0.6.0" },
+            Item("old", .day, .alert, "업데이트 필요", password) { $0.status.version = "0.8.0" },
             Item("old-battery", .day, .alert, "업데이트 필요", "전원을 연결하세요") {
                 onBattery(&$0)
-                $0.status.version = "0.6.0"
+                $0.status.version = "0.9.0"
+            },
+            Item("old-off", .night, .alert, "업데이트 필요", password) {
+                released(&$0)
+                $0.status.version = "0.9.0"
+            },
+            Item("old-installing", .day, .alert, "업데이트 필요", "설치 중") {
+                $0.status.version = "0.9.0"
+                ($0.busy, $0.installing) = (true, true)
             },
             Item("version", .day, .alert, "상태를 알 수 없음", wait) { $0.status.version = nil },
             Item("owner", .day, .alert, "상태를 알 수 없음", wait) { $0.status.owned = nil },

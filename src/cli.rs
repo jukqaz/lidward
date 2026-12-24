@@ -117,16 +117,16 @@ struct Choices {
     #[arg(long = "for", value_name = "DURATION", value_parser = awake)]
     awake: Option<Awake>,
     /// Turn on by itself while external power is connected
-    #[arg(long, value_name = "on|off", value_parser = BoolishValueParser::new())]
+    #[arg(long, value_name = "on|off", hide_possible_values = true, value_parser = BoolishValueParser::new())]
     on_power: Option<bool>,
     /// Stay awake with the lid closed, too
-    #[arg(long, value_name = "on|off", value_parser = BoolishValueParser::new())]
+    #[arg(long, value_name = "on|off", hide_possible_values = true, value_parser = BoolishValueParser::new())]
     awake_closed: Option<bool>,
     /// Keep the display on, too
-    #[arg(long, value_name = "on|off", value_parser = BoolishValueParser::new())]
+    #[arg(long, value_name = "on|off", hide_possible_values = true, value_parser = BoolishValueParser::new())]
     display: Option<bool>,
     /// Lock the screen when the lid opens on a Mac that stayed awake
-    #[arg(long, value_name = "on|off", value_parser = BoolishValueParser::new())]
+    #[arg(long, value_name = "on|off", hide_possible_values = true, value_parser = BoolishValueParser::new())]
     lock_on_open: Option<bool>,
     /// With the lid closed, let the Mac sleep once the battery reaches this
     /// temperature, 40 to 55, or 5 less without external power. It always
@@ -283,6 +283,9 @@ fn limits_text(c: &Conditions) -> String {
 }
 
 fn heat_text(c: &Conditions) -> String {
+    if !c.awake_closed {
+        return "sleeps".into();
+    }
     let lasting = files::human_secs(HEAT_SECS);
     let stop = i64::from(c.heat_stop);
     format!(
@@ -299,6 +302,35 @@ fn lock_text(c: &Conditions) -> &'static str {
     }
 }
 
+fn display_text(c: &Conditions) -> &'static str {
+    if c.display {
+        "stays on, too"
+    } else {
+        "left to macOS"
+    }
+}
+
+fn wait_text(c: &Conditions) -> String {
+    match c.power_wait {
+        0 => "none".into(),
+        s => format!("{} after the power is gone", files::human_secs(s.into())),
+    }
+}
+
+/// Everything the user chose, as `status` and `set` show it.
+fn choice_rows(c: &Conditions) -> String {
+    [
+        ("stay awake", choice_text(c)),
+        ("stops", limits_text(c)),
+        ("when opened", lock_text(c).into()),
+        ("when closed", heat_text(c)),
+        ("display", display_text(c).into()),
+        ("power wait", wait_text(c)),
+    ]
+    .map(|(name, text)| format!("  {name:<14} {text}\n"))
+    .concat()
+}
+
 // ---------- set ----------
 
 fn set(choices: &Choices) -> i32 {
@@ -313,7 +345,7 @@ fn set(choices: &Choices) -> i32 {
     };
     match change() {
         Ok(c) => {
-            println!("Stay awake: {}. Stop {}.", choice_text(&c), limits_text(&c));
+            print!("Saved:\n{}", choice_rows(&c));
             0
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
@@ -367,7 +399,7 @@ fn status(json: bool) -> i32 {
             if s.dry_run { " [dry-run]" } else { "" }
         );
         println!("  state          {}", phase_text(s));
-        println!("  stay awake     {}", choice_text(&s.conditions));
+        print!("{}", choice_rows(&s.conditions));
         let battery = s.battery_percent.map_or_default(|b| {
             format!(
                 " (battery {b}%{})",
@@ -391,7 +423,7 @@ fn status(json: bool) -> i32 {
             }
         );
         println!(
-            "  display        {}",
+            "  display hold   {}",
             if s.display_held && s.display_requested == Some(false) {
                 "release pending"
             } else if s.display_held {
@@ -402,9 +434,6 @@ fn status(json: bool) -> i32 {
                 "not held"
             }
         );
-        println!("  stops          {}", limits_text(&s.conditions));
-        println!("  when opened    {}", lock_text(&s.conditions));
-        println!("  when closed    {}", heat_text(&s.conditions));
         if let Some(c) = s.readings.celsius {
             println!("  battery        {c} °C");
         }
@@ -600,6 +629,7 @@ fn restore_sigpipe() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clap::CommandFactory;
 
     #[test]
     fn retired_commands_are_rejected_without_dispatching() {
@@ -698,6 +728,39 @@ mod tests {
         assert_eq!((c.awake_closed, c.heat_stop), (false, 45));
     }
 
+    #[test]
+    fn set_confirms_every_option() {
+        for args in [
+            ["--for", "1h"],
+            ["--on-power", "off"],
+            ["--awake-closed", "off"],
+            ["--display", "off"],
+            ["--lock-on-open", "on"],
+            ["--heat-stop", "45"],
+            ["--power-wait", "0"],
+            ["--floor", "30"],
+            ["--closed-hours", "8"],
+        ] {
+            let Cmd::Set(choices) =
+                Cli::parse_from([&["lidward", "set"][..], &args].concat()).command
+            else {
+                panic!("not a choice")
+            };
+            let before = Conditions::plugged_in();
+            let after = choices.apply(before, 100);
+            assert_ne!(choice_rows(&before), choice_rows(&after), "{args:?}");
+        }
+    }
+
+    #[test]
+    fn help_names_only_the_words_on_and_off() {
+        let mut cli = Cli::command();
+        let set = cli.find_subcommand_mut("set").unwrap();
+        let help = set.render_long_help().to_string();
+        assert_eq!(help.matches("<on|off>").count(), 4);
+        assert!(!help.contains("possible values"), "{help}");
+    }
+
     /// Every phase line `lidward status` prints, including the ones that flag
     /// a mismatch between the decision and what powerd reports.
     #[test]
@@ -759,17 +822,12 @@ mod tests {
             Conditions {
                 on_power: false,
                 heat_stop: 40,
+                display: false,
+                power_wait: 0,
                 ..plugged
             },
         ] {
-            let _ = writeln!(
-                out,
-                "chosen: {} | stops {} | opened {} | {}",
-                choice_text(&c),
-                limits_text(&c),
-                lock_text(&c),
-                heat_text(&c)
-            );
+            let _ = write!(out, "chosen:\n{}", choice_rows(&c));
         }
         insta::assert_snapshot!(out);
     }

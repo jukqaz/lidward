@@ -40,6 +40,7 @@ final class UpdateController {
         if retryAfterRollback { return tr("\(pending.version) 다시 설치", "Reinstall \(pending.version)") }
         return automatic ? tr("다시 확인", "Check Again") : tr("\(pending.version) 설치", "Install \(pending.version)")
     }
+    private static var language: String { tr("ko", "en") }
     private static var current: String { tr("최신 버전", "Up to date") }
 
     /// Shown under the version.
@@ -64,8 +65,11 @@ final class UpdateController {
 
     private func restoreSchedule() {
         // An old installation or a manual rollback may have left a future
-        // check date and a result that belongs to another app version.
-        guard defaults.string(forKey: "updateCheckedVersion") == appVersion else { return }
+        // check date and a result that belongs to another app version. One in
+        // another language can't be shown, so check again.
+        guard defaults.string(forKey: "updateCheckedVersion") == appVersion,
+            defaults.string(forKey: "updateLanguage") == Self.language
+        else { return }
         nextCheck = defaults.object(forKey: "nextUpdateCheck") as? Date ?? .distantPast
         if let previous = defaults.string(forKey: "updateResult") { message = previous }
     }
@@ -145,6 +149,7 @@ final class UpdateController {
         defaults.set(pending == nil ? nextCheck : nil, forKey: "nextUpdateCheck")
         defaults.set(pending == nil ? message : nil, forKey: "updateResult")
         defaults.set(pending == nil ? version : nil, forKey: "updateCheckedVersion")
+        defaults.set(pending == nil ? Self.language : nil, forKey: "updateLanguage")
     }
 
     private var retryMessage: String { tr("잠시 후 다시 시도", "Trying again shortly") }
@@ -209,7 +214,7 @@ final class UpdateController {
             return
         }
         // A rejected release won't improve with hourly polling.
-        schedule(after: failure == .network || failure == .file ? 3600 : 86_400)
+        schedule(after: [.network, .file, .installed].contains(failure) ? 3600 : 86_400)
     }
 }
 

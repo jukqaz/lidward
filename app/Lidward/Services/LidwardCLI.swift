@@ -40,19 +40,29 @@ enum LidwardCLI {
         exec(newest, ["logs", "--since", "7d", "-n", "20000", "--json"])
     }
 
-    /// Tells the service where the app is. Once that place stays empty, the
-    /// service removes itself. Only an administrator may write there.
+    /// Tells the service where the app is. Once it is gone, the service removes
+    /// itself. Only an administrator may write there.
     static func register(_ path: String = Bundle.main.bundlePath) {
         let note = URL(filePath: "/Library/Application Support/lidward/control/app")
-        guard (try? Data(contentsOf: note)) != Data(path.utf8) else { return }
-        try? Data(path.utf8).write(to: note, options: .atomic)
+        guard let place = place(path), (try? Data(contentsOf: note)) != Data(place.utf8) else { return }
+        try? Data(place.utf8).write(to: note, options: .atomic)
+    }
+
+    /// The path and the folder's file number, which finds the app after it was
+    /// moved or renamed. A running app keeps its old path, so then there is nothing to tell.
+    static func place(_ path: String) -> String? {
+        let number = (try? FileManager.default.attributesOfItem(atPath: path))?[.systemFileNumber] as? UInt64
+        return number.map { "\(path)\n\($0)" }
     }
 
     /// Other apps that prevent sleep, as a JSON list of paths.
     static func others() -> Result { exec(newest, ["others", "--json"], timeout: 10) }
 
-    /// Writes the user's choice. Administrators need no password for it.
-    static func set(_ arguments: [String]) -> Result { exec(newest, ["set"] + arguments, timeout: 10) }
+    /// Writes the user's choice. Administrators need no password for it. An
+    /// older service refuses what a newer command writes.
+    static func set(_ arguments: [String], older: Bool = false) -> Result {
+        exec(older ? path : newest, ["set"] + arguments, timeout: 10)
+    }
 
     static var newest: String { bundled ?? path }
 

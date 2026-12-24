@@ -6,6 +6,8 @@ import System
 final class StatusMonitor {
     private(set) var status = DaemonStatus()
     var changed: () -> Void = {}
+    /// The app replaces the service, so a silent one is no trouble.
+    var replacing = false
     private var watcher: DispatchSourceFileSystemObject?
     private var lastLoad = ContinuousClock.now
 
@@ -17,7 +19,8 @@ final class StatusMonitor {
         if current.running != status.running {
             let silent = status.running
             AppLog.note(
-                "service", silent ? "the service is silent" : "the service reports", silent ? .warn : .info,
+                "service", silent ? "the service is silent" : "the service reports",
+                silent && !replacing ? .warn : .info,
                 ["version": current.version ?? "-"])
         }
         status = current

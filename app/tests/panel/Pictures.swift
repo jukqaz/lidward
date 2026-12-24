@@ -32,11 +32,11 @@ import SwiftUI
     private struct Panels: View {
         static let shown = [
             "off", "unlimited", "timer-off", "power", "open-only", "power-off", "power-cut", "unlimited-battery",
-            "heat", "install",
+            "heat", "install", "heat-level", "heat-macos", "refused", "old", "old-battery",
         ]
         var body: some View {
             Grid(horizontalSpacing: 32, verticalSpacing: 32) {
-                ForEach(0..<2) { row in
+                ForEach(0..<3) { row in
                     GridRow(alignment: .top) {
                         ForEach(Self.shown[(row * 5)..<(row * 5 + 5)], id: \.self) { PanelView(model: model($0)) }
                     }
@@ -49,7 +49,7 @@ import SwiftUI
 
     /// The menu bar item as the app fills it, on dark and light.
     private static func bar() -> NSView {
-        let names = ["off", "timer", "timer-off", "timer-closed", "unlimited", "power", "power-cut", "heat"]
+        let names = ["off", "timer", "timer-off", "timer-closed", "unlimited", "power", "power-cut", "heat", "refused"]
         let rows = [NSAppearance.Name.darkAqua, .aqua].map { name in
             let row = NSStackView(
                 views: names.map {

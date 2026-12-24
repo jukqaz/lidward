@@ -26,7 +26,9 @@ final class AppModel {
 
     private lazy var clock = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
     private var live = false
-    private var work: Work?
+    private var work: Work? {
+        didSet { monitor.replacing = work == .installing }
+    }
     private var pending = PendingChoice()
     private var loginEnabled = false
     private var noticesAllowed = true
@@ -49,7 +51,7 @@ final class AppModel {
         monitor.changed = { [weak self] in self?.statusChanged() }
         monitor.watch()
         monitor.reload()
-        preferences.upgrade()
+        preferences.upgrade(service: status.version)
         options = preferences.options
         AppLog.note(
             "app_start", "the app started", .info,
@@ -80,7 +82,7 @@ final class AppModel {
         NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            if self?.settingsPane != nil { self?.readScreenLock() }
+            if self?.settingsPane != nil { self?.readPermissions() }
         }
         clock.tolerance = 0.1
         RunLoop.main.add(clock, forMode: .common)
@@ -162,12 +164,14 @@ final class AppModel {
             activityDue = settingsPane == .status ? .now : nil
             guard settingsPane != nil, oldValue == nil else { return }
             refresh()
-            Notifier.allowed { [weak self] in self?.setNoticesAllowed($0) }
-            readScreenLock()
+            readPermissions()
         }
     }
 
-    private func readScreenLock() {
+    /// What the user can change in System Settings.
+    private func readPermissions() {
+        loginEnabled = SMAppService.mainApp.status == .enabled
+        Notifier.allowed { [weak self] in self?.setNoticesAllowed($0) }
         cli.async {
             let answer = ScreenLock.read()
             DispatchQueue.main.async {
@@ -220,11 +224,12 @@ final class AppModel {
             choice.until = minutes > 0 ? Date().addingTimeInterval(Double(minutes) * 60) : nil
             choice.unlimited = minutes == 0
             if choose(choice) { preferences.lastTime = minutes }
-        case .off: choose(byPower, now: ["--for", "off"])
+        case .off:
+            if let older = status.olderOff { turnOff(older) } else { choose(byPower, now: ["--for", "off"]) }
         case .choose(let choice): choose(choice)
         case .set(let options): apply(options)
         case .open(let pane): pane.open()
-        case .login: toggleLogin()
+        case .login(let on): setLogin(on)
         case .update: updates.action()
         case .service: installService()
         case .quit: quit()
@@ -248,9 +253,9 @@ final class AppModel {
         }
     }
 
-    private func save(_ arguments: [String], then done: @escaping (LidwardCLI.Result) -> Void) {
+    private func save(_ arguments: [String], older: Bool = false, then done: @escaping (LidwardCLI.Result) -> Void) {
         run {
-            LidwardCLI.set(arguments)
+            LidwardCLI.set(arguments, older: older)
         } then: { result in
             let choice = arguments.joined(separator: " ")
             AppLog.note("choice", result.ok ? choice : "\(choice): \(result.output)", result.ok ? .info : .error)
@@ -290,6 +295,18 @@ final class AppModel {
         return true
     }
 
+    /// The same for a service that waits for its update.
+    private func turnOff(_ older: [String]) {
+        guard !status.sleepsAtOnce || Dialogs.confirmSleep() else {
+            AppLog.note("choice", "cancelled, because the Mac would sleep")
+            return
+        }
+        save(older, older: true) { result in
+            self.refresh()
+            if !result.ok { Dialogs.notSaved() }
+        }
+    }
+
     private func apply(_ next: Options) {
         let previous = options
         guard next != previous else { return }
@@ -299,16 +316,17 @@ final class AppModel {
     }
 
     private func quit() {
-        guard status.canChoose, status.holding || shown.keepsAwake else {
+        let older = status.olderOff
+        guard older != nil || (status.canChoose && (status.holding || shown.keepsAwake)) else {
             NSApp.terminate(nil)
             return
         }
-        switch Dialogs.askLeaving(status) {
+        switch Dialogs.askLeaving(status, options.ending) {
         case .stay: break
         case .keep: NSApp.terminate(nil)
         case .turnOff:
             work = .quitting
-            save(["--for", "off"]) { result in
+            save(older ?? ["--for", "off"], older: older != nil) { result in
                 self.work = nil
                 if result.ok {
                     NSApp.terminate(nil)
@@ -345,7 +363,7 @@ final class AppModel {
                 result.ok || result.cancelled ? .info : .error)
             if result.cancelled { return }
             if !result.ok {
-                Dialogs.notInstalled()
+                Dialogs.notInstalled(result.output)
             } else if self.status.canChoose {
                 self.askForNotices()
             } else {
@@ -356,12 +374,12 @@ final class AppModel {
 
     // MARK: Permissions
 
-    private func toggleLogin() {
+    private func setLogin(_ on: Bool) {
         let item = SMAppService.mainApp
         do {
-            if item.status == .enabled {
-                try item.unregister()
-            } else {
+            if !on {
+                if item.status == .enabled { try item.unregister() }
+            } else if item.status != .enabled {
                 if item.status != .requiresApproval { try item.register() }
                 if item.status == .requiresApproval {
                     Dialogs.allowInSettings(

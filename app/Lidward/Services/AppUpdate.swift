@@ -11,15 +11,17 @@ enum AppUpdate {
     static let maxBytes = 16 * 1024 * 1024
 
     enum Failure: Error {
-        case network, format, incompatible, untrusted, file, launch, restore
+        case network, format, incompatible, untrusted, installed, file, launch, restore
         var message: String {
             switch self {
             case .network:
-                tr("확인하지 못했습니다. 잠시 후 다시 시도하세요.", "Couldn’t check. Try again later.")
+                tr("GitHub에 연결하지 못했습니다. 잠시 후 다시 시도하세요.", "Couldn’t reach GitHub. Try again later.")
             case .format, .untrusted:
                 tr("파일을 믿을 수 없어 설치하지 않았습니다.", "Not installed: the download couldn’t be verified.")
             case .incompatible:
                 tr("이 Mac에서 쓸 수 없는 버전입니다.", "This version can’t run on this Mac.")
+            case .installed:
+                tr("앱에 붙인 아이콘이나 태그를 지우거나 앱을 다시 받으세요.", "Remove the app’s custom icon or tag, or download it again.")
             case .file:
                 tr("설치하지 못했습니다. 저장 공간과 쓰기 권한을 확인하세요.", "Couldn’t install. Check free space and permissions.")
             case .launch:
@@ -268,7 +270,8 @@ extension AppUpdate {
     ) throws -> URL? {
         guard try release.available(after: current) else { throw Failure.format }
         guard liveAllowsReplacement(status()) else { return nil }
-        try validate(installed, version: current, key: key)
+        // A custom icon or a tag breaks the seal. The release isn't at fault.
+        do { try validate(installed, version: current, key: key) } catch { throw Failure.installed }
         let folder = try FileManager.default.url(
             for: .itemReplacementDirectory, in: .userDomainMask,
             appropriateFor: installed, create: true)

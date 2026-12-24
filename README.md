@@ -13,7 +13,7 @@ A free, open-source menu bar app that keeps a closed MacBook awake, so you can r
 Click the lighthouse in the menu bar and turn on the switch. Until then Lidward does nothing.
 
 - **Stay on**: choose 15 minutes to 12 hours, or no limit. It turns on right away, and the switch uses the same time from then on. This works on battery, too.
-- **Turn on while plugged in**: choose this in the settings to turn it on whenever you connect power. It turns off 20 seconds after you unplug. You can have it turn off at once, or wait up to 10 minutes.
+- **Turn on while plugged in**: choose this in the settings to turn it on whenever you connect power. It turns off 20 seconds after you unplug. You can have it turn off at once, or wait up to 10 minutes. With this on, the switch also stays on for as long as power is connected, not for the time you chose last.
 
 What you switch yourself always comes first. A time you chose goes on when you unplug. Turned off while plugged in, it stays off until you connect power again. While Lidward is on, closing the lid doesn't put the Mac to sleep, unless you choose that in the settings.
 
@@ -30,7 +30,7 @@ An external display or another app can also keep a Mac awake. If you chose **No 
 ## Install
 
 1. Copy `Lidward.app` to `/Applications` and open it. The app is not notarized by Apple, so macOS blocks it the first time: choose **Open Anyway** in **System Settings › Privacy & Security**. If macOS says the app is damaged, don't open it and read [Apple's advice](https://support.apple.com/102445).
-2. Click the lighthouse in the menu bar, choose **Install** and enter an administrator password once.
+2. Click the lighthouse in the menu bar, choose **Install** and enter an administrator password once. If a new version needs a new service, **Update** appears in the same place.
 
 Lidward checks for a new version once a day and only tells you. In its settings you can let it install updates automatically, or stop checking. It downloads releases from this repository without an account and installs one only if its signature matches the key built into the app. Copies you build yourself have no key and don't update.
 
@@ -71,7 +71,7 @@ lidward logs --since 15m
 
 ## Uninstall
 
-Open the lid, quit the app and move it to the Trash. If it was in an Applications folder, the service restores the sleep setting and removes itself 10 minutes later, once the lid is open. To remove it at once, or if the app was elsewhere, run `sudo lidward uninstall`. Logs stay in `/var/log/lidward` and `~/Library/Logs/Lidward`.
+Open the lid, quit the app and move it to the Trash. If it was in an Applications folder, the service restores the sleep setting and removes itself 10 minutes later, once the lid is open. Moving the app on the same disk or renaming it keeps the service. To remove it at once, or if the app was elsewhere, run `sudo lidward uninstall`. Logs stay in `/var/log/lidward` and `~/Library/Logs/Lidward`.
 
 ---
 

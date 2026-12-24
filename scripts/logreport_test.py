@@ -1,19 +1,26 @@
 """Each failure must show in the report, and the same log without it must not."""
 
 import json
+import subprocess
+import sys
+import tempfile
+import time
 from datetime import datetime, timezone
+from pathlib import Path
 
-from logreport import CHECKS, Log, judge
+import logreport
+from logreport import CHECKS, Log, at, judge, parse_duration
 
 ON = dict(phase="holding", reason="ac", power="AC", lid="closed", sd="1", pct=80)
 OPEN = dict(ON, lid="open")
 OFF = dict(ON, phase="released", reason="-", sd="0")
 APP = dict(by="app")
-UNTIL = 1_800_000_100
+T0 = 1_700_000_000
+UNTIL = T0 + 100
 
 
 def line(t, event, message="", level="INFO", **fields):
-    stamp = datetime.fromtimestamp(UNTIL - 100 + t, timezone.utc).isoformat(timespec="milliseconds")
+    stamp = datetime.fromtimestamp(T0 + t, timezone.utc).isoformat(timespec="milliseconds")
     return json.dumps(dict(timestamp=stamp, level=level, event=event, message=message, **fields))
 
 
@@ -30,7 +37,8 @@ DIM = line(6, "brightness", "dimmed to 0.0 (lid closed; restore 0.5)", **APP)
 LIT = line(21, "brightness", "released panel (input or lid opened)", **APP)
 OPENED = [line(1, "changed", "lid closed -> open", **OPEN)]
 CLOSED = [*OPENED, line(5, "changed", "lid open -> closed", **ON)]
-TIMER = [line(1, "conditions", chosen=f"Conditions {{ until: Some({UNTIL}), unlimited: false }}"),
+TIMED = f"Conditions {{ until: Some({UNTIL}), unlimited: false }}"
+TIMER = [line(1, "conditions", chosen=TIMED),
          line(2, "changed", "reason ac -> timer", **dict(ON, reason="timer"))]
 
 # Title: what comes first, then the log if it works, then if it fails.
@@ -66,17 +74,90 @@ CASES = {
                   [line(20, "app_start", version="0.10.0", **APP)]),
 }
 
+
+def verdicts(name, lines, since=0):
+    found = {title: [ok for _, ok, _ in found] for _, title, found in judge(Log(START + lines, T0 + since))}
+    return found[name]
+
+
 assert list(CASES) == [title for _, title, _ in CHECKS], "a check without a case"
 for name, (first, works, fails) in CASES.items():
-    def verdicts(rest):
-        return {title: [ok for _, ok, _ in found] for _, title, found in judge(Log(START + first + rest))}[name]
-    assert all(verdicts(works)), f"false alarm: {name}"
-    assert verdicts(works), f"not seen: {name}"
-    assert fails is None or False in verdicts(fails), f"missed: {name}"
-# Closing an already dimmed screen has to take it the rest of the way to 0.
+    assert all(verdicts(name, first + works)), f"false alarm: {name}"
+    assert verdicts(name, first + works), f"not seen: {name}"
+    assert fails is None or False in verdicts(name, first + fails), f"missed: {name}"
+
 IDLE = [*OPENED, line(3, "brightness", "dimmed to 0.2 (idle; restore 0.5)", **APP), CLOSED[-1]]
-for rest, ok in ([DIM], True), (LATER, False):
-    found = next(found for _, title, found in judge(Log(START + IDLE + rest)) if title == "덮개에 맞춘 밝기")
-    assert [seen for _, seen, _ in found] == [ok], f"closed on a dimmed screen: {found}"
+DARK, BRIGHT = (line(t, "mac", f"the displays turned {way}", **APP) for t, way in ((3, "off"), (5, "on")))
+SLEEP, WOKE = CASES["닫힌 채 끝나면 절전"][0], line(3999, "mac", "the Mac woke up", **APP)
+RESTARTED = [line(20, "start", version="0.10.0", awake_s=25), line(30, "app_start", version="0.10.0", **APP)]
+CUT = CASES["전원이 끊긴 뒤 유예"][0]
+
+
+def ended(then):
+    return line(9, "time_up", "the chosen time is over", then=then, away=True, idle_s=90, **APP)
+
+
+def wait(t, seconds):
+    return line(t, "conditions", chosen=f"Conditions {{ until: None, power_wait: {seconds} }}")
+
+
+# What came before decides: the check, the log, the verdicts it gets and from when on they count.
+for name, lines, expected, *since in [
+    # Closing an already dimmed screen has to take it the rest of the way to 0.
+    ("덮개에 맞춘 밝기", [*IDLE, DIM], [True]),
+    ("덮개에 맞춘 밝기", IDLE + LATER, [False]),
+    # The app may log the wake before the service logs the sleep.
+    ("닫힌 채 끝나면 절전", [*SLEEP, WOKE, line(4000, "system_sleep", slept_s=3970)], [True]),
+    ("닫힌 채 끝나면 절전", [*SLEEP, WOKE, snapshot(4000, OFF)], [False]),
+    # After a restart of the Mac only the first start of the app needs no quit before it.
+    ("서비스와 앱 실행", RESTARTED, [True] * 4),
+    ("서비스와 앱 실행", [*RESTARTED, line(40, "app_start", version="0.10.0", **APP)], [False] + [True] * 5),
+    # A screen that is off already needs no turning off, a Mac still has to sleep.
+    ("끝난 뒤 동작", [DARK, ended("screen"), *LATER], [True]),
+    ("끝난 뒤 동작", [DARK, BRIGHT, ended("screen"), *LATER], [False]),
+    ("끝난 뒤 동작", [DARK, ended("sleep"), *LATER], [False]),
+    # Nobody knows what a restart of the Mac left on the screen.
+    ("끝난 뒤 동작", [DARK, line(5, "start", version="0.10.0", awake_s=25), ended("screen"), *LATER], [False]),
+    # Another wait chosen meanwhile makes the first one void.
+    ("전원이 끊긴 뒤 유예", [*CUT, wait(10, 300), snapshot(200, dict(ON, power="battery"))], []),
+    # A time that ended while the service was off needs nothing when it is read again.
+    ("고른 시간에 끝남", [*TIMER, line(50, "stop"), line(200, "start", version="0.10.0"),
+                  line(200, "conditions", chosen=TIMED)], []),
+    # A window judges by what was set before it, and only what is in it.
+    ("전원이 끊긴 뒤 유예", [wait(1, 300), *CUT, line(305, "changed", "phase holding -> released", **OFF)], [True], 4),
+    ("닫은 동안 화면 유지", [snapshot(2, ON), DARK, *LATER], [False, True], 1),
+    ("닫은 동안 화면 유지", [DARK, *LATER], [], 300),
+    # A sleep that began before the window but ended in it is a problem of the window.
+    ("닫은 채 깨어 있음", [line(400, "system_sleep", slept_s=300)], [False], 200),
+]:
+    seen = verdicts(name, lines, *since)
+    assert seen == expected, f"{name}: {seen} instead of {expected}"
+
 assert not Log([line(0, "start", version="0.9.0"), line(1, "holding", **OFF)]).events, "0.9 can't be judged"
+assert [parse_duration(s) for s in ("90", "30m", "12h", "7d", "1h30m")] == [5400, 1800, 43200, 604800, 5400]
+
+
+def report(lines, since, live=False):
+    """What is printed about a saved log, or about what `lidward logs` says if it is asked for all of it.
+    The period is a text, or starts at this second of the log."""
+    since = since if isinstance(since, str) else f"{time.time() - T0 - since:.0f}s"
+    with tempfile.TemporaryDirectory() as folder:
+        saved, lidward = Path(folder, "saved.jsonl"), Path(folder, "lidward")
+        saved.write_text("\n".join(lines))
+        lidward.write_text(f'#!/bin/sh\ncase "$*" in *--since*) exit 1;; esac\ncat "{saved}"\n')
+        lidward.chmod(0o755)
+        command = [sys.executable, "-B", logreport.__file__, "--since", since, lidward if live else saved]
+        return subprocess.run(command, capture_output=True, text=True)
+
+
+HOUR = START + [line(10, "io", "too early", "ERROR"), snapshot(900, ON), snapshot(1800, ON),
+                line(1810, "service", "the service is silent", "WARN", **APP)]
+seen = report(HOUR, 600)
+assert seen.stdout == report(HOUR, 600, live=True).stdout, "what came before the period is needed too"
+assert seen.returncode == 0 and "the service is silent" in seen.stdout, "a warning is shown, but isn't a problem"
+assert "too early" not in seen.stdout and "모두 20분" in seen.stdout, f"counts what came before: {seen.stdout}"
+assert f"판정 기간 {at(T0 + 600)[:-2]}" in seen.stdout, "the period is missing"
+for start in 1805, 2000:
+    assert "기록이 없습니다" in report(HOUR, start).stderr, "a window without the service has to say so"
+assert "--since 7x" in report(HOUR, "7x").stderr, "a period it can't read has to say so"
 print(f"{len(CASES)} checks tell a failure from a success")
