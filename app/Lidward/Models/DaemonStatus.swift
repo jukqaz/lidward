@@ -162,7 +162,7 @@ struct DaemonStatus: Equatable {
 
     // First release with the current service. The signing preflight verifies
     // that the service sources and dependencies still match this release.
-    static let minimumServiceVersion = "0.10.0"
+    static let minimumServiceVersion = "0.10.1"
 
     private var olderService: Bool? {
         version.flatMap { LidwardVersion.isOlder($0, than: Self.minimumServiceVersion) }
