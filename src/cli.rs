@@ -283,6 +283,9 @@ fn limits_text(c: &Conditions) -> String {
 }
 
 fn heat_text(c: &Conditions) -> String {
+    if !c.awake_closed {
+        return "sleeps".into();
+    }
     let lasting = files::human_secs(HEAT_SECS);
     let stop = i64::from(c.heat_stop);
     format!(

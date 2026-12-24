@@ -602,7 +602,7 @@ enum PanelTests {
             .allSatisfy { !$0.contains(after) }
         let shown = Dialogs.installFailed(refusal).informativeText
         let repair =
-            shown.hasPrefix("/usr/local, /usr/local/libexec ") && shown.hasSuffix("\n\n" + command)
+            shown.hasPrefix("/usr/local, /usr/local/libexec의 ") && shown.hasSuffix("\n\n" + command)
             && !Dialogs.installFailed("check external power").informativeText.contains("sudo")
         check(
             "dialogs", words && warned && named && quiet && repair,

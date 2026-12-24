@@ -53,7 +53,7 @@ chosen:
   stay awake     while external power is connected, only with the lid open
   stops          below 20% battery, 4 h closed on battery
   when opened    locks the screen
-  when closed    sleeps after 1m 0s at 45 °C or more, 40 °C on battery
+  when closed    sleeps
   display        stays on, too
   power wait     20s after the power is gone
 chosen:

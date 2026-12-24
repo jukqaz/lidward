@@ -139,9 +139,11 @@ fn can_replace_service(
         }
 }
 
-/// launchd runs the executable as root, so nobody else may change the two
-/// folders above it. Creates a missing one. The app shows the command.
+/// launchd runs the executable as root, so nobody else may change it or the
+/// two folders above it. Creates a missing folder. The app shows the command.
 fn secure_folders(bin: &Path) -> io::Result<()> {
+    let ours =
+        |m: &fs::Metadata| m.uid() == nix::unistd::geteuid().as_raw() && m.mode() & 0o022 == 0;
     let mut missing = Vec::new();
     let mut open = Vec::new();
     let inner = bin.parent();
@@ -153,11 +155,15 @@ fn secure_folders(bin: &Path) -> io::Result<()> {
                     dir.display()
                 )))
             }
-            Ok(m) if m.uid() == nix::unistd::geteuid().as_raw() && m.mode() & 0o022 == 0 => {}
+            Ok(m) if ours(&m) => {}
             Ok(_) => open.push(dir.display().to_string()),
             Err(e) if e.kind() == io::ErrorKind::NotFound => missing.push(dir),
             Err(e) => return Err(e),
         }
+    }
+    // Whoever opened the folders with -R opened this one, too.
+    if fs::symlink_metadata(bin).is_ok_and(|m| m.is_file() && !ours(&m)) {
+        open.push(bin.display().to_string());
     }
     if !open.is_empty() {
         let open = open.join(" ");
@@ -673,7 +679,7 @@ mod tests {
                 "{error}"
             );
         };
-        let [first, second] = [&local, &libexec].map(|p| p.display().to_string());
+        let [first, second, third] = [&local, &libexec, &bin].map(|p| p.display().to_string());
         fs::create_dir_all(&local).unwrap();
         for open in [0o775, 0o757, 0o777] {
             set(&local, open);
@@ -687,8 +693,16 @@ mod tests {
         refused(&second);
         set(&local, 0o775);
         refused(&format!("{first} {second}"));
+        // One command has to repair everything that chmod -R opened.
+        fs::write(&bin, b"old").unwrap();
+        set(&bin, 0o775);
+        refused(&format!("{first} {second} {third}"));
+        for path in [&local, &libexec, &bin] {
+            set(path, 0o755);
+        }
+        secure_folders(&bin).unwrap();
+        fs::remove_file(&bin).unwrap();
         // Its target could be swapped.
-        set(&local, 0o755);
         fs::remove_dir(&libexec).unwrap();
         symlink(dir.path(), &libexec).unwrap();
         assert!(secure_folders(&bin).is_err());
