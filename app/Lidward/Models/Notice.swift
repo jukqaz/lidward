@@ -25,7 +25,8 @@ struct Notices {
         defer { last = s }
         let alerts = options.alerts
         let left = s.choice.until.map { max(1, Int(($0.timeIntervalSince(now) / 60).rounded(.up))) }
-        let soon = left.map { $0 <= alerts.ending } ?? false
+        // A paused time kept nothing on that could end.
+        let soon = s.pause == nil && left.map { $0 <= alerts.ending } ?? false
         // Nobody needs a warning for five minutes they just chose.
         defer { if soon, let until = s.choice.until { warned = (until, alerts.ending) } }
         let warmer = isWarmer(s, alerts.heat)
@@ -70,8 +71,9 @@ struct Notices {
     }
 }
 
-/// Notices that the chosen time ran out by itself, just now, with the lid open
-/// and nothing else to keep the Mac on. The service looks after a closed one.
+/// Notices that the chosen time ran out by itself, just now, and nothing else
+/// keeps the Mac on. The service looks after a closed one, unless an external
+/// display keeps that in use.
 struct TimeUp {
     private var until: Date?
 
@@ -92,6 +94,6 @@ struct TimeUp {
             return false
         }
         self.until = nil
-        return s.lidClosed == false
+        return s.lidClosed != nil && !s.sleepsAtOnce
     }
 }

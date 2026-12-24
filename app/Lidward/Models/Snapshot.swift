@@ -67,7 +67,8 @@ struct MenuSnapshot: Equatable {
     }
 
     var glyph: MenuBarIcon.Glyph {
-        if serviceStep != nil || status.issue != nil || status.pause != nil { return .alert }
+        if serviceStep != nil || status.issue != nil { return .alert }
+        if status.pause != nil { return .pause }
         if status.holding { return .on }
         return status.externalHold ? .alert : .off
     }

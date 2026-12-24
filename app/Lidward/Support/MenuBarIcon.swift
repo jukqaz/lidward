@@ -1,11 +1,11 @@
 import AppKit
 
 /// The app icon in one colour, a lighthouse on a closed laptop: beams while the
-/// Mac is kept awake, an empty lantern while it may sleep, and a mark when
-/// something needs a look.
+/// Mac is kept awake, an empty lantern while it may sleep, two bars during a
+/// pause, and a mark when something needs a look.
 enum MenuBarIcon {
     enum Glyph: CaseIterable {
-        case on, off, alert
+        case on, off, pause, alert
     }
 
     /// Next to the lighthouse, while no time counts down there.
@@ -83,7 +83,7 @@ enum MenuBarIcon {
 
     private static func draw(_ g: Glyph) {
         NSColor.black.set()
-        let x: CGFloat = g == .alert ? -2.8 : 0
+        let x: CGFloat = g == .alert || g == .pause ? -2.8 : 0
         shape([(8.7 + x, 3.2), (11 + x, 1), (13.3 + x, 3.2)])
         bar(7.2 + x, 6.9, 7.6, 1.4)
         // A gap in the tower keeps it a lighthouse at a glance.
@@ -98,6 +98,10 @@ enum MenuBarIcon {
         case .off:
             bar(9, 3.6, 0.9, 3.6)
             bar(12.1, 3.6, 0.9, 3.6)
+        case .pause:
+            bar(6.7, 4, 3, 2.5)
+            bar(16, 4, 2, 9)
+            bar(20, 4, 2, 9)
         case .alert:
             bar(6.7, 4, 3, 2.5)
             bar(17.6, 2.6, 2.4, 7.4)

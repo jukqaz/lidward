@@ -170,7 +170,7 @@ enum PanelTests {
             .allSatisfy { $0.effectiveAppearance.name == .darkAqua }
         check(
             "appearance",
-            dark && drawings.count == 3
+            dark && drawings.count == MenuBarIcon.Glyph.allCases.count
                 && icons.allSatisfy { $0.isTemplate && $0.size == NSSize(width: 22, height: 18) },
             "창 세 가지 모두 다크 · 서로 다른 템플릿 등대 \(drawings.count)개")
 
@@ -211,10 +211,10 @@ enum PanelTests {
         }
         stand.close()
         let all = sizes.keys.sorted()
-        let right = all.count == 2 && all.allSatisfy { $0.hasPrefix("344×") }
+        let right = all.count == 3 && all.allSatisfy { $0.hasPrefix("344×") }
         check(
             "size", right,
-            "상태 \(Samples.all.count)개 × 언어 2개 · 평소와 설치 두 가지 크기 "
+            "상태 \(Samples.all.count)개 × 언어 2개 · 평소, 설치, 켜져 있는 이전 서비스 세 가지 크기 "
                 + all.map { right ? $0 : "\($0)(\(sizes[$0] ?? ""))" }.joined(separator: ", ") + "pt")
 
         let frame = NSSize(width: 344, height: 334)
@@ -253,7 +253,7 @@ enum PanelTests {
                 let s = item.state
                 // The switch, or the button for the service.
                 let button = s.serviceStep.map { width($0.title, .systemFont(ofSize: 13)) + 38 } ?? 74
-                let mark: CGFloat = s.glyph == .alert && s.serviceStep == nil ? 22 : 0
+                let mark: CGFloat = [.alert, .pause].contains(s.glyph) && s.serviceStep == nil ? 22 : 0
                 fit(s.status.title, PanelView.title, inner - mark - button)
                 fit(s.note, PanelView.note, inner - button)
                 return [s.status.title, s.status.summary, s.note].allSatisfy { hangul($0) == Language.korean }
@@ -262,6 +262,7 @@ enum PanelTests {
         _ = inBoth {
             let time = Samples.named("power").spans.map { width($0.title, PanelView.label) }.max() ?? 0
             fit(PanelView.howLong(), PanelView.text, inner - time - 50)
+            fit(DaemonStatus.on, PanelView.text, inner - width(PanelView.turnOff(), PanelView.label) - 36)
             return true
         }
         check("fit", tight.isEmpty, tight.isEmpty ? "두 언어의 모든 상태에서 잘리는 문구 없음" : tight.sorted().joined(separator: " / "))
@@ -284,7 +285,7 @@ enum PanelTests {
                 UpdateMode.allCases.map(\.title) + LidAction.allCases.map(\.title)
                 + Ending.allCases.map(\.title)
                 + SettingsPane.allCases.map(\.title) + Samples.named("power").spans.map(\.title)
-                + [PanelView.settings(), PanelView.keep(), PanelView.howLong()]
+                + [PanelView.settings(), PanelView.keep(), PanelView.howLong(), PanelView.turnOff()]
             return titles.allSatisfy { hangul($0) == Language.korean }
         }
         check("language", spoken && labels, "한국어·영어 상태 \(Samples.all.count)개와 단추 문구가 섞이지 않음")
@@ -317,10 +318,16 @@ enum PanelTests {
 
         var wrong: [String] = []
         for item in Samples.all where item.state.serviceStep != nil {
-            let height = stand.show(item.state).height
-            let slab = height - SkyView.horizon - 30
-            let got = stand.sweep(from: NSPoint(x: 90, y: slab / 2), to: NSPoint(x: right, y: slab / 2), step: 16)
-            if got != (item.state.serviceStep?.enabled == true ? [.service] : []) {
+            let slab = stand.show(item.state).height - SkyView.horizon - 30
+            // From the upper edge the header, from the lower the row that turns it off.
+            let inset = PanelView.margin + PanelView.padding
+            let got = [slab - inset - 20, inset + PanelView.row / 2].flatMap {
+                stand.sweep(from: NSPoint(x: 90, y: $0), to: NSPoint(x: right, y: $0), step: 16)
+            }
+            let service: [MenuCommand] = item.state.serviceStep?.enabled == true ? [.service] : []
+            // Without the row both lines meet the button.
+            let lower = item.state.status.olderOff == nil ? service : item.state.busy ? [] : [.off]
+            if got != service + lower {
                 wrong.append("\(item.name) \(got)")
             }
         }
@@ -333,7 +340,7 @@ enum PanelTests {
         }
         check(
             "service", wrong.isEmpty,
-            wrong.isEmpty ? "설치·다시 설치·업데이트 단추 · 할 수 없을 때 차단" : wrong.joined(separator: ", "))
+            wrong.isEmpty ? "설치·다시 설치·업데이트 단추 · 이전 서비스는 배터리에서도 끄기 · 할 수 없을 때 차단" : wrong.joined(separator: ", "))
 
         let locked = ["busy", "version"].allSatisfy { press($0).isEmpty }
         let height = stand.show(Samples.named("power")).height
@@ -562,7 +569,7 @@ enum PanelTests {
     // MARK: Dialogs
 
     @MainActor static func dialogs() {
-        var remote = Samples.holding
+        var (remote, timed) = (Samples.holding, Samples.named("timer").status)
         remote.lidClosed = true
         // As `secure_folders` in src/install.rs says it and osascript passes it on.
         let folders = "/usr/local /usr/local/libexec"
@@ -571,7 +578,10 @@ enum PanelTests {
             "0:52: execution error: lidward: install failed: \(folders) can be changed without sudo. "
             + "Repair it first: \(command) (1)"
         let words = inBoth {
-            let alerts = [Dialogs.leaving(Samples.holding), Dialogs.leaving(remote), Dialogs.sleeping()]
+            let alerts = [
+                Dialogs.leaving(Samples.holding, .sleep), Dialogs.leaving(remote, .sleep),
+                Dialogs.leaving(timed, .sleep), Dialogs.sleeping(),
+            ]
             // macOS names their only button.
             let failures = [Dialogs.installFailed(""), Dialogs.installFailed(refusal)]
             let texts =
@@ -579,11 +589,23 @@ enum PanelTests {
                 + failures.flatMap { [$0.messageText, $0.informativeText] }
             return texts.allSatisfy { hangul($0) == Language.korean }
         }
-        let warned = Dialogs.leaving(remote).informativeText != Dialogs.leaving(Samples.holding).informativeText
+        func text(_ status: DaemonStatus, _ ending: Ending) -> String {
+            Dialogs.leaving(status, ending).informativeText
+        }
+        let warned = text(remote, .nothing) != text(Samples.holding, .nothing)
+        // Only what the app does: it is missing without a time, without a
+        // choice, and once the service puts a closed Mac to sleep.
+        let after = "시간이 끝난 뒤의 동작"
+        let named = text(timed, .sleep).contains(after) && text(timed, .screen).contains(after)
+        timed.lidClosed = true
+        let quiet = [text(timed, .sleep), text(Samples.holding, .sleep), text(Samples.named("timer").status, .nothing)]
+            .allSatisfy { !$0.contains(after) }
         let shown = Dialogs.installFailed(refusal).informativeText
         let repair =
             shown.hasPrefix("/usr/local, /usr/local/libexec ") && shown.hasSuffix("\n\n" + command)
             && !Dialogs.installFailed("check external power").informativeText.contains("sudo")
-        check("dialogs", words && warned && repair, "확인 창 5개 두 언어 · 덮은 채 끄기 경고 · 폴더 권한 복구 명령")
+        check(
+            "dialogs", words && warned && named && quiet && repair,
+            "확인 창 6개 두 언어 · 덮은 채 끄기 경고 · 시간이 끝난 뒤의 동작 · 폴더 권한 복구 명령")
     }
 }

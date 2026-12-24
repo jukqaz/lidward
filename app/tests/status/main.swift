@@ -24,6 +24,15 @@ check("a silent service hides the old state", status { $0.fresh = false }.title 
 for old in ["0.4.6", "0.5.5", "0.6.9", "0.8.0"] {
     check("\(old) doesn’t know these options", status { $0.version = old }.needsServiceUpdate)
 }
+for (old, off) in [
+    ("0.5.5", nil), ("0.8.0", "--mode off"), ("0.9.0", "--for off"), ("0.10.0", "--for off"),
+    (DaemonStatus.minimumServiceVersion, nil),
+] as [(String, String?)] {
+    check(
+        "\(old) \(off.map { "is turned off with \($0)" } ?? "takes no command of its own"), only while it is on",
+        status { ($0.version, $0.power) = (old, "battery") }.olderOff?.joined(separator: " ") == off
+            && status { ($0.version, $0.phase, $0.sleepDisabled) = (old, "released", false) }.olderOff == nil)
+}
 check("do not downgrade a newer service", !status { $0.version = "9.0.0" }.needsServiceUpdate)
 check("ambiguous versions cannot force a reinstall", !status { $0.version = "0.5-beta" }.needsServiceUpdate)
 let current = DaemonStatus.minimumServiceVersion
@@ -141,6 +150,11 @@ check(
         $0.lidClosed = true
         $0.power = "battery"
     }.updateWaitReason == "전원을 연결하세요")
+let docked = status {
+    ($0.lidClosed, $0.clamshellSleeps, $0.phase) = (true, false, "released")
+    ($0.sleepDisabled, $0.owned, $0.displayHeld, $0.displayRequested) = (false, false, false, false)
+}
+check("closed and off it says what the update waits for", docked.updateWaitReason == "덮개를 여세요")
 let blocked = [
     DaemonStatus(), status { $0.fresh = false }, noPower, status { $0.lidClosed = nil },
     status {
@@ -182,7 +196,7 @@ check(
     "a pause explains why it turned off, and only then",
     pauses.events.map(\.title) == ["꺼짐", "켜짐", "배터리 부족으로 중지됨", "켜짐"])
 let folded = LogEvent.read([line("sleep", 7), line("sleep", 6), line("system_sleep", 8)].joined(separator: "\n"))
-check("going to sleep differs from waking", folded.events.map(\.title) == ["깨어남", "절전"])
+check("a request to sleep isn’t sleep yet", folded.events.map(\.title) == ["깨어남", "절전 요청"])
 let tie = LogEvent.read([line("released", 2), line("holding", 2)].joined(separator: "\n"))
 check("keep original sequence for equal timestamps", tie.events.map(\.title) == ["켜짐", "꺼짐"])
 /// Minutes after 1 a.m., with the state the service writes on most lines.
@@ -493,9 +507,18 @@ func stopped(_ celsius: Int, _ pressure: Int, on power: String) -> DaemonStatus 
 }
 check("stopped by macOS just below the limit", stopped(48, 3, on: "AC").pause?.note == "배터리 48°C · 47°C 미만이면 켜짐")
 check(
-    "on battery macOS’s warning counts sooner, everywhere in the panel",
-    stopped(38, 2, on: "battery").pause?.note == "macOS 과열 경고 · 끝나면 켜짐"
-        && stopped(38, 2, on: "battery").vitals.contains { $0.short == "38°C 과열" })
+    "a warning only once macOS itself warns, everywhere in the panel",
+    ["AC", "battery"].allSatisfy { power in
+        stopped(38, 3, on: power).pause?.note == "macOS 과열 경고 · 끝나면 켜짐"
+            && stopped(38, 3, on: power).vitals.contains { $0.short == "38°C 과열" && $0.full == "38°C · macOS 과열 경고" }
+    })
+check(
+    "on battery it stops one level sooner, and says at which",
+    stopped(38, 2, on: "battery").pause?.note == "macOS 발열 단계 2/4 · 1 이하면 켜짐"
+        && stopped(38, 2, on: "battery").vitals.contains { $0.short == "38°C" && $0.full == "38°C" && $0.alert })
+check(
+    "without a number it promises none",
+    [stopped(38, 1, on: "battery"), stopped(38, 2, on: "AC")].allSatisfy { $0.pause?.note == "온도가 내려가면 켜짐" })
 let justCut = status { ($0.power, $0.battery, $0.charging, $0.minutes) = ("battery", 64, true, 65) }
 check("the time to a full battery is not the time left", justCut.vitals.first?.full == "64%")
 
@@ -543,6 +566,10 @@ check(
     })
 let ending = status { ($0.choice.until, $0.choice.onPower) = (now.addingTimeInterval(320), false) }
 check("five minutes before the end", told(every, ending, ending, ending, ending, after: 10) == [.ending])
+let paused = status {
+    ($0.choice, $0.phase, $0.sleepDisabled, $0.displayRequested) = (ending.choice, "battery-low", false, false)
+    $0.displayHeld = false
+}
 let powered = status { $0.choice.until = now.addingTimeInterval(320) }
 check("nothing ends if power keeps it on", told(every, powered, powered, powered, powered, after: 10).isEmpty)
 let short = status { ($0.choice.until, $0.choice.onPower) = (now.addingTimeInterval(240), false) }
@@ -560,6 +587,10 @@ check("the time that is really left", warnings((0, 1), (720, 1), (725, 10)) == [
 check(
     "a later warning chosen after the first",
     warnings((0, 10), (301, 10), (400, 1), (841, 1)) == ["10분 뒤 꺼집니다", "1분 뒤 꺼집니다"])
+check(
+    "a paused time has no end to announce, until it goes on",
+    told(every, paused, paused, paused, after: 10).isEmpty
+        && told(every, paused, paused, ending, after: 10) == [.ending])
 check("a silent service is not a change", told(every, ready, status { $0.fresh = false }, ready).isEmpty)
 let endless = status { $0.choice.unlimited = true }
 check(
@@ -586,6 +617,32 @@ check(
 var shut = dark
 shut.lidClosed = true
 check("a closed Mac is left to the service", ranOut((0, timing), (61, shut)) == 0)
+/// What really follows the end, for a Mac in this state until then.
+func follows(_ timed: DaemonStatus, _ ending: Ending) -> Ending? {
+    var over = timed.choice.onPower && timed.power == "AC" ? ready : dark
+    (over.lidClosed, over.clamshellSleeps, over.power) = (timed.lidClosed, timed.clamshellSleeps, timed.power)
+    over.choice.onPower = timed.choice.onPower
+    if over.holding { return nil }
+    let byApp = ranOut((0, timed), (61, over)) == 1
+    return over.sleepsAtOnce ? .sleep : byApp ? ending : .nothing
+}
+let untrue = [false, true].flatMap { closed in
+    [true, false].flatMap { clamshell in
+        ["AC", "battery"].flatMap { power in
+            [false, true].flatMap { auto in
+                Ending.allCases.filter { ending in
+                    let s = status {
+                        ($0.choice.until, $0.choice.onPower, $0.power) = (timing.choice.until, auto, power)
+                        ($0.lidClosed, $0.clamshellSleeps) = (closed, clamshell)
+                    }
+                    return s.next(ending) != follows(s, ending)
+                }.map { "\(closed) \(clamshell) \(power) \(auto) \($0)" }
+            }
+        }
+    }
+}
+check("what the panel says about the end comes true \(untrue)", untrue.isEmpty)
+check("nothing on a lid nobody can read", ranOut((0, timing), (61, status { ($0, $0.lidClosed) = (dark, nil) })) == 0)
 var foreignly = dark
 foreignly.sleepDisabled = true
 check("another app keeps it on", ranOut((0, timing), (61, foreignly), (200, foreignly)) == 0)

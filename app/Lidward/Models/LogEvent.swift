@@ -122,7 +122,7 @@ struct LogEvent: Equatable {
         switch event {
         case "holding": return (.on, tr("켜짐", "Turned on"))
         case "released": return (.off, tr("꺼짐", "Turned off"))
-        case "sleep": return (.slept, tr("절전", "Went to sleep"))
+        case "sleep": return (.slept, tr("절전 요청", "Asked to sleep"))
         case "system_sleep": return (.woke, tr("깨어남", "Woke up"))
         case "thermal":
             return message.hasPrefix("thermal stop cleared") ? nil : (.paused(.heat), SafetyStop.heat.title)

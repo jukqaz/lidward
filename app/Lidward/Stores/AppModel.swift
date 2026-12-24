@@ -26,7 +26,9 @@ final class AppModel {
 
     private lazy var clock = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
     private var live = false
-    private var work: Work?
+    private var work: Work? {
+        didSet { monitor.replacing = work == .installing }
+    }
     private var pending = PendingChoice()
     private var loginEnabled = false
     private var noticesAllowed = true
@@ -222,7 +224,8 @@ final class AppModel {
             choice.until = minutes > 0 ? Date().addingTimeInterval(Double(minutes) * 60) : nil
             choice.unlimited = minutes == 0
             if choose(choice) { preferences.lastTime = minutes }
-        case .off: choose(byPower, now: ["--for", "off"])
+        case .off:
+            if let older = status.olderOff { turnOff(older) } else { choose(byPower, now: ["--for", "off"]) }
         case .choose(let choice): choose(choice)
         case .set(let options): apply(options)
         case .open(let pane): pane.open()
@@ -250,9 +253,9 @@ final class AppModel {
         }
     }
 
-    private func save(_ arguments: [String], then done: @escaping (LidwardCLI.Result) -> Void) {
+    private func save(_ arguments: [String], older: Bool = false, then done: @escaping (LidwardCLI.Result) -> Void) {
         run {
-            LidwardCLI.set(arguments)
+            LidwardCLI.set(arguments, older: older)
         } then: { result in
             let choice = arguments.joined(separator: " ")
             AppLog.note("choice", result.ok ? choice : "\(choice): \(result.output)", result.ok ? .info : .error)
@@ -292,6 +295,18 @@ final class AppModel {
         return true
     }
 
+    /// The same for a service that waits for its update.
+    private func turnOff(_ older: [String]) {
+        guard !status.sleepsAtOnce || Dialogs.confirmSleep() else {
+            AppLog.note("choice", "cancelled, because the Mac would sleep")
+            return
+        }
+        save(older, older: true) { result in
+            self.refresh()
+            if !result.ok { Dialogs.notSaved() }
+        }
+    }
+
     private func apply(_ next: Options) {
         let previous = options
         guard next != previous else { return }
@@ -301,16 +316,17 @@ final class AppModel {
     }
 
     private func quit() {
-        guard status.canChoose, status.holding || shown.keepsAwake else {
+        let older = status.olderOff
+        guard older != nil || (status.canChoose && (status.holding || shown.keepsAwake)) else {
             NSApp.terminate(nil)
             return
         }
-        switch Dialogs.askLeaving(status) {
+        switch Dialogs.askLeaving(status, options.ending) {
         case .stay: break
         case .keep: NSApp.terminate(nil)
         case .turnOff:
             work = .quitting
-            save(["--for", "off"]) { result in
+            save(older ?? ["--for", "off"], older: older != nil) { result in
                 self.work = nil
                 if result.ok {
                     NSApp.terminate(nil)

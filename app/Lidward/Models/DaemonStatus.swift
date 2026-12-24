@@ -147,8 +147,8 @@ struct DaemonStatus: Equatable {
         s.graceSeconds = same && !off ? left.flatMap { $0 > 0 ? $0 : nil } : nil
         return s
     }
-    /// macOS calls the Mac so hot that a closed one pauses, on battery one level sooner.
-    var overheated: Bool { (thermalPressure ?? 0) >= (power == "battery" && lidClosed == true ? 2 : 3) }
+    /// macOS itself warns. On battery a closed Mac pauses one level sooner.
+    var overheated: Bool { (thermalPressure ?? 0) >= 3 }
     /// The battery temperature at which a closed Mac pauses on this supply.
     var heatLimit: Int { choice.heat - (power == "battery" ? Choice.sooner : 0) }
     /// Letting go now puts the Mac to sleep before anyone opens the lid.
@@ -169,4 +169,12 @@ struct DaemonStatus: Equatable {
     }
     var needsServiceUpdate: Bool { running && olderService == true }
     var serviceVersionUnknown: Bool { running && olderService == nil }
+
+    /// Turns off an older service that keeps the Mac awake. Only the command
+    /// installed with it writes what it reads. 0.8 was the first release.
+    var olderOff: [String]? {
+        guard needsServiceUpdate, holding, let version, LidwardVersion.isOlder(version, than: "0.8.0") == false
+        else { return nil }
+        return LidwardVersion.isOlder(version, than: "0.9.0") == false ? ["--for", "off"] : ["--mode", "off"]
+    }
 }

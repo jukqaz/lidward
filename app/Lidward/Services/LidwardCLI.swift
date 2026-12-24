@@ -58,8 +58,11 @@ enum LidwardCLI {
     /// Other apps that prevent sleep, as a JSON list of paths.
     static func others() -> Result { exec(newest, ["others", "--json"], timeout: 10) }
 
-    /// Writes the user's choice. Administrators need no password for it.
-    static func set(_ arguments: [String]) -> Result { exec(newest, ["set"] + arguments, timeout: 10) }
+    /// Writes the user's choice. Administrators need no password for it. An
+    /// older service refuses what a newer command writes.
+    static func set(_ arguments: [String], older: Bool = false) -> Result {
+        exec(older ? path : newest, ["set"] + arguments, timeout: 10)
+    }
 
     static var newest: String { bundled ?? path }
 

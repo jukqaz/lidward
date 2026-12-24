@@ -24,8 +24,16 @@ enum Dialogs {
     enum Leaving { case keep, turnOff, stay }
 
     /// The service goes on without the app, which nobody would notice later.
-    static func leaving(_ status: DaemonStatus) -> NSAlert {
-        var text = [tr("화면 밝기 조절, 알림, Wi-Fi 다시 연결은 멈춥니다.", "Dimming, notifications and reconnecting Wi-Fi stop.")]
+    static func leaving(_ status: DaemonStatus, _ ending: Ending) -> NSAlert {
+        // The service puts a closed Mac to sleep without the app.
+        let follows = status.choice.until != nil && !status.sleepsAtOnce && status.next(ending) ?? .nothing != .nothing
+        var text = [
+            follows
+                ? tr(
+                    "화면 밝기 조절, 알림, Wi-Fi 다시 연결, 시간이 끝난 뒤의 동작은 멈춥니다.",
+                    "Dimming, notifications, reconnecting Wi-Fi and what you chose for when the time is up all stop.")
+                : tr("화면 밝기 조절, 알림, Wi-Fi 다시 연결은 멈춥니다.", "Dimming, notifications and reconnecting Wi-Fi stop.")
+        ]
         if status.sleepsAtOnce {
             text.append(
                 tr(
@@ -39,8 +47,8 @@ enum Dialogs {
         return alert
     }
 
-    static func askLeaving(_ status: DaemonStatus) -> Leaving {
-        switch run(leaving(status)) {
+    static func askLeaving(_ status: DaemonStatus, _ ending: Ending) -> Leaving {
+        switch run(leaving(status, ending)) {
         case .alertFirstButtonReturn: .keep
         case .alertSecondButtonReturn: .turnOff
         default: .stay
