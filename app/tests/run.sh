@@ -3,6 +3,8 @@
 #   run.sh --panel [folder [part ...]]   the real windows; saves pictures of them
 #                                        there. "pictures" alone doesn't test.
 set -eu
+folder=
+[ -z "${2-}" ] || { mkdir -p "$2"; folder=$(cd "$2" && pwd); }
 cd "$(dirname "$0")/.."
 out=$(mktemp -d "${TMPDIR:-/tmp}/lidward-app-tests.XXXXXXXX")
 cleanup() {
@@ -20,7 +22,6 @@ if [ "${1-}" = --panel ]; then
   swiftc $flags -typecheck Lidward/Support/Palette.swift tools/make-icon.swift &
   pids=$!
   swiftc -j 8 $flags $sources tests/panel/*.swift -o "$out/panel"
-  folder=${1-}
   if [ $# -gt 1 ]; then shift; else set -- looks panel general awake safety window ${folder:+pictures}; fi
   for part; do
     "$out/panel" "$part" "$folder" &

@@ -1,6 +1,7 @@
 #!/bin/sh
 # Every check before a commit, side by side. Keeps the output of what failed.
 #   check.sh [folder]   also saves pictures of the windows there
+[ $# = 0 ] || { mkdir -p "$1" && set -- "$(cd "$1" && pwd)"; } || exit
 cd "$(dirname "$0")/.." || exit
 out=$(mktemp -d "${TMPDIR:-/tmp}/lidward-check.XXXXXXXX")
 check() {
