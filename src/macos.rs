@@ -64,6 +64,7 @@ pub enum CmdError {
         program: String,
         args: String,
         status: String,
+        code: Option<i32>,
         stderr: String,
     },
 }
@@ -103,6 +104,7 @@ pub fn run(program: &str, args: &[&str], timeout: Duration) -> Result<String, Cm
             program: program.into(),
             args: args.join(" "),
             status: status.to_string(),
+            code: status.code(),
             stderr,
         })
     }
@@ -139,6 +141,19 @@ fn drain(
         }
         String::from_utf8_lossy(&out).into_owned()
     })
+}
+
+/// Whether the menu bar app runs, wherever it is. True if nobody can tell.
+pub fn app_runs() -> bool {
+    let found = run("/usr/bin/pgrep", &["-x", "Lidward"], Duration::from_secs(5));
+    // 1 means that nothing matched.
+    !matches!(found, Err(CmdError::Failed { code: Some(1), .. }))
+}
+
+/// Has launchd stop the job this process runs in, and forget it.
+pub fn unload(label: &str) -> Result<(), CmdError> {
+    let job = format!("system/{label}");
+    spawn_detached("/bin/launchctl", &["bootout", &job])
 }
 
 /// Start a short-lived helper and reap it on a thread. Used for `caffeinate`

@@ -51,6 +51,10 @@ pub fn control_dir() -> PathBuf {
 pub fn conditions_path() -> PathBuf {
     control_dir().join("conditions.json")
 }
+/// Where the app says it is.
+pub fn app_path() -> PathBuf {
+    control_dir().join("app")
+}
 pub fn owner_path() -> PathBuf {
     support_dir().join("owner.json")
 }
@@ -242,6 +246,23 @@ pub(crate) fn remove_if_present(path: &Path) -> io::Result<()> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
         result => result,
     }
+}
+
+/// Whether the app left the Applications folder it was in. Elsewhere it says
+/// nothing: a download is about to move, and other volumes come and go.
+pub fn app_gone() -> bool {
+    read_small(&app_path())
+        .ok()
+        .flatten()
+        .is_some_and(|path| left_applications(&path))
+}
+
+fn left_applications(path: &str) -> bool {
+    path.starts_with('/')
+        && path.contains("/Applications/")
+        && path.ends_with(".app")
+        && !path.starts_with("/Volumes/")
+        && fs::symlink_metadata(path).is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
 }
 
 // ---------- ownership (survives daemon restarts and reboots) ----------
@@ -551,6 +572,30 @@ mod tests {
         .unwrap();
         assert!(read_small(&big).is_err());
         assert_eq!(read_small(&tmp.path().join("missing")).unwrap(), None);
+    }
+
+    #[test]
+    fn only_an_app_missing_from_an_applications_folder_is_gone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let folder = tmp.path().join("Applications");
+        let app = folder.join("Lidward.app");
+        fs::create_dir_all(&app).unwrap();
+        assert!(!left_applications(app.to_str().unwrap()));
+        fs::remove_dir(&app).unwrap();
+        assert!(left_applications(app.to_str().unwrap()));
+        // Unreadable is not missing.
+        fs::remove_dir(&folder).unwrap();
+        fs::write(&folder, "").unwrap();
+        assert!(!left_applications(app.to_str().unwrap()));
+        for path in [
+            "",
+            "Applications/No Such.app",
+            "/Applications/no-such-folder",
+            "/Users/nobody/Downloads/No Such.app",
+            "/Volumes/No Such/Applications/Lidward.app",
+        ] {
+            assert!(!left_applications(path), "{path}");
+        }
     }
 
     #[test]

@@ -35,8 +35,17 @@ enum LidwardCLI {
         var timedOut = false
     }
 
+    /// The last week, about a thousand lines.
     static func logs() -> Result {
-        exec(newest, ["logs", "-n", "500", "--json"])
+        exec(newest, ["logs", "--since", "7d", "-n", "20000", "--json"])
+    }
+
+    /// Tells the service where the app is. Once that place stays empty, the
+    /// service removes itself. Only an administrator may write there.
+    static func register(_ path: String = Bundle.main.bundlePath) {
+        let note = URL(filePath: "/Library/Application Support/lidward/control/app")
+        guard (try? Data(contentsOf: note)) != Data(path.utf8) else { return }
+        try? Data(path.utf8).write(to: note, options: .atomic)
     }
 
     /// Other apps that prevent sleep, as a JSON list of paths.

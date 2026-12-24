@@ -140,6 +140,7 @@ final class AppModel {
         guard live else { return }
         monitor.reload()
         loginEnabled = SMAppService.mainApp.status == .enabled
+        if status.running { cli.async { LidwardCLI.register() } }
         statusChanged()
     }
 

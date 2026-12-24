@@ -228,6 +228,11 @@ def updated(log):
         yield log.expect(i, 300, lambda e: e["event"] == "app_start" and e.get("version") == version, note=version)
 
 
+def removed(log):
+    for i, e, _ in log.all("abandoned"):
+        yield log.expect(i, 120, lambda e: e["event"] == "removed")
+
+
 def running(log):
     for name in ("panic", "watchdog", "guard", "guard_release", "unclean_exit"):
         for i, e, _ in log.all(name):
@@ -263,6 +268,7 @@ CHECKS = [
     ("-", "닫은 시간 한도에서 중지", paused("closed_limit", "pct")),
     ("A10", "알림", notices),
     ("B12", "앱 업데이트", updated),
+    ("-", "앱을 버리면 서비스도 제거", removed),
     ("B12", "서비스와 앱 실행", running),
 ]
 

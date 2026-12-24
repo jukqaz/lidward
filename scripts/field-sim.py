@@ -805,6 +805,23 @@ def lower_floor(s):
     s.wait("stops below the new floor", lambda: s.phase() == "battery-low", 5)
 
 
+def app_in_the_trash(s):
+    """Without the app the service turns off and goes, but never under a closed lid."""
+    s.conditions(on_power=True, lock_on_open=True)
+    app = s.control.with_name("app")
+    app.write_text("/Applications/No Such Lidward.app")
+    s.start("power=ac lid=closed")
+    s.wait("holding", lambda: holding(s, "ac"), 5)
+    s.never("not while closed", lambda: not holding(s, "ac"), 20)
+    s.set("power=ac lid=open")
+    s.wait("still locks as it opens", lambda: s.has("action", action="pmset_displaysleepnow"), 4)
+    s.never("not at once", lambda: not holding(s, "ac"), 50)
+    s.wait("off, then removed", lambda: released(s) and s.has("removed", "would remove"), 15)
+    s.never("for good", lambda: not released(s) or s.count("abandoned") > 1, 5)
+    app.write_text("/Applications")
+    s.wait("any other place says nothing", lambda: holding(s, "ac"), 15)
+
+
 def heat_in_a_bag(s):
     """On battery with the lid closed, macOS's warning counts one level sooner."""
     s.conditions(unlimited=True)
@@ -814,7 +831,7 @@ def heat_in_a_bag(s):
     s.wait("stop and sleep", lambda: s.phase() == "thermal" and released(s) and s.has("action", **WOULD_SLEEP), 17)
 
 
-SCENARIOS = [fresh_install, manual_and_off, open_only, heat_choice, heat_from_0_9, heat_in_a_bag, heat_after_a_cut, lower_floor, power_wait, always_on,
+SCENARIOS = [fresh_install, manual_and_off, open_only, heat_choice, heat_from_0_9, heat_in_a_bag, heat_after_a_cut, lower_floor, app_in_the_trash, power_wait, always_on,
              timer_on_battery, timer_on_power, change_conditions, closed_limit, lid_close_unplug, power_cut, flickering_power, lock_on_open, unplug_then_close,
              battery_floor, thermal_ac, thermal_battery,
              weak_reconnect, thermal_unknown_power, restart_thermal, restart_drain,

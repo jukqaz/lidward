@@ -45,7 +45,7 @@ The last line of the panel shows the battery and its time left, its temperature 
 | General | Updates, open at login, how long in the menu bar (the time left to the second, ∞ for no limit, a plug while plugged in), and notifications (when it pauses by itself, 1, 5 or 10 minutes before the time is up, and at a battery temperature with the lid closed). |
 | Keep Awake | Turn on while plugged in, and how long to wait after unplugging. When the time is up: only turn off Keep Awake, turn off the screen, or sleep. When the lid closes: stay awake, stay awake and lock on opening, or sleep. If Wi-Fi drops while closed: turn it off and on after 1 to 10 minutes, but never turn on Wi-Fi you turned off. Without input: keep the screen on, dim it to a minimum brightness, or turn it off as set in macOS. **Lock on opening** turns the screen off to lock the Mac, so macOS must require the password **immediately**; the settings tell you if it doesn't. |
 | Auto Pause | The battery level, the time closed on battery, and the battery temperature. It shows the temperature now and the highest this battery ever recorded. |
-| Status | Other apps that keep the Mac awake, and recent activity. |
+| Status | Other apps that keep the Mac awake, how long it was on in the last 7 days with the lid closed and on battery, how often it paused by itself, and recent activity. |
 
 At first the screen stays on, it tells you about updates and the limits for pausing are set. Everything else is off. Lidward never changes Low Power or High Power Mode.
 
@@ -71,7 +71,7 @@ lidward logs --since 15m
 
 ## Uninstall
 
-Connect power, open the lid and wait for the brightness to return. Quit the app, run `sudo lidward uninstall`, then move the app to the Trash. Logs stay in `/var/log/lidward` and `~/Library/Logs/Lidward`.
+Open the lid, quit the app and move it to the Trash. If it was in an Applications folder, the service restores the sleep setting and removes itself 10 minutes later, once the lid is open. To remove it at once, or if the app was elsewhere, run `sudo lidward uninstall`. Logs stay in `/var/log/lidward` and `~/Library/Logs/Lidward`.
 
 ---
 

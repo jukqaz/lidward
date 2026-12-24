@@ -220,12 +220,12 @@ enum Samples {
             $0.updateNote = tr("최신 버전", "Up to date")
             let events: [(LogEvent.Kind, String, String, Double)] = [
                 (.updated, "0.9.0 버전으로 업데이트", "Updated to 0.9.0", 40), (.on, "켜짐", "Turned on", 95),
-                (.off, "꺼짐", "Turned off", 300), (.paused, "발열로 중지됨", "Paused: Heat", 1500),
+                (.off, "꺼짐", "Turned off", 300), (.paused(.heat), "발열로 중지됨", "Paused: Heat", 1500),
             ]
             $0.recent = .init(
                 events: events.map {
                     LogEvent(date: Date(timeIntervalSinceNow: -$0.3 * 60), kind: $0.0, title: tr($0.1, $0.2))
-                }, complete: true)
+                }, complete: true, usage: .init(closed: 403_500, battery: 4_800, pauses: [.heat: 1, .battery: 2]))
         }
     }
 }

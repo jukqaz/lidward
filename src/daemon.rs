@@ -3,11 +3,12 @@
 
 use crate::conditions::{Conditions, Heat, Reason, HEAT_SECS};
 use crate::files::{self, Owner, Protection, RunState, Status};
+use crate::install;
 use crate::logging::{self, Limits, Throttle};
 use crate::macos::{self, DisplayAssertion, Readings};
 use crate::sense::{
-    confirm_power, discharging, overheated, Debounce, Drain, LastGood, PowerProbe, CELSIUS_MS,
-    TICK_MS,
+    confirm_power, discharging, overheated, Abandoned, Debounce, Drain, LastGood, PowerProbe,
+    CELSIUS_MS, TICK_MS,
 };
 use crate::sim::Sim;
 use crate::state::{self, Action, Battery, Event, Inputs, Memory, Phase, Power, Step};
@@ -130,6 +131,11 @@ struct Daemon {
     celsius: Option<(i64, u64)>,
     conditions: Result<Conditions, String>,
     last_good: LastGood,
+    abandoned: Abandoned,
+    /// Turned off, and about to remove itself.
+    leaving: bool,
+    app_gone: bool,
+    last_app_check: u64,
     last_tick: Option<Now>,
 
     assertion: DisplayAssertion,
@@ -231,6 +237,10 @@ impl Daemon {
             // Differs from any choice, so the log starts with it.
             conditions: Err(String::new()),
             last_good: LastGood::default(),
+            abandoned: Abandoned::default(),
+            leaving: false,
+            app_gone: false,
+            last_app_check: 0,
             last_tick: None,
             assertion: DisplayAssertion::new(),
             next_display_check: 0,
@@ -251,8 +261,12 @@ impl Daemon {
         let now = Now::read();
         LAST_TICK.store(now.up, Ordering::Relaxed);
         let slept = self.compare_clocks(now);
-        let wanted = self.read_choice(now);
+        let mut wanted = self.read_choice(now);
         let seen = self.read_machine(slept);
+        self.leaving = self.is_abandoned(now, seen.lid);
+        if self.leaving {
+            wanted = Conditions::default();
+        }
         if self.record_run && self.runstate.boot_id.is_empty() {
             self.resume(now);
         }
@@ -306,6 +320,11 @@ impl Daemon {
         self.last_phase = step.phase;
         self.report(now, wanted, &inputs, &seen, &step);
         self.snapshot(now, &inputs, &seen, &ctx);
+        // An unreadable record may still name a hold of ours.
+        let let_go = self.owner.is_some() && !self.mem.holding && !self.mem.owned;
+        if self.leaving && let_go && self.leave(now) {
+            return None;
+        }
 
         // A slow write can outlast the retry interval. The status above shows
         // it as pending even when every single tick has a write.
@@ -397,6 +416,30 @@ impl Daemon {
             off_at: self.mem.off_at.filter(|t| *t != 0),
             ..Conditions::unreadable()
         })
+    }
+
+    /// Whether the app went to the Trash. Without it nothing here can be
+    /// turned off, and the screen of a closed Mac stays lit.
+    fn is_abandoned(&mut self, now: Now, lid: Option<bool>) -> bool {
+        if now.ms.saturating_sub(self.last_app_check) >= STATUS_REFRESH_MS {
+            self.last_app_check = now.ms;
+            self.app_gone = files::app_gone();
+        }
+        let dry = self.dry.is_some();
+        if !self.abandoned.update(self.app_gone, lid, now.up, dry) {
+            return false;
+        }
+        if !self.leaving {
+            if !dry && macos::app_runs() {
+                self.abandoned = Abandoned::default();
+                return false;
+            }
+            info!(
+                event = "abandoned",
+                "the app is gone: turning off and removing the service"
+            );
+        }
+        true
     }
 
     fn read_machine(&mut self, slept: bool) -> Reading {
@@ -631,6 +674,28 @@ impl Daemon {
                 "not held"
             }
         );
+    }
+
+    /// Takes the service off the Mac. False if that failed or is a dry run.
+    fn leave(&mut self, now: Now) -> bool {
+        if self.throttle.check("leave", now.ms).is_none() {
+            return false;
+        }
+        if self.dry.is_some() {
+            info!(event = "removed", "would remove the service");
+            return false;
+        }
+        if let Err(e) = install::remove_service() {
+            error!(event = "io", error = %e, "can't remove the service; retrying");
+            return false;
+        }
+        info!(event = "removed", "the service is removed");
+        // launchd would start it again if it left on its own.
+        if let Err(e) = macos::unload(files::LABEL) {
+            error!(event = "io", error = %e, "can't unload the service");
+        }
+        self.wake.wait(STATUS_REFRESH_MS, &self.shutdown);
+        true
     }
 
     // ---------- act ----------

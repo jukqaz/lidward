@@ -323,6 +323,16 @@ struct SettingsView: View {
             }
         }
         Section {
+            figure("laptopcomputer", tr("덮개를 닫고 켜 둔 시간", "On with the lid closed")) { Self.lasted($0.closed) }
+            figure("battery.75percent", tr("배터리로 켜 둔 시간", "On battery power")) { Self.lasted($0.battery) }
+            figure("pause.circle", tr("자동으로 중지된 횟수", "Times it paused by itself")) { usage in
+                let pauses = SafetyStop.allCases.compactMap { stop in usage.pauses[stop].map(stop.times) }
+                return pauses.isEmpty ? Self.none() : pauses.joined(separator: " · ")
+            }
+        } header: {
+            Text(tr("최근 7일", "Last 7 days"))
+        }
+        Section {
             activity
         } header: {
             Text(tr("최근 기록", "Recent activity"))
@@ -348,6 +358,20 @@ struct SettingsView: View {
         } else {
             empty(state.others == nil ? Self.unknown() : state.recent == nil ? Words.checking : Self.none())
         }
+    }
+
+    private func figure(_ symbol: String, _ title: String, _ value: (Usage) -> String) -> some View {
+        let known = state.recent.map { $0.complete || !$0.events.isEmpty ? value($0.usage) : Self.unknown() }
+        return LabeledContent {
+            Text(known ?? Words.checking).monospacedDigit()
+        } label: {
+            label(Image(systemName: symbol).foregroundStyle(.secondary), title)
+        }
+    }
+
+    private static func lasted(_ seconds: Double) -> String {
+        let minutes = Int(seconds / 60)
+        return minutes > 0 ? DaemonStatus.duration(minutes) : tr("0분", "0m")
     }
 
     @ViewBuilder private var activity: some View {
@@ -393,7 +417,7 @@ extension LogEvent.Kind {
         switch self {
         case .on: Image(nsImage: MenuBarIcon.image(.on))
         case .off: Image(nsImage: MenuBarIcon.image(.off))
-        case .paused, .trouble: Image(systemName: Self.symbol(paused: self == .paused))
+        case .paused, .trouble: Image(systemName: Self.symbol(paused: self != .trouble))
         case .slept: Image(systemName: "sleep")
         case .woke: Image(systemName: "wake")
         case .updated: Image(systemName: "arrow.down.circle")

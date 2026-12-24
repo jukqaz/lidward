@@ -1,8 +1,35 @@
 import Foundation
 
+/// What the log of the last days adds up to.
+struct Usage: Equatable {
+    /// Seconds it stayed awake with the lid closed, and on battery.
+    var closed = 0.0
+    var battery = 0.0
+    var pauses: [SafetyStop: Int] = [:]
+
+    /// The state an event left behind, and since when.
+    fileprivate struct Moment {
+        var date: Date
+        let on, closed, battery: Bool
+    }
+    /// The service writes one every 15 minutes. What it didn't write for longer
+    /// than this doesn't count.
+    private static let gap = 20 * 60.0
+
+    fileprivate mutating func add(_ moment: Moment?, until date: Date, slept: Double = 0) {
+        guard let moment, moment.on else { return }
+        let seconds = max(0, min(date.timeIntervalSince(moment.date), Self.gap) - slept)
+        if moment.closed { closed += seconds }
+        if moment.battery { battery += seconds }
+    }
+}
+
 /// The few changes a person cares about. Raw diagnostics stay in the log.
 struct LogEvent: Equatable {
-    enum Kind { case on, off, paused, slept, woke, updated, trouble }
+    enum Kind: Equatable {
+        case on, off, slept, woke, updated, trouble
+        case paused(SafetyStop)
+    }
 
     let date: Date
     let kind: Kind
@@ -11,11 +38,12 @@ struct LogEvent: Equatable {
     struct ReadResult: Equatable {
         let events: [LogEvent]
         let complete: Bool
+        var usage = Usage()
     }
 
     static let limit = 5
 
-    static func read(_ output: String, commandOK: Bool = true) -> ReadResult {
+    static func read(_ output: String, commandOK: Bool = true, now: Date = Date()) -> ReadResult {
         var complete = commandOK
         let seconds = ISO8601DateFormatter()
         let iso = ISO8601DateFormatter()
@@ -30,8 +58,8 @@ struct LogEvent: Equatable {
             }
             // The app notes what it did for the service's events.
             guard o["by"] == nil else { continue }
-            // Most lines are periodic snapshots, and reading a date is slow.
-            guard name == "start" || describe(name, o) != nil else { continue }
+            // Reading a date is slow.
+            guard ["start", "stop"].contains(name) || o["phase"] is String || describe(name, o) != nil else { continue }
             guard let date = iso.date(from: ts) ?? seconds.date(from: ts) else {
                 complete = false
                 continue
@@ -42,8 +70,19 @@ struct LogEvent: Equatable {
         var awake: Bool?
         var stop: LogEvent?
         var version: String?
+        var usage = Usage()
+        var moment: Usage.Moment?
         for entry in entries.enumerated().sorted(by: { ($0.element.date, $0.offset) < ($1.element.date, $1.offset) }) {
             let (date, name, fields) = entry.element
+            usage.add(moment, until: date, slept: (fields["slept_s"] as? Double) ?? 0)
+            moment?.date = date
+            if name == "stop" {
+                moment = nil
+            } else if let phase = fields["phase"] as? String {
+                moment = .init(
+                    date: date, on: phase == "holding", closed: fields["lid"] as? String == "closed",
+                    battery: fields["power"] as? String == "battery")
+            }
             if name == "start" {
                 // A restart alone changes nothing the user can see.
                 let next = fields["version"] as? String
@@ -66,14 +105,18 @@ struct LogEvent: Equatable {
                 // Each service start announces its hold again.
                 guard awake != (kind == .on) else { continue }
                 awake = kind == .on
-                if kind == .off, let stop, date.timeIntervalSince(stop.date) < 60 { event = stop }
+                if kind == .off, let stop, date.timeIntervalSince(stop.date) < 60 {
+                    event = stop
+                    if case .paused(let reason) = stop.kind { usage.pauses[reason, default: 0] += 1 }
+                }
                 stop = nil
             default: break
             }
             if let last = events.last, last.title == event.title, date.timeIntervalSince(last.date) < 600 { continue }
             events.append(event)
         }
-        return ReadResult(events: events.suffix(limit).reversed(), complete: complete)
+        usage.add(moment, until: now)
+        return ReadResult(events: events.suffix(limit).reversed(), complete: complete, usage: usage)
     }
 
     private static func describe(_ event: String, _ o: [String: Any]) -> (Kind, String)? {
@@ -84,10 +127,10 @@ struct LogEvent: Equatable {
         case "sleep": return (.slept, tr("절전", "Went to sleep"))
         case "system_sleep": return (.woke, tr("깨어남", "Woke up"))
         case "thermal":
-            return message.hasPrefix("thermal stop cleared") ? nil : (.paused, SafetyStop.heat.title)
+            return message.hasPrefix("thermal stop cleared") ? nil : (.paused(.heat), SafetyStop.heat.title)
         case "battery_low":
-            return message.hasPrefix("battery is safe") ? nil : (.paused, SafetyStop.battery.title)
-        case "closed_limit": return (.paused, SafetyStop.time.title)
+            return message.hasPrefix("battery is safe") ? nil : (.paused(.battery), SafetyStop.battery.title)
+        case "closed_limit": return (.paused(.time), SafetyStop.time.title)
         case "conflict": return (.trouble, tr("다른 앱이 꺼서 다시 켜짐", "Turned on again after another app"))
         case "display_lost": return (.trouble, DaemonStatus.screenMayTurnOff)
         case "settings_invalid": return (.trouble, DaemonStatus.settingsUnreadable)

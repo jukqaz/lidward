@@ -442,15 +442,14 @@ pub fn uninstall(release: bool) -> i32 {
     0
 }
 
+/// For the daemon, once the app is gone: it runs, holds the lock and has let go.
+pub(crate) fn remove_service() -> io::Result<()> {
+    let _ = launchctl(&["bootout", &format!("system/{}", files::GUARD_LABEL)]);
+    remove_installation()
+}
+
 // Never recursively remove unrecognized files from a shared Mac.
 fn remove_installation() -> io::Result<()> {
-    let control = files::control_dir();
-    if fs::symlink_metadata(&control).is_ok_and(|m| m.is_dir()) {
-        // Older versions kept the choice in other files.
-        for name in ["conditions.json", "mode", "settings", "working.json"] {
-            files::remove_if_present(&control.join(name))?;
-        }
-    }
     for path in [
         files::owner_path(),
         files::plist_path(),
@@ -461,6 +460,14 @@ fn remove_installation() -> io::Result<()> {
         files::lock_path(),
     ] {
         files::remove_if_present(&path)?;
+    }
+    // Last, because a daemon whose app is gone reads here whether to try again.
+    let control = files::control_dir();
+    if fs::symlink_metadata(&control).is_ok_and(|m| m.is_dir()) {
+        // Older versions kept the choice in other files.
+        for name in ["conditions.json", "app", "mode", "settings", "working.json"] {
+            files::remove_if_present(&control.join(name))?;
+        }
     }
     for path in [control, files::support_dir(), files::run_dir()] {
         if let Err(e) = fs::remove_dir(&path) {

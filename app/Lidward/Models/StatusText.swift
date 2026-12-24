@@ -1,7 +1,7 @@
 import Foundation
 
 /// A safety stop. It has the same name in the panel, the notice and the log.
-enum SafetyStop {
+enum SafetyStop: CaseIterable {
     case heat, battery, time
 
     var title: String {
@@ -9,6 +9,15 @@ enum SafetyStop {
         case .heat: tr("발열로 중지됨", "Paused: Heat")
         case .battery: tr("배터리 부족으로 중지됨", "Paused: Low Battery")
         case .time: tr("시간 제한으로 중지됨", "Paused: Time Limit")
+        }
+    }
+
+    /// How often it happened, in a list.
+    func times(_ count: Int) -> String {
+        switch self {
+        case .heat: tr("발열 \(count)회", "Heat \(count)")
+        case .battery: tr("배터리 부족 \(count)회", "Low battery \(count)")
+        case .time: tr("시간 제한 \(count)회", "Time limit \(count)")
         }
     }
 }

@@ -185,6 +185,42 @@ let folded = LogEvent.read([line("sleep", 7), line("sleep", 6), line("system_sle
 check("going to sleep differs from waking", folded.events.map(\.title) == ["깨어남", "절전"])
 let tie = LogEvent.read([line("released", 2), line("holding", 2)].joined(separator: "\n"))
 check("keep original sequence for equal timestamps", tie.events.map(\.title) == ["켜짐", "꺼짐"])
+/// Minutes after 1 a.m., with the state the service writes on most lines.
+func moment(_ event: String, _ minute: Int, _ phase: String, _ power: String, _ lid: String, slept: Int = 0) -> String {
+    let time = String(format: "%02d:%02d", 1 + minute / 60, minute % 60)
+    return #"{"timestamp":"2026-12-01T\#(time):00.000Z","event":"\#(event)","message":"","phase":"\#(phase)","#
+        + #""power":"\#(power)","lid":"\#(lid)","slept_s":\#(slept)}"#
+}
+func usage(_ lines: [String], minute: Int) -> (closed: Int, battery: Int, pauses: [SafetyStop: Int]) {
+    let now = ISO8601DateFormatter().date(from: "2026-12-01T01:00:00Z") ?? .distantPast
+    let u = LogEvent.read(lines.joined(separator: "\n"), now: now.addingTimeInterval(Double(minute * 60))).usage
+    return (Int(u.closed / 60), Int(u.battery / 60), u.pauses)
+}
+let day = [
+    moment("holding", 0, "holding", "AC", "open"), moment("changed", 5, "holding", "AC", "closed"),
+    moment("snapshot", 15, "holding", "AC", "closed"), moment("changed", 25, "holding", "battery", "closed"),
+    moment("thermal", 30, "thermal", "battery", "closed"), moment("released", 30, "thermal", "battery", "closed"),
+    moment("snapshot", 45, "thermal", "battery", "closed"),
+]
+check("the week adds up", usage(day, minute: 60) == (25, 5, [.heat: 1]))
+check(
+    "it counts up to now, but not hours without a line",
+    usage(Array(day.prefix(4)), minute: 35) == (30, 10, [:])
+        && usage(Array(day.prefix(4)), minute: 600) == (40, 20, [:]))
+check(
+    "neither sleep nor a stopped service counts",
+    usage(
+        [
+            moment("holding", 0, "holding", "AC", "closed"),
+            moment("system_sleep", 15, "holding", "AC", "closed", slept: 600), line("stop", 0),
+        ].map { $0.replacingOccurrences(of: "01:00:00.100", with: "01:20:00.000") }, minute: 90) == (10, 0, [:]))
+check(
+    "a stop that changed nothing isn’t counted",
+    usage([line("battery_low", 1), line("closed_limit", 2)], minute: 5).pauses.isEmpty)
+let week = (0..<3_000).map { moment("snapshot", $0 % 1_200, "holding", "AC", "closed") }.joined(separator: "\n")
+let reading = Date()
+_ = LogEvent.read(week)
+check("a week of the log reads in a moment", Date().timeIntervalSince(reading) < 1)
 func started(_ version: String, _ second: Int) -> String {
     line("start", second).replacingOccurrences(of: #""event""#, with: #""version":"\#(version)","event""#)
 }

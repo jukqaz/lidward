@@ -81,6 +81,30 @@ impl Debounce {
     }
 }
 
+/// An update or a move to another folder takes far less.
+const GONE_MS: u64 = 10 * 60_000;
+/// Nobody depends on a closed Mac any more, and the screen had time to lock.
+const OPEN_MS: u64 = 60_000;
+
+/// Whether the app went to the Trash and its service has to go, too.
+#[derive(Default)]
+pub struct Abandoned {
+    gone: Option<u64>,
+    open: Option<u64>,
+}
+
+impl Abandoned {
+    /// A dry run doesn't wait for the app to come back.
+    pub fn update(&mut self, gone: bool, lid: Option<bool>, now: u64, dry: bool) -> bool {
+        let lasts = |since: &mut Option<u64>, so: bool, need: u64| {
+            *since = so.then(|| since.unwrap_or(now));
+            since.is_some_and(|t| now.saturating_sub(t) >= need)
+        };
+        let gone = lasts(&mut self.gone, gone, if dry { 0 } else { GONE_MS });
+        lasts(&mut self.open, lid == Some(false), OPEN_MS) && gone
+    }
+}
+
 /// A temperature nobody could read again counts for this long.
 pub const CELSIUS_MS: u64 = 5 * 60_000;
 
@@ -273,6 +297,30 @@ mod tests {
     use crate::state::{self, Action, Battery, Inputs, Phase};
 
     const FLOOR: u8 = state::BATTERY_FLOOR;
+
+    #[test]
+    fn only_an_app_gone_for_minutes_and_an_open_lid_end_the_service() {
+        let mut a = Abandoned::default();
+        let open = Some(false);
+        assert!(!a.update(true, open, 0, false));
+        assert!(!a.update(true, open, GONE_MS - 1, false));
+        // An update puts it back in between.
+        assert!(!a.update(false, open, GONE_MS, false));
+        assert!(!a.update(true, open, GONE_MS + 1, false));
+        assert!(!a.update(true, open, 2 * GONE_MS, false));
+        assert!(a.update(true, open, 2 * GONE_MS + 1, false));
+        // Someone may be connected to a closed Mac, and a lid that just
+        // opened still has to lock the screen.
+        let later = 9 * GONE_MS;
+        assert!(!a.update(true, Some(true), later, false));
+        assert!(!a.update(true, None, later, false));
+        assert!(!a.update(true, open, later, false));
+        assert!(!a.update(true, open, later + OPEN_MS - 1, false));
+        assert!(a.update(true, open, later + OPEN_MS, false));
+        let mut dry = Abandoned::default();
+        assert!(!dry.update(true, open, 5, true));
+        assert!(dry.update(true, open, 5 + OPEN_MS, true));
+    }
 
     #[derive(Default)]
     struct Hot(Debounce, Conditions);

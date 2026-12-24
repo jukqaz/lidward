@@ -61,6 +61,7 @@ CASES = {
     "알림": ([], [line(9, "notice", "paused", **APP)], [line(9, "notice", "paused: not allowed", "WARN", **APP)]),
     "앱 업데이트": ([line(9, "update", "installing 0.10.1", **APP)],
                [line(30, "app_quit", **APP), line(31, "app_start", version="0.10.1", **APP)], LATER),
+    "앱을 버리면 서비스도 제거": ([line(9, "abandoned", **OPEN)], [line(11, "removed", **OPEN)], LATER),
     "서비스와 앱 실행": ([], [line(9, "app_quit", **APP), line(20, "app_start", version="0.10.0", **APP)],
                   [line(20, "app_start", version="0.10.0", **APP)]),
 }
