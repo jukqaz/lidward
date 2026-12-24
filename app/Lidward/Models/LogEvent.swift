@@ -45,9 +45,9 @@ struct LogEvent: Equatable {
 
     static func read(_ output: String, commandOK: Bool = true, now: Date = Date()) -> ReadResult {
         var complete = commandOK
-        let seconds = ISO8601DateFormatter()
-        let iso = ISO8601DateFormatter()
-        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        // ISO8601DateFormatter takes 50 times as long.
+        let iso = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+        let seconds = Date.ISO8601FormatStyle()
         var entries: [(date: Date, name: String, fields: [String: Any])] = []
         for line in output.split(separator: "\n") {
             guard let o = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
@@ -58,9 +58,7 @@ struct LogEvent: Equatable {
             }
             // The app notes what it did for the service's events.
             guard o["by"] == nil else { continue }
-            // Reading a date is slow.
-            guard ["start", "stop"].contains(name) || o["phase"] is String || describe(name, o) != nil else { continue }
-            guard let date = iso.date(from: ts) ?? seconds.date(from: ts) else {
+            guard let date = (try? iso.parse(ts)) ?? (try? seconds.parse(ts)) else {
                 complete = false
                 continue
             }
