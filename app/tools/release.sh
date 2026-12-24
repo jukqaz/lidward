@@ -37,6 +37,10 @@ github() {
 sha=$(git rev-parse HEAD)
 [ -z "$(git status --porcelain)" ] && [ "$(github api "repos/$repo/branches/main" --jq .commit.sha)" = "$sha" ] ||
   { echo "Publish a clean checkout of the current main commit." >&2; exit 1; }
+[ "$(cat "$source_dir/commit")" = "$sha" ] ||
+  { echo "The archive is from another commit. Raise the version and package again." >&2; exit 1; }
+public=$(github api "repos/$repo/git/matching-refs/tags/$tag" --jq ".[] | select(.ref == \"refs/tags/$tag\") | .ref")
+[ -z "$public" ] || { echo "$tag is already public. Run only: sh app/tools/release.sh check" >&2; exit 1; }
 finish() { github run watch "$1" --repo "$repo" --compact --exit-status --interval 10; }
 ci=$(github api "repos/$repo/actions/workflows/ci.yml/runs?head_sha=$sha&branch=main&per_page=1" --jq '.workflow_runs[0].id // empty')
 [ -n "$ci" ] && finish "$ci" || { echo "CI on this main commit has not passed." >&2; exit 1; }
@@ -57,7 +61,7 @@ run=$(github workflow run publish.yml --repo "$repo" --ref main -f draft="$draft
   -f archive="$(digest "$work/$archive")" -f signature="$(digest "$work/$archive.sig")")
 finish "${run##*/}"
 [ "$(github api "repos/$repo/git/ref/tags/$tag" --jq .object.sha)" = "$sha" ] ||
-  { echo "$tag is not this commit." >&2; exit 1; }
+  { echo "$tag is not this commit, or GitHub did not answer." >&2; exit 1; }
 # GitHub can name the previous release for about a minute.
 for wait in 0 30 30 30; do
   sleep "$wait"

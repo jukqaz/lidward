@@ -40,6 +40,6 @@ sh app/tests/run.sh --panel <폴더> pictures
 커밋에는 GitHub의 비공개 이메일(`…@users.noreply.github.com`)을 쓴다. 웹이나 `gh`로 병합하면 계정의 기본 이메일이 커밋에 남을 수 있으니 병합 전에 작성자 이메일을 확인한다.
 
 1. 서명용 Mac에서만 첫 빌드 전에 `sh app/tools/update-sign.sh init`으로 키를 준비한다. 개인 키는 옮기지 않는다. 서비스 코드·의존성이 바뀌면 `minimumServiceVersion`과 앱 테스트를 검토한다.
-2. `Cargo.toml`과 `Cargo.lock`의 버전을 `X.Y.Z`로 함께 올린다. 병합한 깨끗한 `main`에서 `sh app/build.sh && sh app/tools/update-sign.sh package && sh app/tools/release.sh verify`로 ZIP과 `.sig`를 만들고 검증한다.
-3. 게시 승인 후 `sh app/tools/release.sh publish /path/to/notes.md`를 실행한다. `main`의 전체 CI를 기다린 뒤 [게시 작업](.github/workflows/publish.yml)을 요청하고, 태그의 커밋과 공개된 파일까지 확인한다. GitHub가 `vX.Y.Z` 태그를 만들므로 미리 푸시하지 않는다. 게시된 뒤 확인만 실패하면 `sh app/tools/release.sh check`만 다시 실행한다. 이미 배포한 버전의 수정은 새 버전으로 낸다.
+2. `Cargo.toml`과 `Cargo.lock`의 버전을 `X.Y.Z`로 함께 올린다. 병합한 깨끗한 `main`에서 `sh app/build.sh && sh app/tools/update-sign.sh package && sh app/tools/release.sh verify`로 ZIP과 `.sig`를 만들고 검증한다. 그 뒤 CI가 실패해 코드를 고치면 버전도 올린다.
+3. 게시 승인 후 `sh app/tools/release.sh publish /path/to/notes.md`를 실행한다. `main`의 전체 CI를 기다린 뒤 [게시 작업](.github/workflows/publish.yml)을 요청하고, 태그의 커밋과 공개된 파일까지 확인한다. GitHub가 `vX.Y.Z` 태그를 만들므로 미리 푸시하지 않는다. 게시된 뒤 연결이 끊기거나 확인만 실패하면 `sh app/tools/release.sh check`만 다시 실행한다. 이미 배포한 버전의 수정은 새 버전으로 낸다.
 4. [교체와 복구 조건](docs/DESIGN.md#업데이트-복구)은 [B6 및 B10~B12](docs/FIELD-TESTS.ko.md#별도-시험-환경)로 확인한다. 파일 검증과 실행 중인 버전을 구분한다.

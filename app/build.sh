@@ -38,7 +38,8 @@ cp "$here/Lidward/Resources/AppIcon.icns" "$here/Lidward/Resources/Assets.car" "
 cp "$here/../target/release/lidward" "$out/Contents/MacOS/lidward-cli"
 codesign --force --sign - --identifier io.github.jukqaz.lidward "$out/Contents/MacOS/lidward-cli"
 
-# The licences of the crates inside the CLI ask for their notices.
+# The licences of what is linked into the CLI ask for their notices.
+cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" "$out/Contents/Resources/Licenses-Rust.html"
 cargo tree --locked --manifest-path "$here/../Cargo.toml" -e normal,no-proc-macro --target aarch64-apple-darwin \
   --prefix none --no-dedupe --format '{p}' | sort -u | while read -r crate number _; do
   [ "$crate" != lidward ] || continue
