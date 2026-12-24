@@ -31,13 +31,13 @@ enum MenuBarIcon {
         }
         let bounds = text.size()
         let width = (timeStart + bounds.width).rounded(.up)
-        let image = NSImage(size: NSSize(width: width, height: size.height), flipped: false) { _ in
+        let timed = NSImage(size: NSSize(width: width, height: size.height), flipped: false) { _ in
             image(g).draw(in: NSRect(origin: .zero, size: size))
             text.draw(at: NSPoint(x: timeStart, y: (size.height - bounds.height) / 2))
             return true
         }
-        image.isTemplate = true
-        return image
+        timed.isTemplate = true
+        return timed
     }
 
     /// Every change redraws the menu bar on each screen, so only what differs
