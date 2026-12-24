@@ -60,10 +60,7 @@ check(!swapAllowed(onAC, running: false) && !swapAllowed(onAC, ok: false), "offl
 check(!swapAllowed("null") && !swapAllowed("{}") && !swapAllowed("false"), "missing live readings")
 check(!swapAllowed(onAC.replacingOccurrences(of: "false", with: "0")), "reject invalid live booleans")
 check(!swapAllowed(onAC.replacingOccurrences(of: "AC", with: "unknown")), "power source not known")
-var late = status(onAC)
-late.timedOut = true
-check(!Update.liveAllowsReplacement(late), "ignore late output from a timed-out status check")
-for tag in ["-f", "v1.0", "v1.2.3-beta.1", "v3.0.0+local", "01.2.0", "v1..2", ".1.2.3", "1.-1.1"] {
+for tag in ["-f", "v1.0", "v1.2.3-beta.1", "v3.0.0+local", "01.2.0", "v1..2", ".1.2.3", "1.-1.1", "+1.0.0", "vv1.0.0"] {
     rejects("invalid release tag \(tag)") { _ = try release(tag).available(after: "0.4.0") }
 }
 for r in [

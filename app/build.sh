@@ -19,8 +19,7 @@ mkdir -p "$out/Contents/MacOS" "$out/Contents/Resources"
 ) &
 service=$!
 trap 'wait "$service" || :' EXIT
-# Unsafe code must be marked; only Services/Brightness.swift and FileSwap.swift
-# have any (see tests/run.sh).
+# Unsafe code must be marked (see tests/run.sh).
 swiftc -Osize -wmo -swift-version 5 -parse-as-library \
   -strict-memory-safety -Werror StrictMemorySafety \
   -target arm64-apple-macos26.0 \
@@ -62,7 +61,7 @@ EOF
 
 # Only the public update key enters the sealed bundle. A build without it
 # cannot replace the installed app.
-keyfile=${LIDWARD_UPDATE_PUBLIC_KEY_FILE:-"$HOME/Library/Application Support/Lidward/UpdateKey.pub"}
+keyfile="$HOME/Library/Application Support/Lidward/UpdateKey.pub"
 if [ -f "$keyfile" ]; then
   key=$(cat "$keyfile")
   printf '%s\n' "$key" | grep -Eq '^[A-Za-z0-9+/]{43}=$' || { echo "Invalid update key" >&2; exit 1; }

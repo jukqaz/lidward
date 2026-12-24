@@ -47,7 +47,6 @@ struct LogEvent: Equatable {
         var complete = commandOK
         // ISO8601DateFormatter takes 50 times as long.
         let iso = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
-        let seconds = Date.ISO8601FormatStyle()
         var entries: [(date: Date, name: String, fields: [String: Any])] = []
         for line in output.split(separator: "\n") {
             guard let o = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
@@ -58,7 +57,7 @@ struct LogEvent: Equatable {
             }
             // The app notes what it did for the service's events.
             guard o["by"] == nil else { continue }
-            guard let date = (try? iso.parse(ts)) ?? (try? seconds.parse(ts)) else {
+            guard let date = try? iso.parse(ts) else {
                 complete = false
                 continue
             }

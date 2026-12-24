@@ -43,7 +43,7 @@ final class SettingsWindow: NSWindow, NSWindowDelegate {
         window.titlebarAppearsTransparent = true
     }
 
-    func present(_ pane: SettingsPane? = nil) {
+    func present(_ pane: SettingsPane?) {
         pane.flatMap(SettingsPane.allCases.firstIndex).map { tabs.selectedTabViewItemIndex = $0 }
         // First, so that it opens with the latest state.
         onPaneChange?(tabs.pane)

@@ -16,7 +16,7 @@ if [ "${1-}" = --panel ]; then
   shift
   sources=$(ls Lidward/*/*.swift | grep -v '^Lidward/App/')
   flags="-swift-version 5 -parse-as-library -target arm64-apple-macos26.0"
-  swiftc $flags -typecheck $sources tools/make-icon.swift &
+  swiftc $flags -typecheck Lidward/Support/Palette.swift tools/make-icon.swift &
   pids=$!
   swiftc -j 8 $flags $sources tests/panel/*.swift -o "$out/panel"
   for part in looks panel general awake safety window ${1:+pictures}; do
@@ -38,7 +38,7 @@ if [ -n "$outside" ]; then
   exit 1
 fi
 echo "PASS  unsafe code only in Brightness.swift and FileSwap.swift"
-status="Lidward/Models/DaemonStatus.swift Lidward/Models/Reading.swift Lidward/Models/StatusText.swift Lidward/Models/Choice.swift Lidward/Models/Options.swift"
+status="Lidward/Models/DaemonStatus.swift Lidward/Models/Reading.swift Lidward/Models/StatusText.swift Lidward/Models/Choice.swift Lidward/Models/Options.swift Lidward/Support/Icon.swift"
 # The builds don't depend on each other.
 pids=
 build() {

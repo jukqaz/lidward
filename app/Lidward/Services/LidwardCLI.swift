@@ -32,7 +32,6 @@ enum LidwardCLI {
         var output: String
         /// The user pressed Cancel in the macOS password dialog.
         var cancelled = false
-        var timedOut = false
     }
 
     /// The last week, about a thousand lines.
@@ -87,13 +86,10 @@ enum LidwardCLI {
     /// running after `timeout` is stopped, so a stuck CLI can't hold the
     /// serial queue (and every control) forever. `nil` waits for good: the
     /// install waits on the macOS password dialog.
-    static func exec(
-        _ tool: String, _ args: [String], timeout: TimeInterval? = 30, environment: [String: String]? = nil
-    ) -> Result {
+    static func exec(_ tool: String, _ args: [String], timeout: TimeInterval? = 30) -> Result {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: tool)
         p.arguments = args
-        if let environment { p.environment = environment }
         let out = Pipe()
         p.standardOutput = out
         p.standardError = out
@@ -129,7 +125,7 @@ enum LidwardCLI {
                     kill(p.processIdentifier, SIGKILL)
                 }
             }
-            return Result(ok: false, output: "no answer within \(t) s", timedOut: true)
+            return Result(ok: false, output: "no answer within \(t) s")
         }
         guard let text = String(data: data, encoding: .utf8) else {
             return Result(ok: false, output: String(decoding: data, as: UTF8.self))

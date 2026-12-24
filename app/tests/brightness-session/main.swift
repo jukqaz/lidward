@@ -765,14 +765,14 @@ test("duplicate notifications cannot turn a single missing report into a restore
     r.tick(10)
     return r.panel.writes == [0, 0.64] && !r.session.ownsPanel
 }
-test("a steady dark tick shares exactly one current reading with the menu") { r in
+test("a steady dark tick reads the panel once") { r in
     r.close()
     let reads = r.panel.reads
-    let sample = r.session.tick(status: r.status, idleMinutes: 5, now: r.epoch.advanced(by: .seconds(7))) { 0 }
-    guard sample == 0 && r.panel.reads == reads + 1 else { return false }
+    r.tick(7)
+    guard r.panel.reads == reads + 1 else { return false }
     r.panel.value = 0.4
-    let changed = r.session.tick(status: r.status, idleMinutes: 5, now: r.epoch.advanced(by: .seconds(8))) { 0 }
-    return changed == nil && r.panel.value == 0
+    r.tick(8, idle: 0)
+    return r.panel.value == 0
 }
 test("no new dim without a confirmed hold") { r in
     r.status.sleepDisabled = false

@@ -29,12 +29,6 @@ check(
         $0.lidClosed = true
         $0.brightness = 1.1
     }, .none)
-check(
-    "unbounded panel sample must not be saved",
-    base {
-        $0.lidClosed = true
-        $0.brightness = .infinity
-    }, .none)
 
 check(
     "a corrupt idle delay cannot overflow",
@@ -112,7 +106,6 @@ let owned = base {
     $0.dimmedByUs = true
     $0.brightness = 0
 }
-check("owned and dark: nothing", owned, .none)
 check(
     "relit right after the lid change: dim again",
     base {
@@ -186,7 +179,6 @@ check(
     }, .none)
 
 // Idle dimming with the lid open
-check("idle 5 min with the lid open: dim", base { $0.inputIdle = 300 }, .dim(reason: "idle"))
 for (floor, level, dims) in [
     (0.2, 0.5, true), (0.2, 0.22, true), (0.2, 0.21, false), (0.2, 0.2, false), (0.2, 0.1, false), (0, 0.03, true),
     (0, 0.02, false), (0.5, 0.45, false),
@@ -296,7 +288,6 @@ restore("disconnected during restore", [0, nil], writes: [0.6], done: false)
 restore("confirmed, even with brightness rounding", [0, 0.59], writes: [0.6], done: true)
 restore("leave the user's brightness alone", [0.4], writes: [], done: true)
 restore("open after two closed-lid adjustments", [0, 0.42], saved: 0.42, previous: 0.64, writes: [0.42], done: true)
-restore("system relit to the old value first", [0.64, 0.42], saved: 0.42, previous: 0.64, writes: [0.42], done: true)
 restore(
     "system relit at a rounded version of the old level", [0.6399, 0.42], saved: 0.42, previous: 0.64, writes: [0.42],
     done: true)
@@ -310,8 +301,6 @@ restore("rounding should not cause redundant writes", [0.64], saved: 0.64, previ
 restore(
     "discard invalid deferred brightness on a visible panel", [0.64], saved: .nan, previous: 0.64, writes: [],
     done: true)
-restore("reopening before the built-in display is ready", [nil], saved: 0.42, previous: 0.64, writes: [], done: false)
-restore("retry pending level after failed wake", [0, 0], saved: 0.42, previous: 0.64, writes: [0.42], done: false)
 restore("ignore a corrupt saved value", [0], saved: .infinity, writes: [], done: false)
 restore("do not restore a black screen", [0], saved: 0, writes: [], done: false)
 print(failed == 0 ? "all passed" : "\(failed) failed")

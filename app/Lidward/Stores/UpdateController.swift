@@ -97,7 +97,7 @@ final class UpdateController {
         if let reason = waitReason?(true) { showAvailable(release, reason: reason) } else { install(release) }
     }
 
-    private func showAvailable(_ release: AppUpdate.Release, reason: String? = nil) {
+    private func showAvailable(_ release: AppUpdate.Release, reason: String?) {
         if retryAfterRollback {
             message = reason ?? AppUpdate.Failure.launch.message
             return

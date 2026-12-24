@@ -103,7 +103,6 @@ enum Main {
     static func main() {
         let app = NSApplication.shared
         if previous == nil && anotherInstanceIsRunning() { return }
-        app.setActivationPolicy(.accessory)
         let delegate = AppDelegate()
         app.delegate = delegate
         withExtendedLifetime(delegate) { app.run() }

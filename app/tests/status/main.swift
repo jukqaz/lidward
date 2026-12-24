@@ -10,7 +10,7 @@ func check(_ name: String, _ ok: Bool) {
 let ready = DaemonStatus(
     fresh: true, installed: true, phase: "holding", sleepDisabled: true, owned: true, power: "AC", battery: 80,
     lidClosed: false, displayHeld: true, displayRequested: true, version: DaemonStatus.minimumServiceVersion,
-    thermalPressure: 0, reason: "ac", choice: Choice(onPower: true))
+    thermalPressure: 0, choice: Choice(onPower: true))
 
 func status(_ change: (inout DaemonStatus) -> Void) -> DaemonStatus {
     var copy = ready
@@ -47,9 +47,6 @@ for version in [nil, "", "broken", "1.2", "0.01.2", "0.5.1\n"] {
         "unreadable service version has a warning without a privileged action: \(String(describing: version))",
         invalid.serviceVersionUnknown && invalid.title == "상태를 알 수 없음" && !invalid.canChoose
             && invalid.serviceAction == nil && invalid.updateWaitReason != nil)
-}
-for invalid in ["", "1.1", "-1.0.0", "+1.0.0", "v0.4.0", "01.0.0", "0..4.6", "1.1.1.dev"] {
-    check("strict release version \(invalid)", LidwardVersion.isOlder(invalid, than: "2.0.0") == nil)
 }
 let pending = status {
     $0.sleepDisabled = false
@@ -291,7 +288,6 @@ report["version"] = "0.5-invalid"
 check("a malformed version is unknown", try loadReport().serviceVersionUnknown)
 report["version"] = current
 report["clamshell_sleeps"] = false
-report["reason"] = "timer"
 report["grace_remaining_s"] = 12
 report["power_muted"] = true
 report["closed_min"] = 30
@@ -315,7 +311,7 @@ let everything = Choice(
 check("read every option", chosen.choice == everything)
 check(
     "read the state behind it",
-    chosen.reason == "timer" && chosen.graceSeconds == 12 && chosen.powerMuted
+    chosen.graceSeconds == 12 && chosen.powerMuted
         && chosen.closedMinutes == 30 && chosen.clamshellSleeps == false)
 report["readings"] = "?"
 report["grace_remaining_s"] = NSNull()

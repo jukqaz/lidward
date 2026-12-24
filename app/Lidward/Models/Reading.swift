@@ -1,6 +1,6 @@
 /// Something measured, with the same symbol and words wherever it is shown.
 struct Reading: Equatable {
-    let symbol: String
+    let symbol: Icon
     let title: String
     /// For the panel, where the symbol stands for the title.
     let short: String
@@ -29,9 +29,8 @@ extension DaemonStatus {
             } else {
                 charging ? tr("충전 중", "charging") : tr("전원 연결됨", "plugged in")
             }
-        let steps = [0, 25, 50, 75, 100].last { battery >= $0 } ?? 0
         return Reading(
-            symbol: charging ? "battery.100percent.bolt" : "battery.\(steps)percent",
+            symbol: power == "AC" ? .powered : .battery(battery),
             title: tr("배터리", "Battery"),
             short: power == "battery"
                 ? [level, minutes.map(Self.duration)].compactMap { $0 }.joined(separator: " · ") : level,
@@ -45,7 +44,7 @@ extension DaemonStatus {
         guard let short = degrees ?? (overheated ? tr("과열", "Too Hot") : nil) else { return nil }
         let warning = overheated ? tr("macOS 과열 경고", "macOS heat warning") : nil
         return Reading(
-            symbol: overheated ? "thermometer.high" : "thermometer.medium",
+            symbol: .temperature,
             title: tr("배터리 온도", "Battery temperature"), short: short,
             full: [degrees, warning].compactMap { $0 }.joined(separator: " · "), alert: overheated || phase == "thermal"
         )
@@ -54,6 +53,6 @@ extension DaemonStatus {
     private var lid: Reading? {
         guard let lidClosed else { return nil }
         let word = lidClosed ? tr("닫힘", "Closed") : tr("열림", "Open")
-        return Reading(symbol: "macbook", title: tr("덮개", "Lid"), short: word, full: word)
+        return Reading(symbol: lidClosed ? .closed : .open, title: tr("덮개", "Lid"), short: word, full: word)
     }
 }

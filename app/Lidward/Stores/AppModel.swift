@@ -45,8 +45,7 @@ final class AppModel {
 
     // MARK: Lifecycle
 
-    func start(inheriting saved: BrightnessSession.Saved? = nil) {
-        guard !live else { return }
+    func start(inheriting saved: BrightnessSession.Saved?) {
         live = true
         monitor.changed = { [weak self] in self?.statusChanged() }
         monitor.watch()
