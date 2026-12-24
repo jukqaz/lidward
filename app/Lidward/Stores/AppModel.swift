@@ -80,7 +80,7 @@ final class AppModel {
         NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            if self?.settingsPane != nil { self?.readScreenLock() }
+            if self?.settingsPane != nil { self?.readPermissions() }
         }
         clock.tolerance = 0.1
         RunLoop.main.add(clock, forMode: .common)
@@ -162,12 +162,14 @@ final class AppModel {
             activityDue = settingsPane == .status ? .now : nil
             guard settingsPane != nil, oldValue == nil else { return }
             refresh()
-            Notifier.allowed { [weak self] in self?.setNoticesAllowed($0) }
-            readScreenLock()
+            readPermissions()
         }
     }
 
-    private func readScreenLock() {
+    /// What the user can change in System Settings.
+    private func readPermissions() {
+        loginEnabled = SMAppService.mainApp.status == .enabled
+        Notifier.allowed { [weak self] in self?.setNoticesAllowed($0) }
         cli.async {
             let answer = ScreenLock.read()
             DispatchQueue.main.async {
@@ -224,7 +226,7 @@ final class AppModel {
         case .choose(let choice): choose(choice)
         case .set(let options): apply(options)
         case .open(let pane): pane.open()
-        case .login: toggleLogin()
+        case .login(let on): setLogin(on)
         case .update: updates.action()
         case .service: installService()
         case .quit: quit()
@@ -356,12 +358,12 @@ final class AppModel {
 
     // MARK: Permissions
 
-    private func toggleLogin() {
+    private func setLogin(_ on: Bool) {
         let item = SMAppService.mainApp
         do {
-            if item.status == .enabled {
-                try item.unregister()
-            } else {
+            if !on {
+                if item.status == .enabled { try item.unregister() }
+            } else if item.status != .enabled {
                 if item.status != .requiresApproval { try item.register() }
                 if item.status == .requiresApproval {
                     Dialogs.allowInSettings(

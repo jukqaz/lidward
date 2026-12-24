@@ -99,12 +99,22 @@ final class PanelWindow: NSPanel {
         DispatchQueue.main.async { [weak self] in
             if self?.isVisible == true { button.highlight(true) }
         }
+        watchClicks()
+    }
+
+    func watchClicks() {
         let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         if let outside = NSEvent.addGlobalMonitorForEvents(
             matching: clicks, handler: { [weak self] _ in self?.dismiss() })
         {
             monitors.append(outside)
         }
+        // That one hears nothing of clicks in Lidward's own windows.
+        let settings = NSEvent.addLocalMonitorForEvents(matching: clicks) { [weak self] click in
+            if click.window is SettingsWindow { self?.dismiss() }
+            return click
+        }
+        if let settings { monitors.append(settings) }
     }
 
     /// Keep the top edge under the icon when the content changes height.

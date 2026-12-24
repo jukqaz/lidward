@@ -388,7 +388,7 @@ enum PanelTests {
         // Every control from top to bottom; a menu gives its first other value.
         let update: [MenuCommand] = [.update, set { $0.updates = .never }]
         let rest: [MenuCommand] = [
-            .login, set { $0.countdown = false }, set { $0.alerts.paused = false }, set { $0.alerts.ending = 0 },
+            .login(false), set { $0.countdown = false }, set { $0.alerts.paused = false }, set { $0.alerts.ending = 0 },
             set { $0.alerts.heat = 0 },
         ]
         expect("general", .general, update + rest + [.quit])
@@ -397,6 +397,7 @@ enum PanelTests {
         expect("notices off", .general, update + rest + [.open(.notices), .quit]) {
             $0.noticesAllowed = false
         }
+        expect("not at login", .general, update + [.login(true)] + rest.dropFirst() + [.quit]) { $0.login = false }
         expect("busy", .general, []) { $0.busy = true }
 
         let first = [chose { $0.onPower = false }, chose { $0.powerWait = 0 }, set { $0.ending = .screen }]
@@ -493,12 +494,30 @@ enum PanelTests {
             grows && LogEvent.read(line).events.map(\.title) == ["깨어남"],
             "빈 목록과 채운 목록 구분 · 가장 길 때 \(Int(heights[2]))pt · 원문 숨김")
 
+        let afternoon = Calendar.current.date(bySettingHour: 13, minute: 45, second: 0, of: .now) ?? .now
+        let clocks = inBoth {
+            let (twelve, day) = (
+                SettingsView.when(afternoon, hours: .oneToTwelve),
+                SettingsView.when(afternoon, hours: .zeroToTwentyThree)
+            )
+            return twelve.contains(tr("오후 1:45", "1:45")) && day.contains("13:45") && day.hasPrefix(tr("오늘", "Today"))
+        }
+        check("clock", clocks, "최근 기록의 시각이 Mac의 12·24시간제를 따름")
+
         let tall = SettingsPane.allCases.filter { pane in
             let stand = Stand { SettingsView(pane: pane, model: $0) }
             defer { stand.close() }
             return !inBoth { stand.show(sample).height < 700 }
         }
         check("height", tall.isEmpty, tall.isEmpty ? "모든 탭이 가장 작은 내장 화면에 들어감" : "\(tall)")
+
+        // The note about 0 % is the only difference: idle dimming is off in both.
+        let awake = Stand { SettingsView(pane: .awake, model: $0) }
+        let notes = [true, false].map { can in
+            awake.show(Samples.snapshot { ($0.options.idleMinutes, $0.brightnessAvailable) = (0, can) }).height
+        }
+        awake.close()
+        check("brightness note", notes[1] < notes[0], "밝기를 바꿀 수 없는 화면에 0%를 약속하지 않음")
 
         let model = AppState()
         let window = SettingsWindow(model: model)
@@ -520,6 +539,24 @@ enum PanelTests {
             keys && titled && toolbar >= SettingsPane.allCases.count && window.toolbarStyle == .preference
                 && !window.styleMask.contains(.resizable) && !window.styleMask.contains(.miniaturizable),
             "설정 탭 \(SettingsPane.allCases.count)개 · 표준 설정 창 · 한글 자판에서도 ⌘Q")
+
+        // Neither is seen: the panel is off the screen, the window transparent.
+        let panel = PanelWindow(model: model)
+        panel.setFrameOrigin(NSPoint(x: -4000, y: -4000))
+        window.alphaValue = 0
+        let other = Stand { PanelView(model: $0) }
+        for shown in [panel, window] { shown.orderFrontRegardless() }
+        panel.watchClicks()
+        let open = [other.window, window].map { clicked in
+            NSEvent.mouseEvent(
+                with: .leftMouseDown, location: NSPoint(x: 4, y: 4), modifierFlags: [], timestamp: 0,
+                windowNumber: clicked.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+            ).map(NSApp.sendEvent)
+            return panel.isVisible
+        }
+        for shown in [panel, window] { shown.orderOut(nil) }
+        other.close()
+        check("click outside", open == [true, false], "설정 창을 누르면 패널이 닫힘 · 확인 창 같은 다른 창에는 열려 있음")
     }
 
     // MARK: Dialogs

@@ -129,7 +129,7 @@ extension DaemonStatus {
 
     /// One line on what changes the state in the title, or what to do.
     var summary: String {
-        guard running, !needsServiceUpdate else { return tr("관리자 암호 한 번 입력", "Needs your password once") }
+        guard running, !needsServiceUpdate else { return tr("관리자 암호 한 번 입력", "Needs an admin password once") }
         if settingsError != nil { return tr("아래에서 다시 고르세요", "Choose again below") }
         if let issue {
             return issue == Self.notOn || issue == Self.notOff

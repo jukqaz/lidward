@@ -4,6 +4,17 @@ import UserNotifications
 /// Shows the notices. The user may only see them later, when they open the lid.
 enum Notifier {
     private static var center: UNUserNotificationCenter { .current() }
+    private static let front = Front()
+
+    /// Without this, macOS shows nothing while a Lidward window is in front.
+    private final class Front: NSObject, UNUserNotificationCenterDelegate {
+        func userNotificationCenter(
+            _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+            withCompletionHandler show: @escaping (UNNotificationPresentationOptions) -> Void
+        ) { show([.banner, .list]) }
+    }
+
+    static func start() { center.delegate = front }
 
     /// macOS asks the user once and remembers the answer.
     static func request(_ done: @escaping @MainActor (Bool) -> Void) {

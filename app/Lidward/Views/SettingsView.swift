@@ -125,7 +125,7 @@ struct SettingsView: View {
         Section {
             toggle(
                 tr("로그인 시 실행", "Open at login"),
-                Binding(get: { state.login }, set: { _ in model.perform(.login) }))
+                Binding(get: { state.login }, set: { model.perform(.login($0)) }))
             toggle(
                 tr("메뉴 막대에 켜 둘 시간 표시", "Show how long in the menu bar"), option(\.countdown),
                 note: tr("남은 시간, 무제한은 ∞, 전원 연결 동안은 플러그", "The time left, ∞ for no limit, a plug while plugged in"))
@@ -214,7 +214,7 @@ struct SettingsView: View {
         Section {
             menu(
                 tr("덮개를 닫으면", "When the lid closes"), chosen(\.lid), LidAction.allCases,
-                note: state.status.choice.awakeClosed
+                note: state.status.choice.awakeClosed && state.brightnessAvailable
                     ? tr("켜 두는 동안 화면 밝기는 0%입니다.", "Keeps the screen at 0% brightness.") : nil, \.title
             )
             .disabled(!state.canChoose)
@@ -400,10 +400,12 @@ struct SettingsView: View {
         }
     }
 
-    /// “오늘 오후 1:45”.
-    static func when(_ date: Date) -> String {
+    /// “오늘 오후 1:45”, or “오늘 13:45” on a Mac with a 24-hour clock.
+    static func when(_ date: Date, hours: Locale.HourCycle = Locale.current.hourCycle) -> String {
+        var parts = Locale.Components(identifier: Language.korean ? "ko_KR" : "en_US")
+        parts.hourCycle = hours
         let f = DateFormatter()
-        f.locale = Locale(identifier: Language.korean ? "ko_KR" : "en_US")
+        f.locale = Locale(components: parts)
         f.dateStyle = .medium
         f.timeStyle = .short
         f.doesRelativeDateFormatting = true
