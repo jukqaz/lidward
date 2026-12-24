@@ -50,7 +50,7 @@ enum Cmd {
         /// Only lines newer than this, e.g. 2h, 1d
         #[arg(long, value_name = "DURATION")]
         since: Option<String>,
-        /// Minimum level: debug, info, warn, error
+        /// Minimum level: info, warn, error
         #[arg(long)]
         level: Option<String>,
         /// Only lines containing this text (case-insensitive)
@@ -515,7 +515,7 @@ fn logs(
     }
     if let Some(l) = level {
         let Some(l) = Level::parse(&l) else {
-            eprintln!("lidward: level must be debug, info, warn or error");
+            eprintln!("lidward: level must be info, warn or error");
             return EXIT_USAGE;
         };
         filter.min_level = Some(l);

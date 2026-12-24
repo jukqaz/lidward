@@ -99,7 +99,7 @@ class Sim:
     def prior_owner(self, **fields):
         path = self.root / "Library/Application Support/lidward/owner.json"
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(dict(owned=True, boot_id="prior-boot", **fields)))
+        path.write_text(json.dumps(dict(owned=True, releasing=False, boot_id="prior-boot") | fields))
 
     def conditions(self, **fields):
         self.control.parent.mkdir(parents=True, exist_ok=True)

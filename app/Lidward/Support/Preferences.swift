@@ -43,7 +43,7 @@ struct Preferences {
         }
     }
 
-    /// What no version reads any more.
+    /// What only earlier versions read.
     func removeLeftovers() {
         for key in [
             "asksFirst", "notices", "reconnectWiFi", "automaticUpdates", "notifyEvents", "dimOnLidClose", "settingsTab",

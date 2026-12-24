@@ -10,6 +10,10 @@ on:
       - '.github/workflows/publish.yml'
   pull_request:
     paths-ignore: *docs
+  # Finds new advisories against dependencies that have not changed, and runs
+  # the power simulations in real time.
+  schedule:
+    - cron: '17 3 * * 1'
   # Only a full run on main can authorize publication.
   workflow_dispatch:
 
@@ -25,11 +29,31 @@ env:
   CARGO_PROFILE_DEV_DEBUG: '0'
 
 jobs:
-  audit:
-    uses: ./.github/workflows/audit.yml
+  sources:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # check-service.py compares against the minimum supported tag.
+          persist-credentials: false
+      - run: cargo fmt --check
+      - run: python3 -B app/tools/check-service.py
+      - run: python3 -B scripts/logreport_test.py
+      - name: Check locked dependencies against deny.toml
+        shell: bash
+        run: |
+          version=0.22.3
+          package="cargo-deny-$version-aarch64-unknown-linux-musl"
+          digest=7058ed596d0c395c793f8b9da2a5f9c1701bcf80988bead0e3774b30fc15b68d
+          archive="$RUNNER_TEMP/$package.tar.gz"
+          curl -fsSL --proto '=https' --retry 2 --connect-timeout 10 --max-time 40 \
+            "https://github.com/EmbarkStudios/cargo-deny/releases/download/$version/$package.tar.gz" -o "$archive"
+          echo "$digest  $archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$RUNNER_TEMP" "$package/cargo-deny"
+          "$RUNNER_TEMP/$package/cargo-deny" --locked check
 
   service:
-    needs: audit
     runs-on: macos-26
     timeout-minutes: 10
     steps:
@@ -44,7 +68,6 @@ jobs:
       - run: cargo test --locked
 
   app:
-    needs: audit
     runs-on: macos-26
     timeout-minutes: 10
     steps:
@@ -62,6 +85,8 @@ jobs:
       - run: sh app/build.sh # Verifies the signature, too.
       - name: Power simulations, app tests and the real windows
         shell: bash
+        env:
+          SPEED: ${{ github.event_name == 'schedule' && '1' || '5' }}
         run: |
           python3 -B scripts/field-sim.py app/build/Lidward.app/Contents/MacOS/lidward-cli &
           simulation=$!

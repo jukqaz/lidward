@@ -304,7 +304,6 @@ fn moved(path: &Path, number: u64) -> bool {
 #[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
 pub struct Owner {
     pub owned: bool,
-    #[serde(default)]
     pub releasing: bool,
     pub boot_id: String,
 }
@@ -374,9 +373,7 @@ pub struct RunState {
     pub boot_id: String,
     pub started_at: i64,
     pub clean_exit: bool,
-    #[serde(default)]
     pub unclean_exits: u64,
-    #[serde(default)]
     pub protection: Protection,
 }
 

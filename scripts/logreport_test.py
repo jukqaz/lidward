@@ -133,6 +133,7 @@ for name, lines, expected, *since in [
     seen = verdicts(name, lines, *since)
     assert seen == expected, f"{name}: {seen} instead of {expected}"
 
+assert not Log([line(0, "start", version="0.9.0"), line(1, "holding", **OFF)]).events, "0.9 can't be judged"
 assert [parse_duration(s) for s in ("90", "30m", "12h", "7d", "1h30m")] == [5400, 1800, 43200, 604800, 5400]
 
 

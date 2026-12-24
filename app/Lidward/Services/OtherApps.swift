@@ -6,7 +6,7 @@ enum OtherApps {
     static func read() -> [String]? {
         let r = LidwardCLI.others()
         guard r.ok, let paths = try? JSONDecoder().decode([String].self, from: Data(r.output.utf8)) else { return nil }
-        return Array(paths.filter { $0.hasPrefix("/") }.prefix(6))
+        return Array(paths.prefix(6))
     }
 
     /// The name Finder shows.

@@ -270,7 +270,6 @@ pub fn prune(dir: &Path, limits: Limits) {
 
 // ---------- subscriber ----------
 
-#[derive(Clone)]
 struct LocalTime(TimeZone);
 
 impl FormatTime for LocalTime {
@@ -399,7 +398,6 @@ impl Throttle {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level {
-    Debug,
     Info,
     Warn,
     Error,
@@ -408,7 +406,6 @@ pub enum Level {
 impl Level {
     pub fn parse(s: &str) -> Option<Level> {
         match s.to_ascii_lowercase().as_str() {
-            "debug" | "trace" => Some(Level::Debug),
             "info" => Some(Level::Info),
             "warn" | "warning" => Some(Level::Warn),
             "error" => Some(Level::Error),

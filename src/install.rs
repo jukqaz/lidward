@@ -228,8 +228,10 @@ fn install_files() -> io::Result<Status> {
             if s.display_held {
                 bridge.set(true).map_err(io::Error::other)?;
             }
-            // The running service may read an older file, which this one can't.
-            if s.settings_error.is_none() && Conditions::load().is_err() {
+            // A service from 0.10 on may run on an older file, which this one
+            // can't read. Before that, its choice has other names and values.
+            let known = s.version.starts_with("0.1") && s.settings_error.is_none();
+            if known && Conditions::load().is_err() {
                 s.conditions.save()?;
             }
         }
@@ -486,7 +488,8 @@ pub(crate) fn remove_service() -> io::Result<()> {
 
 /// Removes every file but `keep` from one of our own folders. Admins may write
 /// to `control`, so root deletes only in the folder it opened: never through a
-/// link, and never a folder, because none is ours.
+/// link, and never a folder, because none is ours. What can't go stays,
+/// without holding up the rest.
 fn clear(dir: &Path, keep: &[&str]) -> io::Result<()> {
     let flags = OFlag::O_DIRECTORY | OFlag::from_bits_retain(libc::O_NOFOLLOW_ANY);
     let folder = match open(dir, flags, Mode::empty()) {
@@ -496,8 +499,11 @@ fn clear(dir: &Path, keep: &[&str]) -> io::Result<()> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let name = entry.file_name();
-        if !entry.file_type()?.is_dir() && !keep.iter().any(|k| name == *k) {
-            unlinkat(&folder, name.as_os_str(), UnlinkatFlags::NoRemoveDir)?;
+        if entry.file_type()?.is_dir() || keep.iter().any(|k| name == *k) {
+            continue;
+        }
+        if let Err(e) = unlinkat(&folder, name.as_os_str(), UnlinkatFlags::NoRemoveDir) {
+            eprintln!("lidward: kept {}: {e}", entry.path().display());
         }
     }
     Ok(())
@@ -678,6 +684,21 @@ mod tests {
         }
         assert!(outside.join("theirs").exists());
         clear(&root.join("missing"), &[]).unwrap();
+        // One that can't go stays, and the others still go.
+        let chflags = |flag: &str, name: &str| {
+            let done = std::process::Command::new("/usr/bin/chflags")
+                .arg(flag)
+                .arg(outside.join(name))
+                .status();
+            assert!(done.unwrap().success());
+        };
+        for name in ["a", "b", "c"] {
+            fs::write(outside.join(name), b"x").unwrap();
+        }
+        chflags("uchg", "b");
+        clear(&outside, &[]).unwrap();
+        chflags("nouchg", "b");
+        assert_eq!(fs::read_dir(&outside).unwrap().count(), 1);
     }
 
     fn service_fixture(dir: &Path) -> [(PathBuf, Vec<u8>, u32); 3] {

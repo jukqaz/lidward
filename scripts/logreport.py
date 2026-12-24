@@ -16,6 +16,7 @@ from collections import Counter
 from datetime import datetime
 from itertools import takewhile
 
+FIRST = (0, 10, 0)  # The first service that logs what followed.
 FACTS = ("phase", "reason", "power", "lid", "sd")
 HOLDS = ("holding", "unknown-power")
 GAP = 20 * 60  # A snapshot comes every 15 minutes.
@@ -46,11 +47,14 @@ class Log:
             now = dict(now)
             self.follow(e, now)
             e["now"] = now
-            self.events.append(e)
+            if now.get("version", (0,)) >= FIRST:
+                self.events.append(e)
 
     @staticmethod
     def follow(e, now):
         name, app = e["event"], e.get("by") == "app"
+        if name in ("start", "snapshot"):
+            now["version"] = tuple(map(int, e.get("version", "0").split(".")))
         if name == "start":
             now.update(dry=e.get("dry_run"), booted=e.get("awake_s", 1e9) < 300)
             if now["booted"]:
@@ -301,7 +305,7 @@ def main():
     log = Log(lines, since)
     events = [e for e in log.events if e["t"] >= since]
     if all(e.get("by") == "app" for e in events):
-        sys.exit(f"{at(since) + '부터 ' if since else ''}서비스의 기록이 없습니다. (전체 {len(lines)}줄)")
+        sys.exit(f"{at(since) + '부터 ' if since else ''}{'.'.join(map(str, FIRST))} 이후 서비스의 기록이 없습니다. (전체 {len(lines)}줄)")
     print(f"판정 기간 {at(max(since, log.events[0]['t']))} ~ {at(events[-1]['t'])} · {len(events)}줄\n")
     failed = 0
     for number, title, found in judge(log):

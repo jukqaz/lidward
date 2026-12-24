@@ -85,7 +85,7 @@ pub struct Inputs {
     pub display: bool,
     /// Lock the screen when the lid opens on a Mac that stayed awake.
     pub lock_on_open: bool,
-    /// Thermal pressure has stayed high long enough to count (caller debounces).
+    /// The battery or macOS has been too hot long enough to count (the caller debounces).
     pub hot: bool,
     /// The Mac slept between the previous tick and this one.
     pub slept: bool,
