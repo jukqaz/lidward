@@ -174,6 +174,27 @@ enum PanelTests {
                 && icons.allSatisfy { $0.isTemplate && $0.size == NSSize(width: 22, height: 18) },
             "창 세 가지 모두 다크 · 서로 다른 템플릿 등대 \(drawings.count)개")
 
+        let stays: [(String, MenuSnapshot.Stay?)] = [
+            ("off", nil), ("timer-off", .time("1:59:48")), ("timer-closed", .time("0:09")), ("unlimited", .unlimited),
+            ("power", .power), ("power-cut", .time("0:20")), ("heat", nil), ("install", nil),
+        ]
+        let button = NSButton()
+        let wrongStays = stays.filter { name, stay in
+            var state = Samples.named(name)
+            state.options.countdown = true
+            let shown = state.stay
+            MenuBarIcon.show(state, in: button)
+            let badge = stay == .unlimited || stay == .power
+            let time = if case .time(let text) = stay { text } else { "" }
+            state.options.countdown = false
+            return shown != stay || state.stay != nil || !button.title.hasSuffix(time)
+                || button.title.isEmpty != time.isEmpty
+                || (button.image?.size.width ?? 0 > MenuBarIcon.size.width) != badge || button.image?.isTemplate != true
+        }
+        check(
+            "menu bar", wrongStays.isEmpty,
+            wrongStays.isEmpty ? "남은 시간은 초까지, 무제한과 전원 연결은 기호로, 끄면 등대만" : "\(wrongStays.map(\.0))")
+
         let text = contrast(Palette.sun)
         check("contrast", text >= 4.5, String(format: "강조색 위 검은 글자 %.1f∶1", text))
 
@@ -248,10 +269,11 @@ enum PanelTests {
         // The widest line about the Mac still leaves a gap between its parts.
         var worst = Samples.holding
         (worst.battery, worst.thermalPressure, worst.celsius, worst.lidClosed) = (100, 3, 45, true)
+        (worst.power, worst.minutes) = ("battery", 12 * 60 + 45)
         let vitals = inBoth {
-            let used = worst.vitals.reduce(10) { $0 + 23 + 10 + width($1.short, PanelView.note) }
+            let used = worst.vitals.reduce(-10) { $0 + 23 + 10 + width($1.short, PanelView.note) }
             let texts = [worst, Samples.named("unlimited-battery").status].flatMap {
-                $0.vitals.dropFirst() + [$0.usage!]
+                $0.vitals.dropFirst()
             }
             return used <= inner && texts.allSatisfy { hangul($0.title) == Language.korean }
         }
@@ -259,8 +281,8 @@ enum PanelTests {
 
         let labels = inBoth {
             let titles =
-                Heat.allCases.map(\.title) + UpdateMode.allCases.map(\.title) + LidAction.allCases.map(\.title)
-                + Ending.allCases.map(\.title) + NoticeLevel.allCases.map(\.title)
+                UpdateMode.allCases.map(\.title) + LidAction.allCases.map(\.title)
+                + Ending.allCases.map(\.title)
                 + SettingsPane.allCases.map(\.title) + Samples.named("power").spans.map(\.title)
                 + [PanelView.settings(), PanelView.keep(), PanelView.howLong()]
             return titles.allSatisfy { hangul($0) == Language.korean }
@@ -319,8 +341,8 @@ enum PanelTests {
         let line = PanelView.margin + PanelView.padding + PanelView.line / 2
         let details = stand.sweep(from: NSPoint(x: 30, y: line), to: NSPoint(x: right - 24, y: line), step: 40)
         check(
-            "safety", locked && gear == [.settings(nil)] && details == [.settings(.status)],
-            "작업 중이거나 버전을 모를 때 고르기 차단 · 톱니와 상태 줄은 늘 동작")
+            "safety", locked && gear == [.settings(nil)] && details.isEmpty,
+            "작업 중이거나 버전을 모를 때 고르기 차단 · 톱니만 설정으로 이어짐")
         stand.close()
     }
 
@@ -365,37 +387,48 @@ enum PanelTests {
 
         // Every control from top to bottom; a menu gives its first other value.
         let update: [MenuCommand] = [.update, set { $0.updates = .never }]
-        let rest: [MenuCommand] = [.login, set { $0.countdown = false }, set { $0.notices = .never }]
-        expect("general", .general, update + rest + [.restart, .quit])
-        expect("updating", .general, rest + [.restart, .quit]) { $0.updateBusy = true }
-        expect("no updates", .general, rest + [.restart, .quit]) { $0.updateReady = false }
-        expect("no admin", .general, update + rest + [.quit]) { $0.adminReady = false }
-        expect("notices off", .general, update + rest + [.open(.notices), .restart, .quit]) {
+        let rest: [MenuCommand] = [
+            .login, set { $0.countdown = false }, set { $0.alerts.paused = false }, set { $0.alerts.ending = 0 },
+            set { $0.alerts.heat = 0 },
+        ]
+        expect("general", .general, update + rest + [.quit])
+        expect("updating", .general, rest + [.quit]) { $0.updateBusy = true }
+        expect("no updates", .general, rest + [.quit]) { $0.updateReady = false }
+        expect("notices off", .general, update + rest + [.open(.notices), .quit]) {
             $0.noticesAllowed = false
         }
         expect("busy", .general, []) { $0.busy = true }
 
-        let first = [chose { $0.onPower = false }, set { $0.ending = .screen }]
+        let first = [chose { $0.onPower = false }, chose { $0.powerWait = 0 }, set { $0.ending = .screen }]
         let lid = [chose { $0.lid = .stay }]
+        let wifi = [set { $0.wifiMinutes = 0 }]
         let idle = [set { $0.idleMinutes = 0 }]
-        expect("awake", .awake, first + lid + idle)
+        expect("awake", .awake, first + lid + wifi + idle)
         for (answer, more) in [(.atOnce, []), (.later, [.open(.lock)]), (.unknown, [.open(.lock)])]
             as [(ScreenLock.Answer, [MenuCommand])]
         {
-            expect("lock \(answer)", .awake, first + lid + more + idle) { $0.screenLock = answer }
+            expect("lock \(answer)", .awake, first + lid + more + wifi + idle) { $0.screenLock = answer }
         }
-        expect("no brightness", .awake, first + lid + idle) { $0.brightnessAvailable = false }
+        expect("no brightness", .awake, first + lid + wifi + idle) { $0.brightnessAvailable = false }
         // A screen left to macOS: its menu keeps it on again.
-        expect("asleep", .awake, first.map(Self.asleep) + lid.map(Self.asleep) + [.choose(sample.status.choice)]) {
+        expect("asleep", .awake, (first + lid + wifi).map(Self.asleep) + [.choose(sample.status.choice)]) {
             ($0.status.choice.display, $0.options.idleMinutes) = (false, 0)
         }
-        expect("awake unknown", .awake, [first[1]]) { $0.status.version = nil }
+        // What has nothing to add is not there.
+        var bare = sample
+        (bare.status.choice.onPower, bare.status.choice.awakeClosed) = (false, false)
+        expect(
+            "awake bare", .awake,
+            [
+                chose { ($0.onPower, $0.awakeClosed) = (true, false) }, first[2],
+                chose { ($0.onPower, $0.lid) = (false, .stay) },
+            ]
+                + idle
+        ) { $0 = bare }
+        expect("awake unknown", .awake, [first[2]] + wifi) { $0.status.version = nil }
 
-        let limits = [chose { $0.closedHours = 1 }, chose { $0.heat = .warm }]
-        let wifi = [set { $0.wifi = false }]
-        expect("safety", .safety, limits + wifi)
-        expect("safety unknown", .safety, wifi) { $0.status.version = nil }
-        expect("logout", .status, [.open(.logout)]) { $0.logoutMinutes = 60 }
+        expect("safety", .safety, [chose { $0.closedHours = 1 }])
+        expect("safety unknown", .safety, []) { $0.status.version = nil }
         expect("status", .status, [])
         check(
             tested.rawValue, wrong.isEmpty,
@@ -403,17 +436,27 @@ enum PanelTests {
 
         // On the sliders' track, away from the sample values.
         guard tested == .awake || tested == .safety else { return }
-        let level = column(tested, SettingsView.width - 150, sample).lazy.compactMap { command -> Int? in
-            switch command {
-            case .set(let o) where o.idleFloor != sample.options.idleFloor: o.idleFloor
-            case .choose(let c) where c.floor != sample.status.choice.floor: c.floor
-            default: nil
-            }
-        }.first
-        let range = tested == .awake ? Options.idleFloors : Choice.floors
+        let moved = column(tested, SettingsView.width - 150, sample)
+        func level(_ pick: (MenuCommand) -> Int?, _ range: ClosedRange<Int>, _ step: Int) -> String? {
+            moved.lazy.compactMap(pick).first { range.contains($0) && $0 % step == 0 }.map { "\($0) (\(step) 단위)" }
+        }
+        let options = sample.options
+        let choice = sample.status.choice
+        let levels =
+            tested == .awake
+            ? [
+                level(
+                    { if case .set(let o) = $0, o.idleFloor != options.idleFloor { o.idleFloor } else { nil } },
+                    Options.idleFloors, 5)
+            ]
+            : [
+                level(
+                    { if case .choose(let c) = $0, c.floor != choice.floor { c.floor } else { nil } }, Choice.floors, 5),
+                level({ if case .choose(let c) = $0, c.heat != choice.heat { c.heat } else { nil } }, Choice.heats, 1),
+            ]
         check(
-            "slider", level.map { $0 % 5 == 0 && range.contains($0) } ?? false,
-            "\(tested.title) \(level ?? -1)% · 5% 단위")
+            "slider", levels.allSatisfy { $0 != nil },
+            "\(tested.title) " + levels.map { $0 ?? "없음" }.joined(separator: ", "))
     }
 
     private static func asleep(_ command: MenuCommand) -> MenuCommand {
@@ -485,40 +528,11 @@ enum PanelTests {
         var remote = Samples.holding
         remote.lidClosed = true
         let words = inBoth {
-            let alerts = [
-                Dialogs.leaving(Samples.holding), Dialogs.leaving(remote), Dialogs.sleeping(),
-                FileVaultRestart.prompt().0,
-            ]
+            let alerts = [Dialogs.leaving(Samples.holding), Dialogs.leaving(remote), Dialogs.sleeping()]
             let texts = alerts.flatMap { [$0.messageText, $0.informativeText] + $0.buttons.map(\.title) }
             return texts.allSatisfy { hangul($0) == Language.korean }
         }
         let warned = Dialogs.leaving(remote).informativeText != Dialogs.leaving(Samples.holding).informativeText
-        let (alert, field) = FileVaultRestart.prompt()
-        let buttons = alert.buttons
-        let safe =
-            buttons.map(\.title) == ["재시동", "취소"] && buttons[0].keyEquivalent != "\r" && !buttons[0].isEnabled
-            && buttons[0].hasDestructiveAction && alert.window.defaultButtonCell === buttons[1].cell
-        check(
-            "restart",
-            words && warned && safe && alert.accessoryView === field && field.stringValue.isEmpty
-                && (try? restartInput()) == true,
-            "확인 창 4개 두 언어 · 덮은 채 끄기 경고 · 재시동 기본은 취소 · 두 인증 입력 분리")
-    }
-
-    static func restartInput() throws -> Bool {
-        let sample = UUID().uuidString + " 테스트 & <>"
-        for invalid in ["", "a\nb", "a\rb", "a\0b", String(repeating: "x", count: 1024)] {
-            if (try? FileVaultRestart.prepare(user: "fixture", password: invalid)) != nil { return false }
-        }
-        // Read only the prepared inputs. Never launch sudo or fdesetup in a test.
-        let request = try FileVaultRestart.prepare(user: "fixture", password: sample)
-        guard let admin = request.standardInput as? FileHandle, let vault = request.standardOutput as? FileHandle,
-            admin.fileDescriptor != vault.fileDescriptor, request.arguments?.contains("-k") == true,
-            request.arguments?.allSatisfy({ !$0.contains(sample) }) == true,
-            request.environment?.values.allSatisfy({ !$0.contains(sample) }) == true,
-            try admin.readToEnd() == Data((sample + "\n").utf8), let data = try vault.readToEnd()
-        else { return false }
-        let value = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: String]
-        return value == ["Username": "fixture", "Password": sample]
+        check("dialogs", words && warned, "확인 창 3개 두 언어 · 덮은 채 끄기 경고")
     }
 }

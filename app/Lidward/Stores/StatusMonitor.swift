@@ -14,6 +14,12 @@ final class StatusMonitor {
         lastLoad = .now
         let current = DaemonStatus.load()
         guard current != status else { return false }
+        if current.running != status.running {
+            let silent = status.running
+            AppLog.note(
+                "service", silent ? "the service is silent" : "the service reports", silent ? .warn : .info,
+                ["version": current.version ?? "-"])
+        }
         status = current
         return true
     }

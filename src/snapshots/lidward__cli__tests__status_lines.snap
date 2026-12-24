@@ -5,9 +5,6 @@ expression: out
 holding, SleepDisabled Some(true): holding (ac): the Mac stays awake, even with the lid closed
 holding, SleepDisabled Some(false): holding: hold requested but SleepDisabled=0
 holding, SleepDisabled None: holding: SleepDisabled is unreadable
-grace, SleepDisabled Some(true): grace: no reason to hold, staying awake 1m 35s more
-grace, SleepDisabled Some(false): grace: hold requested but SleepDisabled=0
-grace, SleepDisabled None: grace: SleepDisabled is unreadable
 released, SleepDisabled Some(false): released: sleep allowed
 released, SleepDisabled Some(true): released: SleepDisabled=1 without an active hold
 released, SleepDisabled None: released: SleepDisabled is unreadable
@@ -31,8 +28,8 @@ starting, SleepDisabled Some(true): starting
 starting, SleepDisabled None: starting: SleepDisabled is unreadable
 battery-low, no reading: battery unreadable while discharging: sleep allowed
 lingering: holding (ac): the power is gone, staying awake 12s more
-chosen: off | stops below 20% battery, 4 h closed on battery | opened leaves the screen as it is | sleeps once too hot, or one level sooner on battery
-chosen: while external power is connected | stops below 20% battery, 4 h closed on battery | opened leaves the screen as it is | sleeps once too hot, or one level sooner on battery
-chosen: until turned off | stops below 20% battery, no time limit | opened leaves the screen as it is | sleeps once too hot, or one level sooner on battery
-chosen: while external power is connected, only with the lid open | stops below 20% battery, 4 h closed on battery | opened locks the screen | sleeps once hot, or one level sooner on battery
-chosen: off | stops below 20% battery, 4 h closed on battery | opened leaves the screen as it is | sleeps once warm
+chosen: off | stops below 20% battery, 4 h closed on battery | opened leaves the screen as it is | sleeps after 1m 0s at 50 °C or more, 45 °C on battery
+chosen: while external power is connected | stops below 20% battery, 4 h closed on battery | opened leaves the screen as it is | sleeps after 1m 0s at 50 °C or more, 45 °C on battery
+chosen: until turned off | stops below 20% battery, no time limit | opened leaves the screen as it is | sleeps after 1m 0s at 50 °C or more, 45 °C on battery
+chosen: while external power is connected, only with the lid open | stops below 20% battery, 4 h closed on battery | opened locks the screen | sleeps after 1m 0s at 45 °C or more, 40 °C on battery
+chosen: off | stops below 20% battery, 4 h closed on battery | opened leaves the screen as it is | sleeps after 1m 0s at 40 °C or more, 35 °C on battery

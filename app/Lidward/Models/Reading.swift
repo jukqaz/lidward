@@ -9,13 +9,16 @@ struct Reading: Equatable {
 }
 
 extension DaemonStatus {
-    /// What decides how long the Mac can stay on. A value nobody can read is
-    /// left out.
+    /// What decides how long the Mac can stay on, for the panel. A value nobody
+    /// can read is left out.
     var vitals: [Reading] { running ? [charge, heat, lid].compactMap { $0 } : [] }
 
     private var charge: Reading? {
         guard let battery else { return nil }
         let level = "\(battery)%"
+        // Right after a power cut the last measurement may still be from charging.
+        let charging = power != "battery" && charging == true
+        let minutes = power == "battery" && self.charging != true ? minutes : nil
         let detail =
             if power == "battery" {
                 minutes.map { tr("\(Self.duration($0)) 남음", "\(Self.duration($0)) left") }
@@ -24,44 +27,35 @@ extension DaemonStatus {
             } else if discharging {
                 tr("줄어드는 중", "draining")
             } else {
-                charging == true ? tr("충전 중", "charging") : tr("전원 연결됨", "plugged in")
+                charging ? tr("충전 중", "charging") : tr("전원 연결됨", "plugged in")
             }
         let steps = [0, 25, 50, 75, 100].last { battery >= $0 } ?? 0
         return Reading(
-            symbol: charging == true ? "battery.100percent.bolt" : "battery.\(steps)percent",
-            title: tr("배터리", "Battery"), short: level,
+            symbol: charging ? "battery.100percent.bolt" : "battery.\(steps)percent",
+            title: tr("배터리", "Battery"),
+            short: power == "battery"
+                ? [level, minutes.map(Self.duration)].compactMap { $0 }.joined(separator: " · ") : level,
             full: [level, detail].compactMap { $0 }.joined(separator: " · "),
             alert: discharging && battery < choice.floor)
     }
 
+    /// A number, and a word only once macOS itself warns.
     private var heat: Reading? {
-        guard let thermalPressure else { return nil }
-        let (word, level) =
-            switch thermalPressure {
-            case ..<1: (tr("정상", "Normal"), "low")
-            case 1: (tr("따뜻함", "Warm"), "medium")
-            case 2: (tr("뜨거움", "Hot"), "high")
-            default: (tr("과열", "Too Hot"), "high")
-            }
+        let warning = overheated
+        guard celsius != nil || warning else { return nil }
+        let degrees = celsius.map { "\($0)°C" }
+        func line(_ word: String, _ separator: String) -> String {
+            [degrees, warning ? word : nil].compactMap { $0 }.joined(separator: separator)
+        }
         return Reading(
-            symbol: "thermometer.\(level)", title: tr("온도", "Temperature"),
-            short: celsius.map { "\($0)° \(word)" } ?? word,
-            full: celsius.map { tr("\(word) · 배터리 \($0)°C", "\(word) · battery \($0)°C") } ?? word,
-            alert: thermalPressure > 2)
+            symbol: warning ? "thermometer.high" : "thermometer.medium", title: tr("배터리 온도", "Battery temperature"),
+            short: line(tr("과열", "Too Hot"), " "), full: line(tr("macOS 과열 경고", "macOS heat warning"), " · "),
+            alert: warning || phase == "thermal")
     }
 
     private var lid: Reading? {
         guard let lidClosed else { return nil }
         let word = lidClosed ? tr("닫힘", "Closed") : tr("열림", "Open")
         return Reading(symbol: "macbook", title: tr("덮개", "Lid"), short: word, full: word)
-    }
-
-    /// How hard the Mac works.
-    var usage: Reading? {
-        guard running, let watts else { return nil }
-        let charger = power == "AC" ? chargerWatts : nil
-        return Reading(
-            symbol: "bolt", title: tr("전력 사용", "Power use"), short: "\(watts)W",
-            full: charger.map { tr("\(watts)W · 충전기 \($0)W", "\(watts)W · \($0)W charger") } ?? "\(watts)W")
     }
 }

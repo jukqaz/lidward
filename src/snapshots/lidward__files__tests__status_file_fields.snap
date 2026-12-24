@@ -29,20 +29,19 @@ expression: "serde_json::to_string_pretty(&s).unwrap()"
     "awake_closed": true,
     "display": true,
     "lock_on_open": false,
-    "heat_stop": 3,
+    "heat_stop": 50,
+    "power_wait": 20,
     "battery_floor": 20,
     "closed_hours": 4
   },
   "display_held": true,
   "display_requested": true,
   "thermal_pressure": 0,
-  "heat_notice": false,
   "readings": {
     "charging": false,
     "minutes": null,
     "celsius": 31,
-    "watts": 19,
-    "charger_watts": 94
+    "celsius_max": 46
   },
   "conflicts": 1,
   "last_conflict_at": 1799999000,

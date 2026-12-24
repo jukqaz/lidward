@@ -51,6 +51,10 @@ pub fn control_dir() -> PathBuf {
 pub fn conditions_path() -> PathBuf {
     control_dir().join("conditions.json")
 }
+/// Where the app says it is.
+pub fn app_path() -> PathBuf {
+    control_dir().join("app")
+}
 pub fn owner_path() -> PathBuf {
     support_dir().join("owner.json")
 }
@@ -96,6 +100,15 @@ pub fn daemon_lock() -> io::Result<File> {
 }
 pub fn log_dir() -> PathBuf {
     under("var/log/lidward")
+}
+/// The app's own log, of the user who asks.
+pub fn app_log_dir() -> Option<PathBuf> {
+    let home = PathBuf::from(std::env::var_os("HOME")?);
+    Some(
+        root()
+            .join(home.strip_prefix("/").ok()?)
+            .join("Library/Logs/Lidward"),
+    )
 }
 pub fn stderr_log_path() -> PathBuf {
     log_dir().join("stderr.log")
@@ -233,6 +246,23 @@ pub(crate) fn remove_if_present(path: &Path) -> io::Result<()> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
         result => result,
     }
+}
+
+/// Whether the app left the Applications folder it was in. Elsewhere it says
+/// nothing: a download is about to move, and other volumes come and go.
+pub fn app_gone() -> bool {
+    read_small(&app_path())
+        .ok()
+        .flatten()
+        .is_some_and(|path| left_applications(&path))
+}
+
+fn left_applications(path: &str) -> bool {
+    path.starts_with('/')
+        && path.contains("/Applications/")
+        && path.ends_with(".app")
+        && !path.starts_with("/Volumes/")
+        && fs::symlink_metadata(path).is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
 }
 
 // ---------- ownership (survives daemon restarts and reboots) ----------
@@ -395,8 +425,6 @@ pub struct Status {
     pub display_held: bool,
     pub display_requested: Option<bool>,
     pub thermal_pressure: Option<u64>,
-    /// Hot enough for a notification, as chosen.
-    pub heat_notice: bool,
     pub readings: Readings,
     // The installer still checks an older daemon's settings error before a handoff.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -431,22 +459,14 @@ pub fn status_is_fresh(status: &Status, now_s: i64) -> bool {
         && matches!(kill(Pid::from_raw(pid), None), Ok(()) | Err(Errno::EPERM))
 }
 
+/// The report of a daemon that is running now.
+pub fn fresh_status() -> Option<Status> {
+    read_status().filter(|s| status_is_fresh(s, now_s()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn upgrade_preserves_stop_history_without_inheriting_network_actions() {
-        let old = serde_json::json!({
-            "pid": 42, "version": "0.5.3", "boot_id": "boot", "started_at": 1,
-            "clean_exit": false, "unclean_exits": 3, "wifi_restore": "en0", "wifi_cycle_ms": 42
-        });
-        let mut state = RunState::default();
-        state.resume("boot".into(), Some(serde_json::from_value(old).unwrap()));
-        assert!(state.same_boot("boot"));
-        assert_eq!(state.unclean_exits, 4);
-        assert!(!serde_json::to_string(&state).unwrap().contains("wifi_"));
-    }
 
     #[test]
     fn only_a_confirmed_same_boot_resumes_protection() {
@@ -555,6 +575,30 @@ mod tests {
     }
 
     #[test]
+    fn only_an_app_missing_from_an_applications_folder_is_gone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let folder = tmp.path().join("Applications");
+        let app = folder.join("Lidward.app");
+        fs::create_dir_all(&app).unwrap();
+        assert!(!left_applications(app.to_str().unwrap()));
+        fs::remove_dir(&app).unwrap();
+        assert!(left_applications(app.to_str().unwrap()));
+        // Unreadable is not missing.
+        fs::remove_dir(&folder).unwrap();
+        fs::write(&folder, "").unwrap();
+        assert!(!left_applications(app.to_str().unwrap()));
+        for path in [
+            "",
+            "Applications/No Such.app",
+            "/Applications/no-such-folder",
+            "/Users/nobody/Downloads/No Such.app",
+            "/Volumes/No Such/Applications/Lidward.app",
+        ] {
+            assert!(!left_applications(path), "{path}");
+        }
+    }
+
+    #[test]
     fn a_recent_report_must_belong_to_a_live_process() {
         let mut child = std::process::Command::new("/usr/bin/true").spawn().unwrap();
         let mut status = Status {
@@ -624,13 +668,11 @@ mod tests {
             display_held: true,
             display_requested: Some(true),
             thermal_pressure: Some(0),
-            heat_notice: false,
             readings: Readings {
                 charging: Some(false),
                 minutes: None,
                 celsius: Some(31),
-                watts: Some(19),
-                charger_watts: Some(94),
+                celsius_max: Some(46),
             },
             settings_error: None,
             conflicts: 1,

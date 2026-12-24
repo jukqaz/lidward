@@ -1,5 +1,4 @@
 import AppKit
-import os
 
 /// Only the installed user app checks for updates. No credentials, network
 /// requests or automatic installers run as the privileged service.
@@ -8,7 +7,6 @@ final class UpdateController {
     private let key = Bundle.main.object(forInfoDictionaryKey: AppUpdate.keyName) as? String
     private let github = AppUpdate.GitHub()
     private let defaults = UserDefaults.standard
-    private let logger = Logger(subsystem: "io.github.jukqaz.lidward.app", category: "updates")
     private var waitReason: ((_ recheck: Bool) -> String?)?
     private var pending: AppUpdate.Release?
     private var retryAfterRollback = false
@@ -111,6 +109,7 @@ final class UpdateController {
             defer { busy = false }
             do {
                 let release = try await Task.detached(priority: .utility) { [github] in try github.latest() }.value
+                AppLog.note("update", "the latest version is \(release?.version ?? "unknown")")
                 try consider(release, manual: manual)
                 schedule(after: 86_400)
             } catch { failed(error) }
@@ -154,6 +153,7 @@ final class UpdateController {
         guard let key else { return }
         busy = true
         message = tr("\(release.version) 설치 중", "Installing \(release.version)")
+        AppLog.note("update", "installing \(release.version)")
         Task { @MainActor [self] in
             do {
                 let candidate = try await Task.detached(priority: .utility) { [installed, github] in
@@ -165,7 +165,7 @@ final class UpdateController {
                 let reason = waitReason?(true)
                 guard let candidate, reason == nil else {
                     retryInstallAfter = .now.advanced(by: .seconds(60))
-                    if candidate == nil { logger.error("App replacement deferred: live state unavailable or changed") }
+                    AppLog.note("update", "postponed: \(reason ?? "power or lid unconfirmed")", .warn)
                     showAvailable(release, reason: reason ?? retryMessage)
                     busy = false
                     return
@@ -200,7 +200,7 @@ final class UpdateController {
 
     private func failed(_ error: Error) {
         let failure = error as? AppUpdate.Failure ?? .file
-        logger.error("Update stopped: \(String(describing: error), privacy: .private)")
+        AppLog.note("update", "stopped: \(error)", failure == .network ? .warn : .error)
         pending = nil
         message = failure.message
         if failure == .restore {

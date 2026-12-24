@@ -1,5 +1,5 @@
 #!/bin/sh
-# Separate from run.sh: this integration test needs Launch Services.
+# Separate from run.sh, which only compiles it: it needs Launch Services.
 set -eu
 cd "$(dirname "$0")/.."
 out=$(mktemp -d "${TMPDIR:-/tmp}/lidward-handoff.XXXXXXXX")
@@ -7,12 +7,19 @@ out=$(mktemp -d "${TMPDIR:-/tmp}/lidward-handoff.XXXXXXXX")
 # failure handling without exposing hooks in the shipping app.
 cat Lidward/Stores/UpdateController.swift tests/updates/handoff.swift > "$out/Handoff.swift"
 swiftc -swift-version 5 -parse-as-library Lidward/Services/AppUpdate.swift \
-  Lidward/Services/FileSwap.swift Lidward/Services/LidwardCLI.swift Lidward/Support/Language.swift "$out/Handoff.swift" -o "$out/HandoffTest"
+  Lidward/Services/FileSwap.swift Lidward/Services/LidwardCLI.swift Lidward/Support/Language.swift \
+  Lidward/Support/AppLog.swift Lidward/Models/Options.swift "$out/Handoff.swift" -o "$out/HandoffTest"
+if [ "${1-}" = compile ]; then
+  rm "$out/Handoff.swift" "$out/HandoffTest"
+  rmdir "$out"
+  exit 0
+fi
 
 python3 -B - "$out" <<'PY'
 import pathlib, plistlib, shutil, subprocess, sys, time, uuid
 
 root = pathlib.Path(sys.argv[1]).resolve()
+settings = pathlib.Path.home() / "Library/Preferences"
 for mode in ["missing", "normal", "earlyCrash", "wrong", "noStart", "restore"]:
     base = root / mode
     identity = "io.github.jukqaz.lidward.handoff-test-" + str(uuid.uuid4())
@@ -47,5 +54,7 @@ for mode in ["missing", "normal", "earlyCrash", "wrong", "noStart", "restore"]:
         assert log == ["previous active restore", "skipped 0.5.0"], (mode, version, log)
     else:
         assert version == "0.4.0" and log == ["previous active launch", "skipped 0.5.0"], (mode, version, log)
+    subprocess.run(["defaults", "delete", identity], stderr=subprocess.DEVNULL)
+    (settings / f"{identity}.plist").unlink(missing_ok=True)
     print("PASS  handoff", mode)
 PY

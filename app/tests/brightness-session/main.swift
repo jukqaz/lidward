@@ -30,7 +30,8 @@ final class Panel: BrightnessPanel {
     }
 }
 
-let domain = "LidwardBrightnessTests.\(UUID().uuidString)"
+// A path, because macOS never deletes a file in Library/Preferences.
+let domain = FileManager.default.temporaryDirectory.appending(path: "LidwardBrightnessTests.\(UUID().uuidString)").path
 let store = UserDefaults(suiteName: domain)!
 final class Rig {
     let panel = Panel()
@@ -484,13 +485,6 @@ test("handoff respects a later brightness choice and an opened lid") { r in
     r.tick(18, false)
     return r.panel.value == 0.75
 }
-test("older dim record is honored and retired") { r in
-    store.set(true, forKey: "dimmedByUs")
-    store.set(0.64, forKey: "savedBrightness")
-    r.panel.value = 0
-    r.tick(0, false)
-    return r.panel.value == 0.64 && !store.bool(forKey: "dimmedByUs") && !r.start().ownsPanel
-}
 test("back off repeated denied writes, log once, then recover") { r in
     r.panel.acceptsWrites = false
     r.tick(1)
@@ -657,6 +651,7 @@ test("closing the lid on an idle dim goes dark and opens at the first level") { 
     guard r.panel.writes == [0.2, 0] else { return false }
     r.tick(320, false)
     return r.panel.writes == [0.2, 0, 0.64] && !r.session.ownsPanel
+        && r.panel.logs.prefix(2) == ["dimmed to 0.2 (idle; restore 0.64)", "dimmed to 0.0 (lid closed; restore 0.64)"]
 }
 test("macOS showing the idle level again after closing is not a new choice") { r in
     r.dimToFloor()

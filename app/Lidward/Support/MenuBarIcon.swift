@@ -8,18 +8,60 @@ enum MenuBarIcon {
         case on, off, alert
     }
 
-    static let size = NSSize(width: 22, height: 18)
-    private static var cache: [Glyph: NSImage] = [:]
+    /// Next to the lighthouse, while no time counts down there.
+    enum Badge: String {
+        case unlimited = "infinity"
+        case power = "powerplug.fill"
+    }
 
-    static func image(_ g: Glyph) -> NSImage {
-        if let image = cache[g] { return image }
-        let image = NSImage(size: size, flipped: true) { _ in
+    static let size = NSSize(width: 22, height: 18)
+    private static let gap: CGFloat = 4
+    private static let font = NSFont.monospacedDigitSystemFont(ofSize: 0, weight: .medium)
+    private static var cache: [String: NSImage] = [:]
+
+    static func image(_ g: Glyph, _ badge: Badge? = nil) -> NSImage {
+        let key = "\(g) \(badge?.rawValue ?? "")"
+        if let image = cache[key] { return image }
+        let symbol = badge.flatMap {
+            NSImage(systemSymbolName: $0.rawValue, accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: 12, weight: .semibold))
+        }
+        let width = size.width + (symbol.map { gap + $0.size.width } ?? 0)
+        let image = NSImage(size: NSSize(width: width, height: size.height), flipped: true) { _ in
             draw(g)
+            if let symbol {
+                let (w, h) = (symbol.size.width, symbol.size.height)
+                symbol.draw(
+                    in: NSRect(x: width - w, y: (size.height - h) / 2, width: w, height: h), from: .zero,
+                    operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            }
             return true
         }
         image.isTemplate = true
-        cache[g] = image
+        cache[key] = image
         return image
+    }
+
+    /// The icon and how long it stays on. Every change redraws the menu bar on
+    /// each screen, so only what differs is set.
+    static func show(_ state: MenuSnapshot, in button: NSButton) {
+        let (badge, time): (Badge?, String) =
+            switch state.stay {
+            case .time(let text): (nil, text)
+            case .unlimited: (.unlimited, "")
+            case .power: (.power, "")
+            case nil: (nil, "")
+            }
+        func set<V: Equatable>(_ path: ReferenceWritableKeyPath<NSButton, V>, _ value: V) {
+            if button[keyPath: path] != value { button[keyPath: path] = value }
+        }
+        set(\.imagePosition, time.isEmpty ? .imageOnly : .imageLeading)
+        set(\.image, image(state.glyph, badge))
+        set(\.font, font)
+        // A little room between the two.
+        set(\.title, time.isEmpty ? "" : "\u{2009}" + time)
+        let label = "Lidward, \(state.status.title), \(state.serviceStep?.note ?? state.status.summary)"
+        if button.accessibilityLabel() != label { button.setAccessibilityLabel(label) }
     }
 
     private static func shape(_ points: [(CGFloat, CGFloat)], round: CGFloat = 0.8) {

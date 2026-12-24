@@ -3,7 +3,7 @@
 //! can turn off the stop on overheating or an almost empty battery.
 
 use crate::files;
-use crate::state::{Power, BATTERY_FLOOR, CLOSED_HOURS, LINGER_MS};
+use crate::state::{Power, BATTERY_FLOOR, CLOSED_HOURS};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::io;
@@ -12,24 +12,32 @@ use std::ops::RangeInclusive;
 pub const FLOORS: RangeInclusive<u8> = 10..=50;
 /// 0 is no limit.
 pub const CLOSED_LIMITS: RangeInclusive<u8> = 0..=12;
-/// Thermal pressure: warm, hot, overheating.
-pub const HEAT_STOPS: RangeInclusive<u8> = 1..=3;
+/// Battery temperature in °C.
+pub const HEAT_STOPS: RangeInclusive<u8> = 40..=55;
+/// How long the heat has to last.
+pub const HEAT_SECS: u64 = 60;
+/// How long a hold outlasts the power, in seconds.
+pub const POWER_WAITS: RangeInclusive<u16> = 0..=600;
+/// The thermal pressure at which macOS itself calls the Mac overheated. It
+/// ends a hold whatever the battery's temperature is.
+pub const OVERHEATED: u64 = 3;
+/// How much sooner a closed Mac stops on battery, in °C.
+pub const SOONER: i64 = 5;
+/// How far it has to cool down again, so a reading at the limit can't flap.
+const COOLED: i64 = 3;
 /// Also bounds a timer after the wall clock is set back.
 pub const TIMER_MAX_S: i64 = 24 * 3600;
 
 /// `Conditions::plugged_in` in the words that every version understands.
 pub const PLUGGED_IN: &str = r#"{"power":true}"#;
 
-/// What heat with the lid closed calls for. The power mode in System Settings
-/// is the user's and stays as it is.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Heat {
-    #[default]
-    None,
-    /// The app shows a notification.
-    Notify,
-    /// Let the Mac sleep.
-    Stop,
+/// How hot the Mac is, as far as it can be read.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Heat {
+    /// What macOS reports, 0 to 4.
+    pub pressure: Option<u64>,
+    /// Of the battery.
+    pub celsius: Option<i64>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,8 +62,11 @@ pub struct Conditions {
     pub display: bool,
     /// Lock the screen when the lid opens on a Mac that stayed awake.
     pub lock_on_open: bool,
-    /// The thermal pressure that ends a hold with the lid closed.
+    /// The battery temperature in °C that ends a hold with the lid closed. On
+    /// battery it is `SOONER` less.
     pub heat_stop: u8,
+    /// How long to stay awake after the power is gone, in seconds.
+    pub power_wait: u16,
     pub battery_floor: u8,
     /// How long a closed Mac may stay awake on battery.
     pub closed_hours: u8,
@@ -72,7 +83,8 @@ impl Default for Conditions {
             awake_closed: true,
             display: true,
             lock_on_open: false,
-            heat_stop: *HEAT_STOPS.end(),
+            heat_stop: 50,
+            power_wait: 20,
             battery_floor: BATTERY_FLOOR,
             closed_hours: CLOSED_HOURS,
         }
@@ -80,7 +92,7 @@ impl Default for Conditions {
 }
 
 impl Conditions {
-    /// What every version before 0.9 did without being asked.
+    /// On by itself while external power is connected.
     pub fn plugged_in() -> Self {
         Conditions {
             on_power: true,
@@ -101,8 +113,13 @@ impl Conditions {
     pub fn parse(text: &str) -> Result<Self, String> {
         let mut fields: Map<String, Value> =
             serde_json::from_str(text).map_err(|e| e.to_string())?;
+        // 0.9 left such a file as it was until the next change.
         if !fields.contains_key("on_power") {
             upgrade(&mut fields)?;
+        }
+        // 0.9 had three levels of thermal pressure instead of a temperature.
+        if let Some(level @ 1..=3) = fields.get("heat_stop").and_then(Value::as_u64) {
+            fields.insert("heat_stop".into(), (35 + 5 * level).into());
         }
         let names: Vec<_> = fields.keys().cloned().collect();
         let c: Conditions =
@@ -111,10 +128,12 @@ impl Conditions {
         if let Some(name) = names.iter().find(|n| known.get(n).is_none()) {
             return Err(format!("unknown field {name}"));
         }
+        let wide = |r: RangeInclusive<u8>| u16::from(*r.start())..=u16::from(*r.end());
         for (name, value, range) in [
-            ("battery_floor", c.battery_floor, FLOORS),
-            ("closed_hours", c.closed_hours, CLOSED_LIMITS),
-            ("heat_stop", c.heat_stop, HEAT_STOPS),
+            ("battery_floor", c.battery_floor.into(), wide(FLOORS)),
+            ("closed_hours", c.closed_hours.into(), wide(CLOSED_LIMITS)),
+            ("heat_stop", c.heat_stop.into(), wide(HEAT_STOPS)),
+            ("power_wait", c.power_wait, POWER_WAITS),
         ] {
             if !range.contains(&value) {
                 return Err(format!("{name} must be {range:?}"));
@@ -149,26 +168,25 @@ impl Conditions {
             unlimited: self.unlimited,
             off_at: self.off_at,
             on_power: self.on_power,
-            linger_ms: if self.on_power { LINGER_MS } else { 0 },
+            linger_ms: if self.on_power {
+                u64::from(self.power_wait) * 1000
+            } else {
+                0
+            },
         }
     }
 
-    /// What this thermal pressure (0 to 4) calls for with the lid closed: a
-    /// notice one level before the stop. On battery, where the Mac may be in
-    /// a bag, both come one level sooner.
-    pub fn heat(&self, pressure: u64, power: Power) -> Heat {
-        let stop = u64::from(self.heat_stop);
-        let level = match pressure {
-            0 => return Heat::None,
-            p => p + u64::from(power == Power::Battery),
-        };
-        if level >= stop {
-            Heat::Stop
-        } else if level + 1 == stop {
-            Heat::Notify
-        } else {
-            Heat::None
+    /// Whether a closed Mac is too hot, or still is after a stop. On battery,
+    /// where it may be in a bag, both signals count sooner.
+    pub fn too_hot(&self, heat: Heat, power: Power, stopped: bool) -> Option<bool> {
+        let sooner = power == Power::Battery;
+        let limit = i64::from(self.heat_stop)
+            - if sooner { SOONER } else { 0 }
+            - if stopped { COOLED } else { 0 };
+        if heat.celsius.is_some_and(|c| c >= limit) {
+            return Some(true);
         }
+        heat.pressure.map(|p| p >= OVERHEATED - u64::from(sooner))
     }
 }
 
@@ -253,7 +271,7 @@ mod tests {
         for power in [Power::Ac, Power::Battery, Power::Unknown] {
             assert_eq!(c.reasons(0).on(power), None);
         }
-        assert!(!c.lock_on_open && c.awake_closed && c.heat_stop == 3);
+        assert!(!c.lock_on_open && c.awake_closed && c.heat_stop == 50);
         assert_eq!(Conditions::parse(PLUGGED_IN), Ok(Conditions::plugged_in()));
         assert_eq!(
             Conditions::plugged_in().reasons(0).on(Power::Ac),
@@ -320,6 +338,9 @@ mod tests {
             r#"{"closed_hours":-1}"#,
             r#"{"heat_stop":0}"#,
             r#"{"heat_stop":4}"#,
+            r#"{"heat_stop":39}"#,
+            r#"{"heat_stop":56}"#,
+            r#"{"power_wait":601}"#,
             r#"{"until":"tomorrow"}"#,
             r#"{"on_power":1}"#,
             r#"{"power":1}"#,
@@ -382,33 +403,46 @@ mod tests {
     }
 
     #[test]
-    fn heat_stops_at_the_chosen_level_and_one_sooner_on_battery() {
-        use Heat::{None, Notify, Stop};
-        for (heat_stop, plugged, battery) in [
-            (
-                1,
-                [None, Stop, Stop, Stop, Stop],
-                [None, Stop, Stop, Stop, Stop],
-            ),
-            (
-                2,
-                [None, Notify, Stop, Stop, Stop],
-                [None, Stop, Stop, Stop, Stop],
-            ),
-            (
-                3,
-                [None, None, Notify, Stop, Stop],
-                [None, Notify, Stop, Stop, Stop],
-            ),
-        ] {
-            let c = Conditions {
-                heat_stop,
-                ..Conditions::default()
+    fn heat_stops_at_the_chosen_temperature_and_sooner_on_battery() {
+        let at = |c: &Conditions, power, celsius, pressure, stopped| {
+            let heat = Heat {
+                pressure: Some(pressure),
+                celsius,
             };
-            let on = |power| [0, 1, 2, 3, 4].map(|p| c.heat(p, power));
-            assert_eq!(on(Power::Ac), plugged);
-            assert_eq!(on(Power::Unknown), plugged);
-            assert_eq!(on(Power::Battery), battery);
+            c.too_hot(heat, power, stopped) == Some(true)
+        };
+        let c = Conditions::default();
+        for (power, limit, pressure) in [
+            (Power::Ac, 50, 3),
+            (Power::Unknown, 50, 3),
+            (Power::Battery, 45, 2),
+        ] {
+            assert!(!at(&c, power, Some(limit - 1), 0, false));
+            assert!(at(&c, power, Some(limit), 0, false));
+            // It has to cool down by three degrees.
+            assert!(at(&c, power, Some(limit - 3), 0, true));
+            assert!(!at(&c, power, Some(limit - 4), 0, true));
+            // macOS outranks the temperature, also without one.
+            for celsius in [None, Some(20)] {
+                assert!(!at(&c, power, celsius, pressure - 1, false));
+                assert!(at(&c, power, celsius, pressure, false));
+            }
+        }
+        let only = |celsius| Heat {
+            pressure: None,
+            celsius: Some(celsius),
+        };
+        assert_eq!(c.too_hot(only(50), Power::Ac, false), Some(true));
+        assert_eq!(c.too_hot(only(49), Power::Ac, false), None);
+    }
+
+    #[test]
+    fn the_levels_of_0_9_become_temperatures() {
+        for (level, celsius) in [(1, 40), (2, 45), (3, 50)] {
+            let old = format!(r#"{{"on_power":true,"heat_stop":{level},"battery_floor":30}}"#);
+            let c = Conditions::parse(&old).unwrap();
+            assert_eq!((c.heat_stop, c.battery_floor), (celsius, 30));
+            assert_eq!(c.power_wait, 20);
         }
     }
 
@@ -417,18 +451,20 @@ mod tests {
         fn accepted_files_round_trip(
             (until, off_at) in any::<(Option<i64>, Option<i64>)>(),
             (unlimited, on_power, awake_closed) in any::<(bool, bool, bool)>(),
-            (display, lock_on_open) in any::<(bool, bool)>(), heat_stop in HEAT_STOPS,
+            (display, lock_on_open) in any::<(bool, bool)>(),
+            (heat_stop, power_wait) in (HEAT_STOPS, POWER_WAITS),
             battery_floor in FLOORS, closed_hours in CLOSED_LIMITS,
             noise in "\\PC{0,80}",
         ) {
             let c = Conditions {
                 until, unlimited, off_at, on_power, awake_closed, display, lock_on_open,
-                heat_stop, battery_floor, closed_hours,
+                heat_stop, power_wait, battery_floor, closed_hours,
             };
             let text = serde_json::to_string(&c).unwrap();
             prop_assert_eq!(Conditions::parse(&text).unwrap(), c);
             for power in [Power::Ac, Power::Battery, Power::Unknown] {
-                prop_assert_eq!(c.heat(3, power), Heat::Stop);
+                let heat = Heat { pressure: Some(OVERHEATED), celsius: None };
+                prop_assert_eq!(c.too_hot(heat, power, false), Some(true));
             }
             if let Ok(parsed) = Conditions::parse(&noise) {
                 prop_assert!(FLOORS.contains(&parsed.battery_floor));

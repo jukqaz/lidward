@@ -51,10 +51,12 @@ build brightness-policy Lidward/Services/BrightnessPolicy.swift tests/brightness
 build brightness-session Lidward/Services/BrightnessPolicy.swift Lidward/Services/BrightnessSession.swift \
   $status Lidward/Services/LidwardCLI.swift Lidward/Support/Language.swift tests/brightness-session/main.swift
 build status $status Lidward/Models/LogEvent.swift Lidward/Models/Notice.swift \
-  Lidward/Support/Preferences.swift Lidward/Services/LidwardCLI.swift Lidward/Services/ScreenLock.swift \
+  Lidward/Support/AppLog.swift Lidward/Support/Preferences.swift Lidward/Services/LidwardCLI.swift Lidward/Services/ScreenLock.swift \
   Lidward/Support/Language.swift tests/status/main.swift
 build wifi Lidward/Services/WiFi.swift tests/wifi/main.swift
 build updates Lidward/Services/LidwardCLI.swift Lidward/Services/AppUpdate.swift Lidward/Services/FileSwap.swift \
   Lidward/Support/Language.swift tests/updates/main.swift
+sh tests/handoff.sh compile &
+pids="$pids $!"
 for pid in $pids; do wait "$pid"; done
 for name in brightness-policy brightness-session status wifi updates; do "$out/$name"; done

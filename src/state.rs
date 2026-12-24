@@ -28,8 +28,6 @@ pub const FLOOR_HYSTERESIS: u8 = 5;
 pub const CLOSED_HOURS: u8 = 4;
 /// One stray reading in a bag must not start that count over.
 pub const CLOSED_RESET_MS: u64 = 5_000;
-/// How long a hold outlasts the power, so a short cut puts nothing to sleep.
-pub const LINGER_MS: u64 = 20_000;
 /// The power has to stay connected this long before it earns another wait,
 /// so a flickering supply can't add up to a hold without an end.
 pub const MET_STABLE_MS: u64 = 60_000;
@@ -164,7 +162,8 @@ pub enum Action {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
     PowerChanged(Power),
-    Lingering,
+    /// Seconds left: a cable that came loose moments ago already used some.
+    Lingering(u64),
     LidOpened,
     Holding(Reason),
     Conflict,
@@ -213,6 +212,11 @@ pub struct Step {
 }
 
 impl Step {
+    pub fn writes_flag(&self) -> bool {
+        let writes = |a: &Action| matches!(a, Action::SetSleepDisabled(_));
+        self.actions.iter().any(writes)
+    }
+
     /// Saving ownership can take time. Recheck only for disruptive commands,
     /// keeping a confirmed release even if new readings veto the command.
     pub fn recheck_sleep(&mut self, m: &mut Memory, valid: impl FnOnce() -> Option<bool>) {
@@ -405,6 +409,22 @@ impl Memory {
         Some(left.div_ceil(1000))
     }
 
+    /// A restart must not end a hold the user chose for battery. If no daemon
+    /// comes back, the guard releases the flag within a minute.
+    pub fn releases_on_stop(&self, i: &Inputs, last: Phase) -> bool {
+        self.owned
+            && ((i.power == Power::Battery
+                && i.reasons.on(i.power).is_none()
+                && self.linger_left(i).is_none())
+                || i.hot
+                || self.battery_stop(i)
+                || matches!(
+                    last,
+                    Phase::Released | Phase::BatteryLow | Phase::Hot | Phase::ClosedLimit
+                )
+                || self.releasing())
+    }
+
     fn missing_reading(&mut self) {
         if self.sleep_requests > 0 && self.power_gap.is_none() {
             self.clear_bag();
@@ -566,7 +586,8 @@ pub fn step(m: &mut Memory, i: &Inputs) -> Step {
     let reason = i.reasons.on(i.power).filter(|_| !shut);
     let lingers = lingers && !shut && stopped.is_none() && reason.is_none();
     if lingers && !waited {
-        s.events.push(Event::Lingering);
+        let left = m.linger_left(i).unwrap_or_default();
+        s.events.push(Event::Lingering(left));
     }
     let reason = reason.or(m.reason.filter(|_| lingers));
     if let (None, Some(reason)) = (stopped, reason) {
@@ -1636,7 +1657,7 @@ mod tests {
                 let s = step(&mut m, &waits(t, Power::Battery, true, true));
                 assert_eq!(s.actions, [], "{t}s");
                 assert_eq!((s.phase, s.display_hold), (Phase::Holding, Some(true)));
-                assert_eq!(s.events.contains(&Event::Lingering), t == 1);
+                assert_eq!(s.events.contains(&Event::Lingering(OUT)), t == 1);
                 assert_eq!(
                     m.linger_left(&waits(0, Power::Battery, true, true)),
                     Some(OUT + 1 - t)
@@ -1669,7 +1690,7 @@ mod tests {
     #[test]
     fn a_flickering_supply_uses_up_the_wait() {
         let mut m = owned();
-        let mut out = 0;
+        let (mut out, mut told) = (0, vec![]);
         for t in 0..200 {
             // Off for 19 s, on for 6 s, again and again.
             let power = if t % 25 < 6 {
@@ -1679,11 +1700,16 @@ mod tests {
             };
             let s = step(&mut m, &waits(t, power, true, true));
             out += u64::from(power == Power::Battery);
+            told.extend(s.events.iter().filter_map(|e| match e {
+                Event::Lingering(left) => Some(*left),
+                _ => None,
+            }));
             if s.actions.contains(&Action::SetSleepDisabled(false)) {
                 break;
             }
         }
         assert!((OUT..=OUT + 3).contains(&out), "{out}");
+        assert_eq!(told, [OUT, 2]);
     }
 
     #[test]
@@ -2267,5 +2293,36 @@ mod tests {
             assert_eq!(m.reason, Some(Reason::On));
         }
         assert_eq!(m.closed_ms, spent);
+    }
+
+    #[test]
+    fn a_restart_keeps_only_a_hold_that_is_still_wanted() {
+        let i = Inputs {
+            reasons: Reasons {
+                unlimited: true,
+                ..NONE
+            },
+            battery: Battery {
+                percent: Some(60),
+                discharging: true,
+            },
+            ..inp(0, Power::Battery, true, true)
+        };
+        let releases = |i: &Inputs, last| owned().releases_on_stop(i, last);
+        assert!(!releases(&i, Phase::Holding));
+        assert!(releases(&i, Phase::ClosedLimit));
+        assert!(releases(&Inputs { hot: true, ..i }, Phase::Holding));
+        let low = Inputs {
+            battery_floor: 61,
+            ..i
+        };
+        assert!(releases(&low, Phase::Holding));
+        // Unplugged in this very tick, turned on by that power alone.
+        let unplugged = Inputs {
+            reasons: PLUGGED,
+            ..i
+        };
+        assert!(releases(&unplugged, Phase::Holding));
+        assert!(!Memory::default().releases_on_stop(&i, Phase::Released));
     }
 }

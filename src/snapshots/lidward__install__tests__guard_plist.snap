@@ -1,26 +1,22 @@
 ---
-source: src/cli.rs
-expression: "plist_text(files::LABEL, &[\"daemon\"], true)"
+source: src/install.rs
+expression: "plist_text(files::GUARD_LABEL, &[\"guard\"], false)"
 ---
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  <string>io.github.jukqaz.lidward</string>
+  <string>io.github.jukqaz.lidward.guard</string>
   <key>ProgramArguments</key>
   <array>
     <string>/usr/local/libexec/lidward</string>
-    <string>daemon</string>
+    <string>guard</string>
   </array>
-  <key>RunAtLoad</key>
-  <true/>
-  <key>KeepAlive</key>
-  <true/>
+  <key>StartInterval</key>
+  <integer>60</integer>
   <key>ProcessType</key>
-  <string>Interactive</string>
-  <key>ThrottleInterval</key>
-  <integer>5</integer>
+  <string>Background</string>
   <key>StandardErrorPath</key>
   <string>/var/log/lidward/stderr.log</string>
 </dict>

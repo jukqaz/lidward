@@ -1,7 +1,7 @@
 import Foundation
 
 /// A safety stop. It has the same name in the panel, the notice and the log.
-enum SafetyStop {
+enum SafetyStop: CaseIterable {
     case heat, battery, time
 
     var title: String {
@@ -9,6 +9,15 @@ enum SafetyStop {
         case .heat: tr("발열로 중지됨", "Paused: Heat")
         case .battery: tr("배터리 부족으로 중지됨", "Paused: Low Battery")
         case .time: tr("시간 제한으로 중지됨", "Paused: Time Limit")
+        }
+    }
+
+    /// How often it happened, in a list.
+    func times(_ count: Int) -> String {
+        switch self {
+        case .heat: tr("발열 \(count)회", "Heat \(count)")
+        case .battery: tr("배터리 부족 \(count)회", "Low battery \(count)")
+        case .time: tr("시간 제한 \(count)회", "Time limit \(count)")
         }
     }
 }
@@ -24,7 +33,7 @@ extension DaemonStatus {
         if let reason = report.updateWaitReason { return reason }
         if lidClosed == true {
             guard let thermalPressure, let battery else { return Words.checking }
-            if !(0...2).contains(thermalPressure) { return tr("식기를 기다리는 중", "Waiting to cool down") }
+            if !(0...2).contains(thermalPressure) { return tr("macOS 과열 경고 중", "macOS reports overheating") }
             if battery < 20 { return tr("배터리 20% 이상 필요", "Needs 20% battery") }
         }
         return nil
@@ -52,19 +61,21 @@ extension DaemonStatus {
     private static var unknown: String { tr("상태를 알 수 없음", "Status Unknown") }
     private static var turningOn: String { tr("켜는 중", "Turning On") }
     private static var turningOff: String { tr("끄는 중", "Turning Off") }
+    private static var notOn: String { tr("켜지 못함", "Couldn’t Turn On") }
+    private static var notOff: String { tr("끄지 못함", "Couldn’t Turn Off") }
     static var screenMayTurnOff: String { tr("화면이 꺼질 수 있음", "Screen May Turn Off") }
     static var settingsUnreadable: String { tr("설정을 읽지 못함", "Settings Unreadable") }
     private static var sleepsClosed: String { tr("덮개를 닫으면 절전", "Sleeps when the lid closes") }
-    private static var weakPower: String { tr("전력 부족 · 배터리 줄어듦", "Weak power, battery draining") }
+    private static var weakPower: String { tr("전원 연결됨 · 배터리는 줄어드는 중", "Plugged in, battery still draining") }
 
     /// Something other than plain on, off or a safety pause.
     var issue: String? {
         guard running else { return nil }
         if phase == "unknown-power" || (power != "AC" && power != "battery" && !protecting) { return Self.unknown }
         guard let sleepDisabled, !serviceVersionUnknown else { return Self.unknown }
-        if wantsHold && !sleepDisabled { return Self.turningOn }
+        if wantsHold && !sleepDisabled { return refused ? Self.notOn : Self.turningOn }
         if sleepDisabled && pendingSleepDisabled == nil && owned == nil { return Self.unknown }
-        if !wantsHold && sleepDisabled && !externalHold { return Self.turningOff }
+        if !wantsHold && sleepDisabled && !externalHold { return refused ? Self.notOff : Self.turningOff }
         if !displayHeld && (displayRequested ?? holding) {
             return Self.screenMayTurnOff
         }
@@ -80,15 +91,29 @@ extension DaemonStatus {
         guard running, protecting, wanted else { return nil }
         switch phase {
         case "thermal":
-            return (SafetyStop.heat.title, tr("식으면 다시 켜짐", "Resumes when cool"))
+            let cool = heatLimit - Choice.cooled
+            // Below that, only macOS itself still calls the Mac too hot. Services
+            // before 0.10 know nothing else.
+            guard let celsius, celsius >= cool, !needsServiceUpdate else {
+                return (SafetyStop.heat.title, tr("macOS 과열 경고 · 끝나면 켜짐", "macOS heat warning · resumes after"))
+            }
+            return (
+                SafetyStop.heat.title,
+                tr("배터리 \(celsius)°C · \(cool)°C 미만이면 켜짐", "Battery \(celsius)°C · resumes below \(cool)°C")
+            )
         case "battery-low":
             return (
                 SafetyStop.battery.title,
                 power == "AC"
-                    ? tr("충전되면 다시 켜짐", "Resumes when charged") : tr("전원을 연결하면 다시 켜짐", "Resumes when plugged in")
+                    ? tr("\(choice.floor)% 미만 · 충전이 시작되면 켜짐", "Below \(choice.floor)% · resumes when charging")
+                    : tr("\(choice.floor)% 미만 · 전원을 연결하면 켜짐", "Below \(choice.floor)% · plug in to resume")
             )
         default:
-            return (SafetyStop.time.title, tr("열거나 전원을 연결하면 다시 켜짐", "Open or plug in to resume"))
+            let hours = choice.closedHours
+            return (
+                SafetyStop.time.title,
+                tr("배터리로 \(hours)시간 · 덮개를 열면 켜짐", "\(hours) hr on battery · open to resume")
+            )
         }
     }
 
@@ -106,7 +131,11 @@ extension DaemonStatus {
     var summary: String {
         guard running, !needsServiceUpdate else { return tr("관리자 암호 한 번 입력", "Needs your password once") }
         if settingsError != nil { return tr("아래에서 다시 고르세요", "Choose again below") }
-        if issue != nil { return tr("잠시 기다려 주세요", "Just a moment") }
+        if let issue {
+            return issue == Self.notOn || issue == Self.notOff
+                ? tr("macOS가 거부함 · 다시 시도하는 중", "macOS refused · trying again")
+                : tr("잠시 기다려 주세요", "Just a moment")
+        }
         if let pause { return pause.note }
         guard holding else {
             if wanted, !keepsAwake { return tr("덮개를 열면 켜짐", "Turns on when the lid opens") }
@@ -120,13 +149,13 @@ extension DaemonStatus {
         if let clock { return tr("\(clock)까지 켜짐", "On until \(clock)") }
         if power == "AC" && discharging { return Self.weakPower }
         if let graceSeconds {
-            return tr("전원 끊김 · \(graceSeconds)초 뒤 꺼짐", "Power lost · off in \(graceSeconds) sec")
+            let left = graceSeconds < 60 ? tr("\(graceSeconds)초", "\(graceSeconds) sec") : Self.countdown(graceSeconds)
+            return tr("전원 끊김 · \(left) 뒤 꺼짐", "Power lost · off in \(left)")
         }
         if !choice.awakeClosed { return Self.sleepsClosed }
-        guard choice.unlimited else { return tr("전원이 끊기면 꺼짐", "Turns off when unplugged") }
         return power == "AC"
             ? tr("덮개를 닫아도 켜짐", "Stays on with the lid closed")
-            : tr("배터리 \(choice.floor)%에서 중지", "Pauses at \(choice.floor)% battery")
+            : tr("배터리 \(choice.floor)% 미만이면 중지", "Pauses below \(choice.floor)% battery")
     }
 
     /// What follows a timer; nil if external power keeps it on.
@@ -147,11 +176,18 @@ extension DaemonStatus {
         return date.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: Locale(components: parts)))
     }
 
+    /// “3:20:05”, or “20:05” within the last hour.
+    static func countdown(_ seconds: Int) -> String {
+        func two(_ n: Int) -> String { n < 10 ? "0\(n)" : "\(n)" }
+        let (hours, minutes, rest) = (seconds / 3600, seconds / 60 % 60, two(seconds % 60))
+        return hours > 0 ? "\(hours):\(two(minutes)):\(rest)" : "\(minutes):\(rest)"
+    }
+
     /// “3시간 20분”.
     static func duration(_ minutes: Int) -> String {
         let (hours, rest) = (minutes / 60, minutes % 60)
         let parts = [
-            hours > 0 ? tr("\(hours)시간", "\(hours) hr") : nil, rest > 0 ? tr("\(rest)분", "\(rest) min") : nil,
+            hours > 0 ? tr("\(hours)시간", "\(hours)h") : nil, rest > 0 ? tr("\(rest)분", "\(rest)m") : nil,
         ]
         return parts.compactMap { $0 }.joined(separator: " ")
     }

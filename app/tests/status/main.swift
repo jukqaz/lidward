@@ -42,6 +42,14 @@ let pending = status {
     $0.pendingSleepDisabled = true
 }
 check("a request alone is not a confirmed hold", !pending.holding && pending.issue == "켜는 중")
+let refused = status {
+    $0.sleepDisabled = false
+    $0.refused = true
+}
+check(
+    "a change macOS turned down doesn’t ask to wait",
+    refused.title == "켜지 못함" && refused.summary.contains("거부함"))
+check("an earlier refusal says nothing about a hold that works", status { $0.refused = true }.title == ready.title)
 let effective = status { $0.owned = false }
 check(
     "effective external hold keeps display management without claiming ownership",
@@ -74,7 +82,7 @@ let pausing = status {
 }
 check(
     "the reason for a pause is known before the release is confirmed",
-    pausing.title == "끄는 중" && pausing.pause?.title == "배터리 부족으로 중지됨" && pausing.pause?.note == "전원을 연결하면 다시 켜짐")
+    pausing.title == "끄는 중" && pausing.pause?.title == "배터리 부족으로 중지됨" && pausing.pause?.note == "20% 미만 · 전원을 연결하면 켜짐")
 check(
     "a safety stop pauses only what the user chose",
     [(false, "AC"), (true, "battery")].allSatisfy { trigger, power in
@@ -139,10 +147,6 @@ let blocked = [
         $0.lidClosed = true
         $0.owned = false
     },
-    status {
-        $0.lidClosed = true
-        $0.phase = "grace"
-    },
     status { $0.power = "battery" }, status { $0.discharging = true },
     status { $0.settingsError = "malformed" }, status { $0.sleepDisabled = nil }, status { $0.phase = "thermal" },
     status { $0.pendingSleepDisabled = false }, pending, foreign, releasing, failedDisplay,
@@ -181,6 +185,42 @@ let folded = LogEvent.read([line("sleep", 7), line("sleep", 6), line("system_sle
 check("going to sleep differs from waking", folded.events.map(\.title) == ["깨어남", "절전"])
 let tie = LogEvent.read([line("released", 2), line("holding", 2)].joined(separator: "\n"))
 check("keep original sequence for equal timestamps", tie.events.map(\.title) == ["켜짐", "꺼짐"])
+/// Minutes after 1 a.m., with the state the service writes on most lines.
+func moment(_ event: String, _ minute: Int, _ phase: String, _ power: String, _ lid: String, slept: Int = 0) -> String {
+    let time = String(format: "%02d:%02d", 1 + minute / 60, minute % 60)
+    return #"{"timestamp":"2026-12-01T\#(time):00.000Z","event":"\#(event)","message":"","phase":"\#(phase)","#
+        + #""power":"\#(power)","lid":"\#(lid)","slept_s":\#(slept)}"#
+}
+func usage(_ lines: [String], minute: Int) -> (closed: Int, battery: Int, pauses: [SafetyStop: Int]) {
+    let now = ISO8601DateFormatter().date(from: "2026-12-01T01:00:00Z") ?? .distantPast
+    let u = LogEvent.read(lines.joined(separator: "\n"), now: now.addingTimeInterval(Double(minute * 60))).usage
+    return (Int(u.closed / 60), Int(u.battery / 60), u.pauses)
+}
+let day = [
+    moment("holding", 0, "holding", "AC", "open"), moment("changed", 5, "holding", "AC", "closed"),
+    moment("snapshot", 15, "holding", "AC", "closed"), moment("changed", 25, "holding", "battery", "closed"),
+    moment("thermal", 30, "thermal", "battery", "closed"), moment("released", 30, "thermal", "battery", "closed"),
+    moment("snapshot", 45, "thermal", "battery", "closed"),
+]
+check("the week adds up", usage(day, minute: 60) == (25, 5, [.heat: 1]))
+check(
+    "it counts up to now, but not hours without a line",
+    usage(Array(day.prefix(4)), minute: 35) == (30, 10, [:])
+        && usage(Array(day.prefix(4)), minute: 600) == (40, 20, [:]))
+check(
+    "neither sleep nor a stopped service counts",
+    usage(
+        [
+            moment("holding", 0, "holding", "AC", "closed"),
+            moment("system_sleep", 15, "holding", "AC", "closed", slept: 600), line("stop", 0),
+        ].map { $0.replacingOccurrences(of: "01:00:00.100", with: "01:20:00.000") }, minute: 90) == (10, 0, [:]))
+check(
+    "a stop that changed nothing isn’t counted",
+    usage([line("battery_low", 1), line("closed_limit", 2)], minute: 5).pauses.isEmpty)
+let week = (0..<3_000).map { moment("snapshot", $0 % 1_200, "holding", "AC", "closed") }.joined(separator: "\n")
+let reading = Date()
+_ = LogEvent.read(week)
+check("a week of the log reads in a moment", Date().timeIntervalSince(reading) < 1)
 func started(_ version: String, _ second: Int) -> String {
     line("start", second).replacingOccurrences(of: #""event""#, with: #""version":"\#(version)","event""#)
 }
@@ -202,12 +242,6 @@ let oldNetworkEvents = LogEvent.read(
     [line("wifi", 1, message: "power cycle starting"), line("network", 2, message: "network is back")].joined(
         separator: "\n"))
 check("ignore retired network events", oldNetworkEvents.complete && oldNetworkEvents.events.isEmpty)
-
-check("FileVault unavailable", FileVault.read { _ in "permission denied" } == .unavailable)
-check("cannot confirm authenticated restart", FileVault.read { $0 == "isactive" ? "true" : "" } == .unavailable)
-check("FileVault off", FileVault.read { _ in "false" } == .off)
-check("FileVault supported", FileVault.read { _ in "true" } == .supported)
-check("FileVault unsupported", FileVault.read { $0 == "isactive" ? "true" : "false" } == .unsupported)
 
 let settingsFile = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 if mkfifo(settingsFile.path, 0o600) != 0 { fatalError("fixture") }
@@ -238,34 +272,37 @@ check("a malformed version is unknown", try loadReport().serviceVersionUnknown)
 report["version"] = current
 report["clamshell_sleeps"] = false
 report["reason"] = "timer"
-report["heat_notice"] = true
 report["grace_remaining_s"] = 12
 report["power_muted"] = true
 report["closed_min"] = 30
 var saved: [String: Any] = [
     "until": 1_800_000_000, "off_at": 7, "unlimited": true, "on_power": true, "awake_closed": false,
-    "display": false, "lock_on_open": true, "heat_stop": 1, "battery_floor": 35, "closed_hours": 0,
+    "display": false, "lock_on_open": true, "heat_stop": 42, "power_wait": 45,
+    "battery_floor": 35, "closed_hours": 0,
 ]
 report["conditions"] = saved
-report["readings"] = ["charging": true, "minutes": NSNull(), "celsius": 31, "watts": 19, "charger_watts": 94]
+report["readings"] = [
+    "charging": true, "minutes": NSNull(), "celsius": 31, "celsius_max": 46,
+]
 let chosen = try loadReport()
 check(
     "read the measurements",
-    chosen.charging == true && chosen.minutes == nil && chosen.celsius == 31 && chosen.watts == 19
-        && chosen.chargerWatts == 94)
+    chosen.charging == true && chosen.minutes == nil && chosen.celsius == 31 && chosen.celsiusMax == 46)
 let everything = Choice(
     until: Date(timeIntervalSince1970: 1_800_000_000), unlimited: true, onPower: true, awakeClosed: false,
-    lockOnOpen: true, display: false, heat: .warm, floor: 35, closedHours: 0)
+    lockOnOpen: true, display: false, heat: 42, powerWait: 45, floor: 35,
+    closedHours: 0)
 check("read every option", chosen.choice == everything)
 check(
     "read the state behind it",
-    chosen.reason == "timer" && chosen.heatNotice && chosen.graceSeconds == 12 && chosen.powerMuted
+    chosen.reason == "timer" && chosen.graceSeconds == 12 && chosen.powerMuted
         && chosen.closedMinutes == 30 && chosen.clamshellSleeps == false)
 report["readings"] = "?"
 report["grace_remaining_s"] = NSNull()
 check("measurements may be missing", try loadReport().celsius == nil && loadReport().graceSeconds == nil)
 saved = [
-    "until": NSNull(), "heat_stop": 4, "battery_floor": 5, "closed_hours": 13, "awake_closed": "no",
+    "until": NSNull(), "heat_stop": 3, "power_wait": 900, "battery_floor": 5, "closed_hours": 13,
+    "awake_closed": "no",
     "on_power": NSNull(),
 ]
 report["conditions"] = saved
@@ -340,14 +377,19 @@ for (hours, stays) in [(4, true), (2, true), (1, false), (0, true)] {
 }
 
 let now = Date()
-func minutesLeft(_ seconds: Double) -> Int? {
-    status { $0.choice.until = now.addingTimeInterval(seconds) }.minutesLeft(at: now)
+func secondsLeft(_ seconds: Double) -> Int? {
+    status { $0.choice.until = now.addingTimeInterval(seconds) }.secondsLeft(at: now)
 }
 check(
-    "a started minute still counts",
-    minutesLeft(1) == 1 && minutesLeft(60) == 1 && minutesLeft(61) == 2 && minutesLeft(0) == nil
-        && minutesLeft(-5) == nil
+    "a started second still counts",
+    secondsLeft(0.4) == 1 && secondsLeft(60) == 60 && secondsLeft(60.5) == 61 && secondsLeft(0) == nil
+        && secondsLeft(-5) == nil
 )
+check(
+    "a countdown to the second",
+    [9, 60, 754, 3599, 3600, 43_200].map(DaemonStatus.countdown) == [
+        "0:09", "1:00", "12:34", "59:59", "1:00:00", "12:00:00",
+    ])
 check(
     "durations read naturally",
     [1, 60, 61, 240].map(DaemonStatus.duration) == ["1분", "1시간", "1시간 1분", "4시간"])
@@ -361,19 +403,19 @@ check(
 
 let measured = status {
     ($0.battery, $0.thermalPressure, $0.lidClosed) = (80, 0, true)
-    ($0.charging, $0.celsius, $0.watts, $0.chargerWatts) = (false, 31, 19, 94)
+    ($0.charging, $0.celsius) = (false, 31)
 }
 var unplugged = measured
 (unplugged.power, unplugged.discharging, unplugged.minutes) = ("battery", true, 200)
 (unplugged.battery, unplugged.thermalPressure, unplugged.celsius) = (19, 3, nil)
 check(
     "measurements read naturally",
-    measured.vitals.map(\.short) == ["80%", "31° 정상", "닫힘"]
-        && measured.vitals.map(\.full) == ["80% · 전원 연결됨", "정상 · 배터리 31°C", "닫힘"]
-        && measured.usage?.full == "19W · 충전기 94W" && !measured.vitals.contains(where: \.alert))
+    measured.vitals.map(\.short) == ["80%", "31°C", "닫힘"]
+        && measured.vitals.map(\.full) == ["80% · 전원 연결됨", "31°C", "닫힘"] && !measured.vitals.contains(where: \.alert))
 check(
     "a limit that is reached stands out",
-    unplugged.vitals.map(\.full) == ["19% · 3시간 20분 남음", "과열", "닫힘"] && unplugged.usage?.full == "19W"
+    unplugged.vitals.map(\.full) == ["19% · 3시간 20분 남음", "macOS 과열 경고", "닫힘"]
+        && unplugged.vitals.map(\.short) == ["19% · 3시간 20분", "과열", "닫힘"]
         && unplugged.vitals.map(\.alert) == [true, true, false])
 unplugged.power = "unknown"
 check("an unknown supply is not called plugged in", unplugged.vitals.first?.full == "19%")
@@ -417,12 +459,12 @@ most.until = nil
 check(
     "every option",
     most.arguments(from: Choice()).joined(separator: " ")
-        == "--for forever --on-power on --awake-closed off --lock-on-open on --display off --heat-stop 1"
-        + " --floor 35 --closed-hours 0")
+        == "--for forever --on-power on --awake-closed off --lock-on-open on --display off --power-wait 45"
+        + " --heat-stop 42 --floor 35 --closed-hours 0")
 check(
     "switched off again",
-    Choice().arguments(from: Choice(onPower: true, awakeClosed: false, heat: .hot))
-        == ["--on-power", "off", "--awake-closed", "on", "--heat-stop", "3"])
+    Choice().arguments(from: Choice(onPower: true, awakeClosed: false, heat: 45))
+        == ["--on-power", "off", "--awake-closed", "on", "--heat-stop", "50"])
 check(
     "one menu for the lid",
     LidAction.allCases.allSatisfy {
@@ -431,6 +473,32 @@ check(
         return c.lid == $0 && c.awakeClosed == ($0 != .sleep)
     })
 
+// Changing the wait after a power cut while it runs.
+let cut = status { ($0.power, $0.lidClosed, $0.graceSeconds, $0.choice.powerWait) = ("battery", true, 200, 300) }
+func waiting(_ seconds: Int) -> DaemonStatus {
+    var c = cut.choice
+    c.powerWait = seconds
+    return cut.after(c)
+}
+check("a longer wait goes on", waiting(600).graceSeconds == 500 && waiting(600).keepsAwake)
+check("one that is over already puts a closed Mac to sleep", waiting(60).graceSeconds == nil && !waiting(60).keepsAwake)
+check("turning it off ends the wait", !cut.after(cut.choice, now: ["--for", "off"]).keepsAwake)
+
+// What a stop for heat says has to be true whatever caused it.
+func stopped(_ celsius: Int, _ pressure: Int, on power: String) -> DaemonStatus {
+    status {
+        ($0.phase, $0.sleepDisabled, $0.owned, $0.lidClosed) = ("thermal", false, false, true)
+        ($0.celsius, $0.thermalPressure, $0.power, $0.choice.unlimited) = (celsius, pressure, power, true)
+    }
+}
+check("stopped by macOS just below the limit", stopped(48, 3, on: "AC").pause?.note == "배터리 48°C · 47°C 미만이면 켜짐")
+check(
+    "on battery macOS’s warning counts sooner, everywhere in the panel",
+    stopped(38, 2, on: "battery").pause?.note == "macOS 과열 경고 · 끝나면 켜짐"
+        && stopped(38, 2, on: "battery").vitals.contains { $0.short == "38°C 과열" })
+let justCut = status { ($0.power, $0.battery, $0.charging, $0.minutes) = ("battery", 64, true, 65) }
+check("the time to a full battery is not the time left", justCut.vitals.first?.full == "64%")
+
 // Notifications.
 func told(_ options: Options, _ states: DaemonStatus..., after: Double = 0) -> [Notice.Kind] {
     var notices = Notices()
@@ -438,7 +506,7 @@ func told(_ options: Options, _ states: DaemonStatus..., after: Double = 0) -> [
         notices.next(s, options, now: now.addingTimeInterval(Double(i) * after)).map(\.kind)
     }
 }
-let every = Options(notices: .all)
+let every = Options(alerts: Alerts(paused: true, ending: 5, heat: 5))
 let dark = status {
     ($0.phase, $0.sleepDisabled, $0.owned) = ("released", false, false)
     ($0.displayHeld, $0.displayRequested, $0.choice.onPower) = (false, false, false)
@@ -449,24 +517,51 @@ let hot = status {
 }
 check("nothing chosen, nothing said", told(Options(), ready, dark, ready, hot).isEmpty)
 check("the first report is not news", told(every, hot).isEmpty)
-check("on and off", told(every, ready, dark, dark, ready) == [.state, .state])
-check("a pause", told(Options(notices: .important), ready, dark, ready, hot, hot) == [.state])
-let warmer = status { $0.heatNotice = true }
-check("heat, once", told(Options(notices: .important), ready, warmer, warmer) == [.heat])
-check("nor heat, if nothing is wanted", told(Options(), ready, warmer).isEmpty)
+check("turning it on or off is no news", told(every, ready, dark, dark, ready).isEmpty)
+check("a pause", told(every, ready, dark, ready, hot, hot) == [.paused])
+/// Closed, with the battery at this temperature.
+func warm(_ celsius: Int?, on power: String = "AC") -> DaemonStatus {
+    status { ($0.lidClosed, $0.celsius, $0.power) = (true, celsius, power) }
+}
+check("5° before the stop, once", told(every, warm(44), warm(45), warm(46), warm(43), warm(45)) == [.heat])
+check(
+    "a missing reading or a short stop is no reason to say it again",
+    told(every, warm(44), warm(46), warm(nil), warm(46), status { $0.lidClosed = nil }, warm(46)) == [.heat])
+check(
+    "a service that measures no temperature promises nothing about it",
+    told(every, warm(44), status { ($0.lidClosed, $0.celsius, $0.version) = (true, 46, "0.9.0") }).isEmpty)
+check("again after it cooled down", told(every, warm(44), warm(45), warm(41), warm(45)) == [.heat, .heat])
+check("not with the lid open or unread", told(every, ready, status { $0.celsius = 49 }, warm(nil)).isEmpty)
+check("nor if nothing is wanted", told(Options(), warm(30), warm(49)).isEmpty)
+let onBattery = Choice(unlimited: true)
+check(
+    "sooner on battery",
+    [(39, []), (40, [.heat])].allSatisfy { (celsius: Int, want: [Notice.Kind]) in
+        var s = warm(celsius, on: "battery")
+        s.choice = onBattery
+        return s.heatLimit == 45 && told(every, warm(30), s) == want
+    })
 let ending = status { ($0.choice.until, $0.choice.onPower) = (now.addingTimeInterval(320), false) }
 check("five minutes before the end", told(every, ending, ending, ending, ending, after: 10) == [.ending])
 let powered = status { $0.choice.until = now.addingTimeInterval(320) }
 check("nothing ends if power keeps it on", told(every, powered, powered, powered, powered, after: 10).isEmpty)
 let short = status { ($0.choice.until, $0.choice.onPower) = (now.addingTimeInterval(240), false) }
 check("nor when it is close at the first report", told(every, short, short, after: 1).isEmpty)
-check("not for five minutes just chosen", told(every, dark, short, short, after: 1) == [.state])
+check("not for five minutes just chosen", told(every, dark, short, short, after: 1).isEmpty)
+/// What it says about the end, for the minutes chosen for each report.
+func warnings(_ reports: (at: Double, before: Int)...) -> [String] {
+    var notices = Notices()
+    let s = status { ($0.choice.until, $0.choice.onPower) = (now.addingTimeInterval(900), false) }
+    return reports.flatMap { report in
+        notices.next(s, Options(alerts: Alerts(ending: report.before)), now: now.addingTimeInterval(report.at))
+    }.map(\.title)
+}
+check("the time that is really left", warnings((0, 1), (720, 1), (725, 10)) == ["3분 뒤 꺼집니다"])
+check(
+    "a later warning chosen after the first",
+    warnings((0, 10), (301, 10), (400, 1), (841, 1)) == ["10분 뒤 꺼집니다", "1분 뒤 꺼집니다"])
 check("a silent service is not a change", told(every, ready, status { $0.fresh = false }, ready).isEmpty)
 let endless = status { $0.choice.unlimited = true }
-check(
-    "after 8 hours without an end, once",
-    told(Options(notices: .important), endless, endless, endless, endless, after: 5 * 3600) == [.long]
-        && told(Options(notices: .important), endless, ready, endless, after: 5 * 3600).isEmpty)
 check(
     "what follows a timer",
     Ending.allCases.map(dark.next) == Ending.allCases && ready.next(.sleep) == nil
@@ -496,32 +591,34 @@ foreignly.sleepDisabled = true
 check("another app keeps it on", ranOut((0, timing), (61, foreignly), (200, foreignly)) == 0)
 
 // Saved settings.
-let suite = "LidwardPreferencesTests.\(UUID().uuidString)"
+// A path, because macOS never deletes a file in Library/Preferences.
+let suite = FileManager.default.temporaryDirectory.appending(path: "LidwardPreferencesTests.\(UUID().uuidString)").path
 let store = UserDefaults(suiteName: suite)!
-func preferences(_ old: [String: Any] = [:], used: Bool = false) -> Preferences {
+func preferences(_ old: [String: Any] = [:]) -> Preferences {
     store.removePersistentDomain(forName: suite)
     for (key, value) in old { store.set(value, forKey: key) }
     let p = Preferences(store)
-    p.keepEarlierDefaults(used: used)
+    p.upgrade()
     return p
 }
 check("a new user starts with nothing on", preferences().options == Options())
-let earlier = Options(updates: .install, countdown: true, notices: .important)
-check("an earlier user keeps what was on", preferences(used: true).options == earlier)
 check(
-    "and what they had turned off",
-    preferences(["automaticUpdates": false, "notifyEvents": false, "menuBarCountdown": false]).options
-        == Options(updates: .never))
-let kept = preferences(used: true)
+    "0.9 had one level for notices and one delay for Wi-Fi",
+    preferences(["notices": "all", "reconnectWiFi": true]).options
+        == Options(alerts: every.alerts, wifiMinutes: 3)
+        && preferences(["notices": "never", "reconnectWiFi": false]).options == Options())
+let kept = preferences()
 let changed = Options(
-    updates: .notify, countdown: false, notices: .all, ending: .sleep, idleMinutes: 10, idleFloor: 0, wifi: true)
+    updates: .notify, countdown: false, alerts: Alerts(paused: false, ending: 1, heat: 10), ending: .sleep,
+    idleMinutes: 10, idleFloor: 0, wifiMinutes: 10)
 kept.options = changed
-kept.keepEarlierDefaults(used: true)
+kept.upgrade()
 check("every setting is remembered, and the upgrade runs once", kept.options == changed)
 kept.lastTime = 120
 check("the last time too", kept.lastTime == 120)
 let unreadable = preferences([
-    "asksFirst": true, "updates": "always", "notices": 1, "ending": "restart", "idleDimMinutes": 7,
+    "updates": "always", "notices": 1, "ending": "restart", "idleDimMinutes": 7,
+    "alertEnding": 7, "reconnectMinutes": 2,
     "idleDimFloor": 90, "timerMinutes": 7,
 ])
 check("damaged settings read as the defaults", unreadable.options == Options() && unreadable.lastTime == 0)
@@ -533,6 +630,37 @@ let answers: [(String, ScreenLock.Answer)] = [
     ("Usage: sysadminctl", .unknown), ("", .unknown), ("screenLock is immediate?", .unknown),
 ]
 check("only “immediately” locks at once", answers.allSatisfy { ScreenLock.read($0.0) == $0.1 })
+
+// The app's own log.
+let logFolder = FileManager.default.temporaryDirectory.appending(path: "LidwardLogTests.\(UUID().uuidString)")
+func logged(_ name: String = "app.jsonl") -> [[String: Any]] {
+    let text = (try? String(contentsOf: logFolder.appending(path: name), encoding: .utf8)) ?? ""
+    return text.split(separator: "\n").compactMap {
+        try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any]
+    }
+}
+AppLog.note("test", "nobody opened the log")
+check("without a folder nothing is written", !FileManager.default.fileExists(atPath: logFolder.path))
+AppLog.folder = logFolder
+AppLog.note("choice", "--for 1h", .info, ["ok": true])
+AppLog.note("update", "stopped: \(NSHomeDirectory())/Downloads", .error)
+AppLog.note("update", "stopped: \(NSHomeDirectory())/Downloads", .error)
+check(
+    "each line says when, what and how bad",
+    logged().count == 2 && logged()[0]["event"] as? String == "choice" && logged()[0]["ok"] as? Bool == true
+        && logged()[1]["level"] as? String == "ERROR" && logged().allSatisfy { $0["by"] as? String == "app" })
+check(
+    "repeated trouble is noted once, without the user's folder",
+    logged()[1]["message"] as? String == "stopped: ~/Downloads")
+let ownLines = (try? String(contentsOf: logFolder.appending(path: "app.jsonl"), encoding: .utf8)) ?? ""
+check("recent activity leaves the app's lines out", LogEvent.read(ownLines) == .init(events: [], complete: true))
+AppLog.limit = 100
+AppLog.note("options", "past the limit")
+AppLog.note("options", "a new file")
+AppLog.note("options", "and another")
+check("two files at most", logged("app.1.jsonl").count == 1 && logged().isEmpty)
+AppLog.folder = nil
+try? FileManager.default.removeItem(at: logFolder)
 
 let garbled = LidwardCLI.exec("/usr/bin/printf", ["\\377"])
 check("malformed command output is not an empty success", !garbled.ok)

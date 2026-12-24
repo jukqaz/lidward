@@ -8,7 +8,7 @@ enum MenuCommand: Equatable {
     case off
     case choose(Choice)
     case set(Options)
-    case login, update, restart, quit
+    case login, update, quit
     case open(SystemPane)
     case settings(SettingsPane?)
 }
@@ -33,7 +33,7 @@ enum Span: Hashable {
 struct MenuSnapshot: Equatable {
     var status = DaemonStatus()
     /// Counts down while a timer runs.
-    var minutesLeft: Int?
+    var secondsLeft: Int?
     var panel: BrightnessSession.State = .normal
     var brightnessAvailable = true
     /// The time the user picked last.
@@ -43,8 +43,6 @@ struct MenuSnapshot: Equatable {
     var screenLock: ScreenLock.Answer?
     var login = false
     var noticesAllowed = true
-    /// macOS logs out after so many minutes without input; 0 is never.
-    var logoutMinutes = 0
     var updateReady = true
     var updateBusy = false
     var updateFound = false
@@ -76,8 +74,8 @@ struct MenuSnapshot: Equatable {
     /// The line under the title: what changes the state, or what to do.
     var note: String {
         if let serviceStep { return serviceStep.note }
-        guard status.holding, status.issue == nil, let minutesLeft else { return status.summary }
-        let left = DaemonStatus.duration(minutesLeft)
+        guard status.holding, status.issue == nil, let secondsLeft else { return status.summary }
+        let left = DaemonStatus.countdown(secondsLeft)
         let next =
             switch status.next(options.ending) {
             case nil: tr("끝나도 켜짐", "then still on")
@@ -88,10 +86,17 @@ struct MenuSnapshot: Equatable {
         return tr("\(left) 남음", "\(left) left") + " · " + next
     }
 
-    /// “0:42” next to the menu bar icon.
-    var timeLeft: String? {
-        guard options.countdown, status.holding, let minutesLeft else { return nil }
-        return "\(minutesLeft / 60):" + (minutesLeft % 60 < 10 ? "0" : "") + "\(minutesLeft % 60)"
+    /// What the menu bar shows next to the icon: for how long it stays on.
+    enum Stay: Equatable {
+        case time(String)
+        case unlimited, power
+    }
+
+    var stay: Stay? {
+        guard options.countdown, status.holding else { return nil }
+        if let seconds = status.graceSeconds ?? secondsLeft { return .time(DaemonStatus.countdown(seconds)) }
+        if status.choice.unlimited { return .unlimited }
+        return status.choice.onPower ? .power : nil
     }
 
     /// What the switch shows. It stays on during a pause.
@@ -101,9 +106,9 @@ struct MenuSnapshot: Equatable {
     /// elsewhere gets the closest.
     var span: Span {
         if status.choice.unlimited { return .minutes(0) }
-        if let minutesLeft {
-            if lastTime > 0, minutesLeft <= lastTime { return .minutes(lastTime) }
-            return .minutes(Options.times.first { minutesLeft <= $0 } ?? 0)
+        if let secondsLeft {
+            // The service may round the end up.
+            return .minutes(([lastTime] + Options.times).first { $0 > 0 && secondsLeft <= $0 * 60 + 5 } ?? 0)
         }
         return isOn || plugged ? .power : .minutes(lastTime)
     }

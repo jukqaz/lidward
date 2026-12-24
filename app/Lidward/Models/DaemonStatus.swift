@@ -2,7 +2,6 @@ import Foundation
 import System
 
 let statusPath = "/var/run/lidward/status.json"
-let logDir = "/var/log/lidward"
 
 struct DaemonStatus: Equatable {
     var fresh = false
@@ -11,6 +10,8 @@ struct DaemonStatus: Equatable {
     var phase = "unknown"
     var sleepDisabled: Bool?
     var pendingSleepDisabled: Bool?
+    /// macOS just turned the change down. The service keeps trying.
+    var refused = false
     var owned: Bool?
     var power = "?"
     var battery: Int?
@@ -25,14 +26,11 @@ struct DaemonStatus: Equatable {
     var thermalPressure: Int?
     /// Why it is on: “timer”, “on” without an end, or “ac”.
     var reason: String?
-    /// Services before 0.9 don’t report it. Nothing can be chosen there.
     var choice = Choice()
     /// The user turned it off, so power has to come back before it counts.
     var powerMuted = false
     /// Minutes awake on battery with the lid closed, towards the limit.
     var closedMinutes = 0
-    /// Any hotter, and it pauses.
-    var heatNotice = false
     /// Until it turns off because the power is gone.
     var graceSeconds: Int?
     var charging: Bool?
@@ -40,8 +38,8 @@ struct DaemonStatus: Equatable {
     var minutes: Int?
     /// Of the battery.
     var celsius: Int?
-    var watts: Int?
-    var chargerWatts: Int?
+    /// The highest it ever recorded.
+    var celsiusMax: Int?
 
     /// Status is polled on the main thread. A pipe or huge status file
     /// must not freeze the menu while the service is being repaired.
@@ -80,6 +78,9 @@ struct DaemonStatus: Equatable {
             && processExists(s.pid) && o["dry_run"] as? Bool == false && o["discharging"] is Bool
         s.sleepDisabled = o["sleep_disabled"] as? Bool
         s.pendingSleepDisabled = o["pending_sleep_disabled"] as? Bool
+        if let error = o["last_error"] as? String, let at = o["last_error_at"] as? NSNumber {
+            s.refused = error.contains("disablesleep") && updated - at.doubleValue <= 10
+        }
         if let owned = o["owned"] as? NSNumber, CFGetTypeID(owned) == CFBooleanGetTypeID() {
             s.owned = owned.boolValue
         }
@@ -100,19 +101,17 @@ struct DaemonStatus: Equatable {
         s.choice = Choice.read(o["conditions"] as? [String: Any] ?? [:])
         s.powerMuted = o["power_muted"] as? Bool ?? false
         s.closedMinutes = o["closed_min"] as? Int ?? 0
-        s.heatNotice = o["heat_notice"] as? Bool ?? false
         s.graceSeconds = o["grace_remaining_s"] as? Int
         let readings = o["readings"] as? [String: Any] ?? [:]
         s.charging = readings["charging"] as? Bool
         s.minutes = readings["minutes"] as? Int
         s.celsius = readings["celsius"] as? Int
-        s.watts = readings["watts"] as? Int
-        s.chargerWatts = readings["charger_watts"] as? Int
+        s.celsiusMax = readings["celsius_max"] as? Int
         return s
     }
 
     var running: Bool { installed && fresh }
-    var wantsHold: Bool { phase == "holding" || phase == "grace" }
+    var wantsHold: Bool { phase == "holding" }
     /// The display is as the user wants it: kept on, or free to sleep.
     var displaySettled: Bool { displayHeld || (wantsHold && displayRequested == false) }
     // The global flag can be effective while a different setting owns it.
@@ -134,18 +133,36 @@ struct DaemonStatus: Equatable {
         }
         return wanted && !(sleepsAtOnce && !choice.awakeClosed)
     }
+    /// What to expect once the service has this choice. `now` also counts if
+    /// it changes no setting: off lasts until power is connected again, on
+    /// ends that.
+    func after(_ new: Choice, now: [String] = []) -> DaemonStatus {
+        let off = now == ["--for", "off"]
+        let same = new.manual == choice.manual && new.onPower == choice.onPower
+        var s = self
+        s.choice = new
+        s.powerMuted = (off || (same && now.isEmpty && powerMuted)) && new.onPower && power != "battery"
+        // The wait after a power cut goes on, unless the user changes what counts.
+        let left = graceSeconds.map { $0 + new.powerWait - choice.powerWait }
+        s.graceSeconds = same && !off ? left.flatMap { $0 > 0 ? $0 : nil } : nil
+        return s
+    }
+    /// macOS calls the Mac so hot that a closed one pauses, on battery one level sooner.
+    var overheated: Bool { (thermalPressure ?? 0) >= (power == "battery" && lidClosed == true ? 2 : 3) }
+    /// The battery temperature at which a closed Mac pauses on this supply.
+    var heatLimit: Int { choice.heat - (power == "battery" ? Choice.sooner : 0) }
     /// Letting go now puts the Mac to sleep before anyone opens the lid.
     var sleepsAtOnce: Bool { lidClosed == true && clamshellSleeps != false }
-    func minutesLeft(at now: Date = Date()) -> Int? {
+    func secondsLeft(at now: Date = Date()) -> Int? {
         guard let until = choice.until, until > now else { return nil }
-        // A minute that has started still counts.
-        return Int((until.timeIntervalSince(now) / 60).rounded(.up))
+        // A second that has started still counts.
+        return Int(until.timeIntervalSince(now).rounded(.up))
     }
     var externalHold: Bool { running && sleepDisabled == true && pendingSleepDisabled == nil && owned == false }
 
     // First release with the current service. The signing preflight verifies
     // that the service sources and dependencies still match this release.
-    static let minimumServiceVersion = "0.9.0"
+    static let minimumServiceVersion = "0.10.0"
 
     private var olderService: Bool? {
         version.flatMap { LidwardVersion.isOlder($0, than: Self.minimumServiceVersion) }

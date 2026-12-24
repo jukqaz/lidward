@@ -4,8 +4,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let model = AppModel()
     private let content = AppState()
     private var item: NSStatusItem?
-    private lazy var panel = PanelWindow(model: content)
-    private lazy var settings = SettingsWindow(model: content)
+    // Each window is built when it first opens.
+    private lazy var panel = {
+        let panel = PanelWindow(model: content)
+        panel.onVisibilityChange = { [weak self] in self?.model.panelVisible = $0 }
+        return panel
+    }()
+    private lazy var settings = {
+        let settings = SettingsWindow(model: content)
+        settings.onPaneChange = { [weak self] in self?.model.settingsPane = $0 }
+        return settings
+    }()
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         model.busy ? .terminateCancel : .terminateNow
@@ -29,13 +38,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func start(_ pending: BrightnessSession.Saved? = nil) {
+        AppLog.folder = .libraryDirectory.appending(path: "Logs/Lidward")
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         self.item = item
         content.perform = { [weak self] in self?.perform($0) }
-        panel.onVisibilityChange = { [weak self] in self?.model.panelVisible = $0 }
-        settings.onPaneChange = { [weak self] in self?.model.settingsPane = $0 }
-        item.button?.imagePosition = .imageLeading
-        item.button?.font = .monospacedDigitSystemFont(ofSize: 0, weight: .regular)
         item.button?.target = self
         item.button?.action = #selector(toggle(_:))
         // Both clicks open the panel; there is no second menu to discover.
@@ -43,12 +49,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.changed = { [weak self] in self?.render($0) }
         model.start(inheriting: pending)
         // A first launch would otherwise look like nothing happened.
-        if !content.state.status.installed { welcome() }
+        if !model.installed { welcome() }
     }
 
     /// Opens the panel once the new icon is in the menu bar.
     private func welcome(tries: Int = 20) {
-        guard let button = item?.button, !panel.isVisible else { return }
+        guard let button = item?.button, !model.panelVisible else { return }
         let bar = PanelWindow.iconWindow(of: button)
         let ready = bar.map { PanelWindow.placed($0.frame, on: ($0.screen ?? .main)?.frame ?? .infinite) } ?? false
         guard !ready, tries > 0 else {
@@ -59,13 +65,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func render(_ state: MenuSnapshot) {
-        guard content.state != state || item?.button?.image == nil else { return }
+        guard let item, let button = item.button else { return }
+        MenuBarIcon.show(state, in: button)
+        let length = state.stay == nil ? NSStatusItem.squareLength : NSStatusItem.variableLength
+        if item.length != length { item.length = length }
+        // A closed window gets the state when it opens.
+        guard model.panelVisible || model.settingsPane != nil, state != content.state else { return }
+        // The seconds never change the height.
+        var before = content.state
+        before.secondsLeft = state.secondsLeft
         content.state = state
-        item?.button?.image = MenuBarIcon.image(state.glyph)
-        item?.length = state.timeLeft == nil ? NSStatusItem.squareLength : NSStatusItem.variableLength
-        item?.button?.title = state.timeLeft ?? ""
-        item?.button?.setAccessibilityLabel("Lidward, \(state.status.title)")
-        if panel.isVisible { panel.place() }
+        if model.panelVisible, before != state { panel.place() }
     }
 
     @objc private func toggle(_ button: NSStatusBarButton) { panel.toggle(from: button) }
@@ -74,7 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         switch command {
         case .on, .off: break
         // The rest open a window of their own.
-        default: panel.dismiss()
+        default: if model.panelVisible { panel.dismiss() }
         }
         switch command {
         case .settings(let pane): settings.present(pane)

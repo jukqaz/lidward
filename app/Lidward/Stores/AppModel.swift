@@ -6,7 +6,7 @@ let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionS
 /// Connects the parts: readings go in, one snapshot for the windows comes out,
 /// and each command goes to whoever carries it out.
 final class AppModel {
-    private enum Work { case installing, restarting, quitting }
+    private enum Work { case installing, quitting }
 
     private let monitor = StatusMonitor()
     private let screen = ScreenController()
@@ -24,6 +24,7 @@ final class AppModel {
     /// CLI calls run one at a time, in the order they were made.
     private let cli = DispatchQueue(label: "io.github.jukqaz.lidward.cli")
 
+    private lazy var clock = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
     private var live = false
     private var work: Work?
     private var pending = PendingChoice()
@@ -35,6 +36,7 @@ final class AppModel {
 
     var changed: ((MenuSnapshot) -> Void)?
     var busy: Bool { work != nil || updates.replacing }
+    var installed: Bool { status.installed }
     private var status: DaemonStatus { monitor.status }
     /// The status with a choice the service hasn’t reported yet.
     private var shown: DaemonStatus { pending.shown(over: status) }
@@ -47,8 +49,11 @@ final class AppModel {
         monitor.changed = { [weak self] in self?.statusChanged() }
         monitor.watch()
         monitor.reload()
-        preferences.keepEarlierDefaults(used: status.installed)
+        preferences.upgrade()
         options = preferences.options
+        AppLog.note(
+            "app_start", "the app started", .info,
+            ["version": appVersion, "pid": Int(getpid()), "options": String(describing: options)])
         screen.returned = { [weak self] in self?.refresh() }
         if let saved { screen.inherit(saved, status: status) }
         if !status.running || (status.lidClosed == false && saved == nil) {
@@ -66,6 +71,7 @@ final class AppModel {
             forName: NSApplication.willTerminateNotification, object: nil, queue: .main
         ) { [weak self] _ in
             guard let self else { return }
+            AppLog.note("app_quit", self.updates.handedOff ? "handed over to the new version" : "the app quit")
             self.wifi.stop()
             guard !self.updates.handedOff else { return }
             self.screen.restore(reason: "quit")
@@ -76,9 +82,8 @@ final class AppModel {
         ) { [weak self] _ in
             if self?.settingsPane != nil { self?.readScreenLock() }
         }
-        let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in self?.tick() }
-        timer.tolerance = 0.2
-        RunLoop.main.add(timer, forMode: .common)
+        clock.tolerance = 0.1
+        RunLoop.main.add(clock, forMode: .common)
         if status.running { askForNotices() }
         refresh()
     }
@@ -90,9 +95,10 @@ final class AppModel {
         } else {
             let adjusted = adjustScreen()
             announce()
-            if adjusted || panelVisible || status.choice.until != nil { publish() }
+            let counting = options.countdown && status.choice.until != nil
+            if adjusted || panelVisible || counting { publish() }
         }
-        wifi.tick(options.wifi, needed: screen.onConsole && status.holding && status.lidClosed == true)
+        wifi.tick(after: options.wifiMinutes, needed: screen.onConsole && status.holding && status.lidClosed == true)
         if screen.onConsole { updates.tick() }
         if let activityDue, .now >= activityDue { loadActivity() }
     }
@@ -106,15 +112,22 @@ final class AppModel {
     private func announce() {
         let news = notices.next(status, options)
         if !panelVisible { news.forEach(Notifier.show) }
+        guard timeUp.happened(status) else { return }
+        let idle = ScreenController.idle()
         // Someone at the Mac doesn't want it to go dark.
-        if timeUp.happened(status), screen.onConsole, ScreenController.idle() >= 60 { end(options.ending) }
+        let away = screen.onConsole && idle >= 60
+        AppLog.note(
+            "time_up", "the chosen time is over", .info,
+            ["then": options.ending.rawValue, "away": away, "idle_s": Int(idle)])
+        if away { end(options.ending) }
     }
 
     private func end(_ ending: Ending) {
         guard ending != .nothing else { return }
         run {
             LidwardCLI.exec("/usr/bin/pmset", [ending == .sleep ? "sleepnow" : "displaysleepnow"], timeout: 10)
-        } then: { _ in
+        } then: { result in
+            if !result.ok { AppLog.note("time_up", "\(ending.rawValue) failed: \(result.output)", .error) }
         }
     }
 
@@ -127,6 +140,7 @@ final class AppModel {
         guard live else { return }
         monitor.reload()
         loginEnabled = SMAppService.mainApp.status == .enabled
+        if status.running { cli.async { LidwardCLI.register() } }
         statusChanged()
     }
 
@@ -180,12 +194,15 @@ final class AppModel {
     private func publish() {
         guard live, let changed else { return }
         let shown = shown
+        if let until = shown.choice.until, let left = shown.secondsLeft() {
+            // Right after the next second is over, so that none is skipped.
+            clock.fireDate = until.addingTimeInterval(1.02 - Double(left))
+        }
         changed(
             MenuSnapshot(
-                status: shown, minutesLeft: shown.minutesLeft(), panel: screen.state,
+                status: shown, secondsLeft: shown.secondsLeft(), panel: screen.state,
                 brightnessAvailable: screen.available, lastTime: preferences.lastTime, options: options,
                 screenLock: screenLock, login: loginEnabled, noticesAllowed: noticesAllowed,
-                logoutMinutes: preferences.logoutMinutes,
                 updateReady: updates.ready, updateBusy: updates.busy, updateFound: updates.found,
                 updateTitle: updates.buttonTitle, updateNote: updates.note, adminReady: updates.canRunAdminTools,
                 serviceAvailable: LidwardCLI.bundled != nil, busy: busy, installing: work == .installing,
@@ -210,7 +227,6 @@ final class AppModel {
         case .login: toggleLogin()
         case .update: updates.action()
         case .service: installService()
-        case .restart: restart()
         case .quit: quit()
         case .settings: break  // The app delegate owns the windows.
         }
@@ -232,20 +248,21 @@ final class AppModel {
         }
     }
 
-    /// Changes what keeps the Mac awake. `now` also counts if it changes no
-    /// setting: off lasts until power is connected again, on ends that. False
-    /// if the user refused.
+    private func save(_ arguments: [String], then done: @escaping (LidwardCLI.Result) -> Void) {
+        run {
+            LidwardCLI.set(arguments)
+        } then: { result in
+            let choice = arguments.joined(separator: " ")
+            AppLog.note("choice", result.ok ? choice : "\(choice): \(result.output)", result.ok ? .info : .error)
+            done(result)
+        }
+    }
+
+    /// Changes what keeps the Mac awake. False if the user refused.
     @discardableResult private func choose(_ choice: Choice, now: [String] = []) -> Bool {
         let current = shown
         guard current.canChoose else { return false }
-        let off = now == ["--for", "off"]
-        let same = choice.manual == current.choice.manual && choice.onPower == current.choice.onPower
-        var after = current
-        after.choice = choice
-        after.powerMuted =
-            (off || (same && now.isEmpty && current.powerMuted)) && choice.onPower && current.power != "battery"
-        // The wait after a power cut goes on, unless the user changes what counts.
-        if !same || off { after.graceSeconds = nil }
+        let after = current.after(choice, now: now)
         let ends = status.holding && !after.wanted
         // The timer goes on during the question, so nothing may change before.
         if status.holding, status.sleepsAtOnce, !after.keepsAwake {
@@ -253,6 +270,7 @@ final class AppModel {
             pending.set(choice, muted: after.powerMuted)
             publish()
             guard Dialogs.confirmSleep() else {
+                AppLog.note("choice", "cancelled, because the Mac would sleep")
                 pending.clear()
                 return false
             }
@@ -264,12 +282,10 @@ final class AppModel {
         }
         guard !arguments.isEmpty else { return true }
         pending.set(choice, muted: after.powerMuted)
-        run {
-            LidwardCLI.set(arguments)
-        } then: { result in
+        save(arguments) { result in
             if !result.ok { self.pending.clear() }
             self.refresh()
-            if !result.ok { Dialogs.notSaved(result.output) }
+            if !result.ok { Dialogs.notSaved() }
         }
         return true
     }
@@ -278,7 +294,8 @@ final class AppModel {
         let previous = options
         guard next != previous else { return }
         options = next
-        if next.notices != .never, previous.notices == .never || !noticesAllowed { askForNotices() }
+        AppLog.note("options", String(describing: next))
+        if next.alerts != previous.alerts { askForNotices() }
     }
 
     private func quit() {
@@ -291,15 +308,13 @@ final class AppModel {
         case .keep: NSApp.terminate(nil)
         case .turnOff:
             work = .quitting
-            run {
-                LidwardCLI.set(["--for", "off"])
-            } then: { result in
+            save(["--for", "off"]) { result in
                 self.work = nil
                 if result.ok {
                     NSApp.terminate(nil)
                 } else {
                     self.publish()
-                    Dialogs.notSaved(result.output)
+                    Dialogs.notSaved()
                 }
             }
         }
@@ -325,24 +340,17 @@ final class AppModel {
         run(LidwardCLI.install) { result in
             self.work = nil
             self.refresh()
+            AppLog.note(
+                "service_install", result.ok ? "installed" : result.output,
+                result.ok || result.cancelled ? .info : .error)
             if result.cancelled { return }
             if !result.ok {
-                Dialogs.notInstalled(result.output)
+                Dialogs.notInstalled()
             } else if self.status.canChoose {
                 self.askForNotices()
             } else {
                 Dialogs.stillChecking()
             }
-        }
-    }
-
-    private func restart() {
-        guard screen.onConsole, updates.canRunAdminTools else { return }
-        work = .restarting
-        Task { @MainActor in
-            await FileVaultRestart.begin()
-            work = nil
-            publish()
         }
     }
 
@@ -363,14 +371,15 @@ final class AppModel {
                 }
             }
         } catch {
-            Dialogs.notSaved(error.localizedDescription)
+            AppLog.note("login", error.localizedDescription, .error)
+            Dialogs.notSaved()
         }
         loginEnabled = item.status == .enabled
     }
 
     /// macOS asks once. After a refusal the settings show the way back.
     private func askForNotices() {
-        guard options.notices != .never else { return }
+        guard options.alerts.isOn else { return }
         Notifier.request { [weak self] in self?.setNoticesAllowed($0) }
     }
 

@@ -38,9 +38,10 @@ final class SettingsWindow: NSWindow, NSWindowDelegate {
 
     func present(_ pane: SettingsPane? = nil) {
         pane.flatMap(SettingsPane.allCases.firstIndex).map { tabs.selectedTabViewItemIndex = $0 }
+        // First, so that it opens with the latest state.
+        onPaneChange?(tabs.pane)
         NSApp.activate(ignoringOtherApps: true)
         makeKeyAndOrderFront(nil)
-        onPaneChange?(tabs.pane)
     }
 
     func windowWillClose(_ notification: Notification) { onPaneChange?(nil) }

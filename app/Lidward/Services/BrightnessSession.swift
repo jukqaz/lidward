@@ -54,11 +54,6 @@ final class BrightnessSession {
             } else {
                 defaults.removeObject(forKey: Self.key)
             }
-            if defaults.bool(forKey: "dimmedByUs") {
-                for key in ["dimmedByUs", "savedBrightness", "brightnessBeforeAdjustment"] {
-                    defaults.removeObject(forKey: key)
-                }
-            }
         }
     }
     var ownsPanel: Bool { saved != nil }
@@ -112,19 +107,7 @@ final class BrightnessSession {
         self.panel = panel
         self.defaults = defaults
         self.log = log
-        if let record = Self.pending(in: defaults) {
-            saved = record
-        } else if defaults.bool(forKey: "dimmedByUs") {
-            // Older versions kept three keys and did not track the source.
-            let level = defaults.float(forKey: "savedBrightness")
-            let previous = defaults.float(forKey: "brightnessBeforeAdjustment")
-            if level > Policy.lit, level <= 1 {
-                let adjusted = previous > Policy.lit && previous <= 1
-                saved = Saved(
-                    level: level, original: adjusted ? previous : level,
-                    forLid: true, withInput: adjusted)
-            }
-        }
+        saved = Self.pending(in: defaults)
         leftover = ownsPanel
         if ownsPanel { state = .checking }
     }
@@ -250,7 +233,13 @@ final class BrightnessSession {
             if let next, observed.map({ !Policy.matches($0, next) }) ?? true {
                 remember(next, withInput: Policy.inputAfterClose(input), now: now)
             }
-            if ready(now) { dim(now, from: current, to: lid == true ? 0 : idleFloor) }
+            guard ready(now) else { break }
+            // The lid closed on an idle dim: the only re-dim that isn't a correction.
+            let closing = lid == true && saved?.idleLevel.map { Policy.matches(current, $0) } == true
+            let level = lid == true ? 0 : idleFloor
+            if dim(now, from: current, to: level), closing, let saved {
+                log("dimmed to \(level) (lid closed; restore \(saved.original))")
+            }
         case .none:
             // If macOS already darkened the panel, a later rise is a new
             // level. Never replace that choice with the pre-close sample.

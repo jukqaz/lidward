@@ -35,8 +35,17 @@ enum LidwardCLI {
         var timedOut = false
     }
 
+    /// The last week, about a thousand lines.
     static func logs() -> Result {
-        exec(newest, ["logs", "-n", "300", "--json"])
+        exec(newest, ["logs", "--since", "7d", "-n", "20000", "--json"])
+    }
+
+    /// Tells the service where the app is. Once that place stays empty, the
+    /// service removes itself. Only an administrator may write there.
+    static func register(_ path: String = Bundle.main.bundlePath) {
+        let note = URL(filePath: "/Library/Application Support/lidward/control/app")
+        guard (try? Data(contentsOf: note)) != Data(path.utf8) else { return }
+        try? Data(path.utf8).write(to: note, options: .atomic)
     }
 
     /// Other apps that prevent sleep, as a JSON list of paths.
@@ -118,24 +127,5 @@ enum LidwardCLI {
         return Result(
             ok: p.terminationReason == .exit && p.terminationStatus == 0,
             output: text.trimmingCharacters(in: .whitespacesAndNewlines))
-    }
-}
-
-/// fdesetup prints a Boolean for each query. Any other output (including a
-/// timeout or a permission error) means the state is still unknown.
-enum FileVault {
-    case off, unsupported, supported, unavailable
-
-    static func read(query: (String) -> String = { LidwardCLI.exec("/usr/bin/fdesetup", [$0]).output }) -> Self {
-        switch query("isactive") {
-        case "false": return .off
-        case "true":
-            switch query("supportsauthrestart") {
-            case "true": return .supported
-            case "false": return .unsupported
-            default: return .unavailable
-            }
-        default: return .unavailable
-        }
     }
 }
