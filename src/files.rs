@@ -2,6 +2,7 @@
 
 use crate::conditions::{Conditions, Reason};
 use crate::macos::Readings;
+use nix::fcntl::{fcntl, FcntlArg};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Read, Write};
@@ -51,7 +52,7 @@ pub fn control_dir() -> PathBuf {
 pub fn conditions_path() -> PathBuf {
     control_dir().join("conditions.json")
 }
-/// Where the app says it is.
+/// Where the app says it is, and the number that finds it after a move.
 pub fn app_path() -> PathBuf {
     control_dir().join("app")
 }
@@ -248,21 +249,53 @@ pub(crate) fn remove_if_present(path: &Path) -> io::Result<()> {
     }
 }
 
-/// Whether the app left the Applications folder it was in. Elsewhere it says
-/// nothing: a download is about to move, and other volumes come and go.
+/// Whether the app left the Applications folder it was in and isn't anywhere
+/// else on that volume. Other places say nothing: a download is about to move,
+/// and other volumes come and go.
 pub fn app_gone() -> bool {
     read_small(&app_path())
         .ok()
         .flatten()
-        .is_some_and(|path| left_applications(&path))
+        .is_some_and(|note| left_applications(&note))
 }
 
-fn left_applications(path: &str) -> bool {
+/// The note is the app's path and the file number of its folder. 0.10.0 wrote
+/// only the path.
+fn left_applications(note: &str) -> bool {
+    let (path, number) = note.split_once('\n').unwrap_or((note, ""));
     path.starts_with('/')
         && path.contains("/Applications/")
         && path.ends_with(".app")
         && !path.starts_with("/Volumes/")
         && fs::symlink_metadata(path).is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+        && !number.parse().is_ok_and(|n| moved(Path::new(path), n))
+}
+
+/// Whether the app only moved or got another name, which keeps its number. In
+/// the Trash it is gone, and so is one that can't be located: the daemon may
+/// not be allowed to look in there.
+fn moved(path: &Path, number: u64) -> bool {
+    let locate = || {
+        // The volume's own number can change with a restart, so ask a folder.
+        let volume = path
+            .ancestors()
+            .skip(1)
+            .find_map(|p| fs::metadata(p).ok())?;
+        let app = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_EVTONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW)
+            .open(format!("/.vol/{}/{number}", volume.dev()))
+            .ok()?;
+        let mut place = PathBuf::new();
+        fcntl(&app, FcntlArg::F_GETPATH(&mut place)).ok()?;
+        Some(place)
+    };
+    locate().is_some_and(|place| {
+        place.extension().is_some_and(|e| e == "app")
+            && !place
+                .iter()
+                .any(|part| part == ".Trash" || part == ".Trashes")
+    })
 }
 
 // ---------- ownership (survives daemon restarts and reboots) ----------
@@ -595,6 +628,60 @@ mod tests {
             "/Volumes/No Such/Applications/Lidward.app",
         ] {
             assert!(!left_applications(path), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_moved_or_renamed_app_is_still_there_until_it_is_deleted() {
+        let tmp = tempfile::tempdir().unwrap();
+        let folder = tmp.path().join("Applications/Tools");
+        fs::create_dir_all(&folder).unwrap();
+        let app = folder.join("Lidward.app");
+        fs::create_dir(&app).unwrap();
+        let ino = fs::metadata(&app).unwrap().ino();
+        let path = app.to_str().unwrap();
+        let note = format!("{path}\n{ino}");
+        assert!(!left_applications(&note));
+        let move_to = |from: &Path, to: &str| {
+            let to = tmp.path().join(to);
+            fs::create_dir_all(to.parent().unwrap()).unwrap();
+            fs::rename(from, &to).unwrap();
+            to
+        };
+        let mut at = move_to(&app, "Applications/Keep Awake.app");
+        assert!(!left_applications(&note), "renamed");
+        assert!(left_applications(path), "0.10.0 noted no number");
+        assert!(left_applications(&format!("{path}\nx")));
+        at = move_to(&at, "elsewhere/Lidward.app");
+        assert!(!left_applications(&note), "moved");
+        fs::remove_dir(&folder).unwrap();
+        assert!(!left_applications(&note), "its old folder is gone, too");
+        for trash in [".Trash", ".Trashes/501"] {
+            at = move_to(&at, &format!("{trash}/Lidward.app"));
+            assert!(left_applications(&note), "{trash}");
+        }
+        at = move_to(&at, "Lidward.app");
+        assert!(!left_applications(&note), "put back somewhere");
+        at = move_to(&at, "Lidward.old");
+        assert!(left_applications(&note), "no app any more");
+        fs::remove_dir(&at).unwrap();
+        assert!(left_applications(&note), "deleted");
+    }
+
+    /// Opening a pipe would wait for a writer, and a link leads elsewhere.
+    #[test]
+    fn only_a_folder_counts_as_the_app() {
+        let tmp = tempfile::tempdir().unwrap();
+        let folder = tmp.path().join("Applications");
+        fs::create_dir_all(folder.join("real.app")).unwrap();
+        let [file, pipe, link] = ["file.app", "pipe.app", "link.app"].map(|n| folder.join(n));
+        fs::write(&file, "").unwrap();
+        nix::unistd::mkfifo(&pipe, nix::sys::stat::Mode::S_IRWXU).unwrap();
+        std::os::unix::fs::symlink(folder.join("real.app"), &link).unwrap();
+        for other in [file, pipe, link] {
+            let ino = fs::symlink_metadata(&other).unwrap().ino();
+            let note = format!("{}/Lidward.app\n{ino}", folder.display());
+            assert!(left_applications(&note), "{}", other.display());
         }
     }
 

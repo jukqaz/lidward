@@ -91,9 +91,16 @@ class Sim:
         tmp.write_text(json.dumps(fields))
         tmp.replace(self.control)
 
+    def app(self):
+        """Puts an app into the Applications folder and notes its place like the real one."""
+        app = self.root / "Applications/Lidward.app"
+        app.mkdir(parents=True)
+        self.control.with_name("app").write_text(f"{app}\n{app.stat().st_ino}")
+        return app
+
     def choose(self, *args):
         r = self.cli("set", *args)
-        (self.ok if r.returncode == 0 else self.fail)("set " + " ".join(args), r.stdout.strip() or r.stderr.strip())
+        (self.ok if r.returncode == 0 else self.fail)("set " + " ".join(args), r.stderr.strip())
 
     def chosen(self):
         return (self.status() or {}).get("conditions", {})
@@ -822,6 +829,41 @@ def app_in_the_trash(s):
     s.wait("any other place says nothing", lambda: holding(s, "ac"), 15)
 
 
+def app_moved(s):
+    """An app that was moved or renamed is still there. Once it is in the Trash or deleted, the service goes."""
+    s.conditions(on_power=True)
+    app = s.app()
+    s.start("power=ac lid=closed")
+    s.wait("holding", lambda: holding(s, "ac"), 5)
+    app = app.rename(app.with_name("Awake.app"))
+    s.set("power=ac lid=open")
+    s.never("renamed", lambda: not holding(s, "ac"), 75)
+    (s.root / "Tools").mkdir()
+    app = app.rename(s.root / "Tools/Lidward.app")
+    s.never("moved", lambda: not holding(s, "ac"), 12)
+    (s.root / ".Trash").mkdir()
+    app = app.rename(s.root / ".Trash/Lidward.app")
+    s.wait("in the Trash", lambda: released(s) and s.has("removed", "would remove"), 15)
+    app = app.rename(s.root / "Lidward.app")
+    s.wait("taken out again", lambda: holding(s, "ac"), 15)
+    m = s.mark()
+    app.rmdir()
+    s.wait("deleted", lambda: released(s) and s.has("removed", "would remove", since=m), 80)
+
+
+def app_put_back(s):
+    """The service looks once more before it goes, not only every 10 seconds."""
+    s.conditions(on_power=True)
+    app = s.app()
+    app.rmdir()
+    s.start("power=ac lid=closed")
+    time.sleep(6)
+    s.set("power=ac lid=open")
+    time.sleep(57)
+    app.mkdir()
+    s.never("stays", lambda: not holding(s, "ac") or s.has("abandoned"), 14)
+
+
 def heat_in_a_bag(s):
     """On battery with the lid closed, macOS's warning counts one level sooner."""
     s.conditions(unlimited=True)
@@ -831,7 +873,7 @@ def heat_in_a_bag(s):
     s.wait("stop and sleep", lambda: s.phase() == "thermal" and released(s) and s.has("action", **WOULD_SLEEP), 17)
 
 
-SCENARIOS = [fresh_install, manual_and_off, open_only, heat_choice, heat_from_0_9, heat_in_a_bag, heat_after_a_cut, lower_floor, app_in_the_trash, power_wait, always_on,
+SCENARIOS = [fresh_install, manual_and_off, open_only, heat_choice, heat_from_0_9, heat_in_a_bag, heat_after_a_cut, lower_floor, app_in_the_trash, app_moved, app_put_back, power_wait, always_on,
              timer_on_battery, timer_on_power, change_conditions, closed_limit, lid_close_unplug, power_cut, flickering_power, lock_on_open, unplug_then_close,
              battery_floor, thermal_ac, thermal_battery,
              weak_reconnect, thermal_unknown_power, restart_thermal, restart_drain,

@@ -662,6 +662,18 @@ check("two files at most", logged("app.1.jsonl").count == 1 && logged().isEmpty)
 AppLog.folder = nil
 try? FileManager.default.removeItem(at: logFolder)
 
+let folder = FileManager.default.temporaryDirectory.appending(path: "LidwardPlaceTests.\(UUID().uuidString)")
+let (here, there) = (folder.appending(path: "Lidward.app"), folder.appending(path: "Awake.app"))
+try FileManager.default.createDirectory(at: here, withIntermediateDirectories: true)
+let place = LidwardCLI.place(here.path)?.split(separator: "\n") ?? []
+try FileManager.default.moveItem(at: here, to: there)
+check(
+    "the service learns the app's path and the number it keeps after a move",
+    place.count == 2 && place[0] == here.path && UInt64(place[1]) != nil
+        && LidwardCLI.place(there.path) == "\(there.path)\n\(place[1])")
+check("a running app that moved leaves its number in place", LidwardCLI.place(here.path) == nil)
+try? FileManager.default.removeItem(at: folder)
+
 let garbled = LidwardCLI.exec("/usr/bin/printf", ["\\377"])
 check("malformed command output is not an empty success", !garbled.ok)
 let output = LidwardCLI.exec("/usr/bin/printf", ["%090000d", "1"], timeout: 5)

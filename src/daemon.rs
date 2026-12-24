@@ -429,11 +429,12 @@ impl Daemon {
         if !self.abandoned.update(self.app_gone, lid, now.up, dry) {
             return false;
         }
+        // The last look was up to 10 s ago, and the app may be back.
+        if !files::app_gone() || (!self.leaving && !dry && macos::app_runs()) {
+            self.abandoned = Abandoned::default();
+            return false;
+        }
         if !self.leaving {
-            if !dry && macos::app_runs() {
-                self.abandoned = Abandoned::default();
-                return false;
-            }
             info!(
                 event = "abandoned",
                 "the app is gone: turning off and removing the service"
