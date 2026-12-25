@@ -556,6 +556,8 @@ let paused = status {
 }
 let powered = status { $0.choice.until = now.addingTimeInterval(320) }
 check("nothing ends if power keeps it on", told(every, powered, powered, powered, powered, after: 10).isEmpty)
+let cutLate = status { ($0.choice.until, $0.power) = (powered.choice.until, "battery") }
+check("until it is unplugged", told(every, powered, powered, powered, cutLate, cutLate, after: 10) == [.ending])
 let short = status { ($0.choice.until, $0.choice.onPower) = (now.addingTimeInterval(240), false) }
 check("nor when it is close at the first report", told(every, short, short, after: 1).isEmpty)
 check("not for five minutes just chosen", told(every, dark, short, short, after: 1).isEmpty)

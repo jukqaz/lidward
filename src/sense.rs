@@ -635,7 +635,10 @@ mod tests {
         }
         let good = tick(373_000, Power::Ac, bat, false);
         assert_eq!(good.phase, Phase::Holding);
-        assert_eq!(good.actions, [Action::SetSleepDisabled(true)]);
+        assert_eq!(
+            good.actions,
+            [Action::PromoteWake, Action::SetSleepDisabled(true)]
+        );
     }
 
     #[test]

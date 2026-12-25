@@ -97,7 +97,7 @@ struct MenuSnapshot: Equatable {
         if let serviceStep { return serviceStep.note }
         guard countdown != nil, status.issue == nil else { return status.summary }
         guard status.graceSeconds == nil, let end = status.clock else {
-            return tr("전원 끊김 · 끝나면 꺼짐", "Power lost · then off")
+            return tr("전원 끊김 · 끝나면 꺼짐", "Unplugged · then off")
         }
         return switch status.next(options.ending) {
         case nil: tr("\(end) 이후에도 켜짐", "Stays on after \(end)")
@@ -174,7 +174,7 @@ struct MenuSnapshot: Equatable {
     var serviceStep: ServiceStep? {
         guard let action = status.serviceAction else { return nil }
         if installing { return ServiceStep(title: action, note: tr("설치 중", "Installing"), enabled: false) }
-        let blocked = serviceAvailable ? nil : tr("Lidward를 다시 받으세요", "Download Lidward again")
+        let blocked = serviceAvailable ? nil : tr("Lidward를 종료하고 다시 여세요", "Quit Lidward and open it again")
         let wait = status.running ? status.serviceWaitReason : nil
         return ServiceStep(
             title: action, note: blocked ?? wait ?? status.summary,

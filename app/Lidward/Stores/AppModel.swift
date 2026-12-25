@@ -97,7 +97,7 @@ final class AppModel {
             let adjusted = adjustScreen()
             announce()
             let counting = options.countdown && status.choice.until != nil
-            if adjusted || panelVisible || counting { publish() }
+            if adjusted || panelVisible || settingsPane != nil || counting { publish() }
         }
         wifi.tick(after: options.wifiMinutes, needed: screen.onConsole && status.holding && status.lidClosed == true)
         if screen.onConsole { updates.tick() }

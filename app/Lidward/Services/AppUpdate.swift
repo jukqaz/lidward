@@ -226,7 +226,7 @@ extension AppUpdate {
                 "/usr/bin/codesign", ["--verify", "--strict", "-R=identifier \"io.github.jukqaz.lidward\"", cli.path]
             ).ok
         else { throw Failure.untrusted }
-        let service = LidwardCLI.exec(cli.path, ["--version"], timeout: 5)
+        let service = LidwardCLI.exec(cli.path, ["--version"])
         guard service.ok, service.output == "lidward \(version)" else { throw Failure.format }
     }
 

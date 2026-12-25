@@ -16,7 +16,7 @@ A free, open-source menu bar app for Apple Silicon and macOS 26 or later. You br
 1. Copy `Lidward.app` to `/Applications` and open it. The app is not notarized by Apple, so macOS blocks it the first time: choose **Open Anyway** in **System Settings › Privacy & Security**. If macOS says the app is damaged, don't open it and read [Apple's advice](https://support.apple.com/102445).
 2. Click the small MacBook in the menu bar, choose **Install** and enter an administrator password once. If a new version needs a new service, **Update** appears in the same place.
 
-Once a day Lidward checks this repository for a new version and only tells you. In the settings you can let it install updates automatically, or stop checking. It needs no account and installs a release only if its signature matches the key built into the app. An update removes the previous version and keeps your settings.
+Once a day Lidward checks this repository for a new version and marks the gear in the panel with a dot. In the settings you can let it install updates automatically, or stop checking. It needs no account and installs a release only if its signature matches the key built into the app. An update removes the previous version and keeps your settings.
 
 ## Turn it on
 
@@ -27,7 +27,7 @@ Click the small MacBook and turn on the switch, or pick a time. Until then Lidwa
 
 What you switch yourself comes first. A time you chose goes on when you unplug. Turned off while plugged in, it stays off until you connect power again.
 
-The MacBook in the menu bar has its eyes open while Lidward is on, and closed when it is off. It shows a plug while it depends on power, two bars during a pause, and “!” when something needs a look.
+The MacBook in the menu bar has its eyes open while Lidward is on, and closed when it is off. It shows a plug while it depends on power, two bars during a pause, and “!” when something needs a look. If the menu bar is too full to show it, open Lidward again: the panel appears.
 
 While Lidward is on, closing the lid dims the built-in screen to 0%, and opening it brings your brightness back. **While closed, the Mac is not locked:** an external display or a remote session still shows your desktop.
 

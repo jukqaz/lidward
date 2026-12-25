@@ -43,7 +43,8 @@ final class PanelWindow: NSPanel {
         isReleasedWhenClosed = false
         hidesOnDeactivate = false
         animationBehavior = .utilityWindow
-        collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .ignoresCycle]
+        // Stationary, or it would open off the screen while the desktop is shown.
+        collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .ignoresCycle, .stationary]
         title = "Lidward"
     }
 
@@ -104,11 +105,12 @@ final class PanelWindow: NSPanel {
 
     func watchClicks() {
         let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
-        if let outside = NSEvent.addGlobalMonitorForEvents(
-            matching: clicks, handler: { [weak self] _ in self?.dismiss() })
-        {
-            monitors.append(outside)
+        let outside = NSEvent.addGlobalMonitorForEvents(matching: clicks) { [weak self] click in
+            // macOS 26 reports the icon's clicks here, too. Closed now, the icon would open it again.
+            let icon = self?.button.flatMap(Self.iconWindow)?.frame ?? .zero
+            if !NSMouseInRect(click.locationInWindow, icon, false) { self?.dismiss() }
         }
+        if let outside { monitors.append(outside) }
         // That one hears nothing of clicks in Lidward's own windows.
         let settings = NSEvent.addLocalMonitorForEvents(matching: clicks) { [weak self] click in
             if click.window is SettingsWindow { self?.dismiss() }

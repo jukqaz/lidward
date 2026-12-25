@@ -25,8 +25,8 @@ struct Notices {
         defer { last = s }
         let alerts = options.alerts
         let left = s.choice.until.map { max(1, Int(($0.timeIntervalSince(now) / 60).rounded(.up))) }
-        // A paused time kept nothing on that could end.
-        let soon = s.pause == nil && left.map { $0 <= alerts.ending } ?? false
+        // Nothing ends if it is paused or if power keeps it on.
+        let soon = s.pause == nil && s.next(options.ending) != nil && left.map { $0 <= alerts.ending } ?? false
         // Nobody needs a warning for five minutes they just chose.
         defer { if soon, let until = s.choice.until { warned = (until, alerts.ending) } }
         let warmer = isWarmer(s, alerts.heat)

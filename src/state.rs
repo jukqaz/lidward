@@ -97,7 +97,7 @@ pub struct Memory {
     pub owned: bool,
     pub last_power: Option<Power>,
     pub last_promotion_at: Option<u64>,
-    /// A low battery may need a few good samples after reconnecting.
+    /// Power came back or the Mac slept: the next hold wakes it fully.
     pub promotion_pending: bool,
     pub holding: bool,
     /// Why, kept through a brief loss of the supply reading.
@@ -446,13 +446,10 @@ pub fn step(m: &mut Memory, i: &Inputs) -> Step {
     if m.lock_tries > 0 {
         s.actions.push(Action::LockScreen);
     }
-    if i.slept {
-        m.promotion_pending = false;
-    }
     if i.power != Power::Unknown && m.last_power != Some(i.power) {
         if m.last_power.is_some() {
             // Nothing to reconnect if the hold outlasted the power cut.
-            m.promotion_pending = i.power == Power::Ac && m.linger_at.is_none();
+            m.promotion_pending |= i.power == Power::Ac && m.linger_at.is_none();
             // A thermal release with unknown power can still be waiting for
             // its first confirmed battery reading. Never carry over retries.
             if i.power == Power::Ac || m.sleep_requests != 0 {
@@ -461,9 +458,6 @@ pub fn step(m: &mut Memory, i: &Inputs) -> Step {
             s.events.push(Event::PowerChanged(i.power));
         }
         m.last_power = Some(i.power);
-    }
-    if i.hot {
-        m.promotion_pending = false;
     }
     // A real close on battery can follow a release with the lid still open.
     // Never infer a close from a cold start or a scheduled wake.
@@ -474,6 +468,7 @@ pub fn step(m: &mut Memory, i: &Inputs) -> Step {
     if i.slept {
         m.clear_bag();
         m.last_promotion_at = None;
+        m.promotion_pending = true;
     } else if closed && m.last_power == Some(Power::Battery) {
         // A close can coincide with a missing power sample. Remember the
         // edge on battery, but require live confirmation before acting.
@@ -1554,6 +1549,36 @@ pub(crate) mod tests {
         i.sleep_disabled = Some(true);
         i.now_ms += 60_000;
         assert!(step(&mut m, &i).actions.is_empty());
+    }
+
+    /// A Mac that woke only partly has no network until it wakes fully.
+    #[test]
+    fn a_hold_after_a_sleep_wakes_the_mac_fully() {
+        for (power, slept) in [
+            (Power::Ac, true),
+            (Power::Battery, true),
+            (Power::Ac, false),
+        ] {
+            let mut m = owned();
+            let mut i = inp(0, Power::Ac, true, true);
+            i.reasons = Reasons {
+                unlimited: true,
+                ..NONE
+            };
+            i.hot = true;
+            step(&mut m, &i);
+            i.power = power;
+            i.sleep_disabled = Some(false);
+            i.now_ms += 60_000;
+            i.slept = slept;
+            assert!(!step(&mut m, &i).actions.contains(&Action::PromoteWake));
+            i.slept = false;
+            i.hot = false;
+            i.now_ms += 1000;
+            let s = step(&mut m, &i);
+            assert_eq!(s.phase, Phase::Holding);
+            assert_eq!(s.actions.contains(&Action::PromoteWake), slept);
+        }
     }
 
     #[test]

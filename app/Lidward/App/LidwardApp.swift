@@ -33,7 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Opening the app again is the way in when the icon is hidden.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        perform(.settings(nil))
+        if let button = item?.button, !model.panelVisible { panel.present(from: button) }
         return false
     }
 

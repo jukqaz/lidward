@@ -1,8 +1,12 @@
 // Loaded by field-sim.py into the simulated service only: its clocks and
-// waits run SPEED times faster. Lidward itself has no such switch.
+// waits run SPEED times faster, and a look below /gone-server never returns.
+// Lidward itself has no such switch.
 #include <stdlib.h>
+#include <string.h>
 #include <sys/event.h>
+#include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
 
 #define NS 1000000000LL
 static long long speed, start[CLOCK_UPTIME_RAW + 1];
@@ -39,5 +43,10 @@ static int event(int q, const struct kevent *in, int n, struct kevent *out, int 
     return kevent(q, in, n, out, m, t ? &s : NULL);
 }
 
+static int look(const char *path, struct stat *s) {
+    while (!strncmp(path, "/gone-server/", 13)) pause();
+    return lstat(path, s);
+}
+
 __attribute__((used, section("__DATA,__interpose"))) static void *swaps[][2] = {
-    {gettime, clock_gettime}, {nap, nanosleep}, {event, kevent}};
+    {gettime, clock_gettime}, {nap, nanosleep}, {event, kevent}, {look, lstat}};

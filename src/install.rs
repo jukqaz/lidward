@@ -465,7 +465,7 @@ pub fn uninstall(release: bool) -> i32 {
             }
             println!("Confirmed SleepDisabled=0.");
         }
-        Ok(Some((_, false))) => println!("SleepDisabled left unchanged to preserve remote access. Check it on site after opening the lid."),
+        Ok(Some((_, false))) => println!("Sleep stays turned off to preserve remote access. Once the lid is open, turn it on again: sudo pmset -a disablesleep 0"),
         Ok(None) => {}
     }
 

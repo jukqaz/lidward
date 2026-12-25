@@ -16,6 +16,13 @@ struct GuardState {
     last_warn: i64,
 }
 
+impl GuardState {
+    fn save(&self) -> std::io::Result<()> {
+        let data = serde_json::to_vec(self)?;
+        files::write_atomic(&files::guard_state_path(), &data, 0o644, false)
+    }
+}
+
 fn due(now: i64, last: i64, interval: i64) -> bool {
     // A future timestamp after a clock correction must not suppress recovery.
     !(0..interval).contains(&now.saturating_sub(last))
@@ -50,6 +57,12 @@ pub fn run() -> i32 {
         .unwrap_or_default();
     let restart = |gs: &mut GuardState| {
         gs.last_kick = now;
+        // On a full disk a healthy daemon can't report either. Restarting it
+        // every minute would start its heat and time limits over. One that
+        // hangs ends itself.
+        if gs.save().is_err() {
+            return;
+        }
         let target = format!("system/{}", files::LABEL);
         let r = macos::run(
             "/bin/launchctl",
@@ -172,9 +185,7 @@ pub fn run() -> i32 {
         restart(&mut gs);
     }
 
-    if let Ok(data) = serde_json::to_vec(&gs) {
-        let _ = files::write_atomic(&files::guard_state_path(), &data, 0o644, false);
-    }
+    let _ = gs.save();
     0
 }
 
