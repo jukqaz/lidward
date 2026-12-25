@@ -43,7 +43,8 @@ final class PanelWindow: NSPanel {
         isReleasedWhenClosed = false
         hidesOnDeactivate = false
         animationBehavior = .utilityWindow
-        collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .ignoresCycle]
+        // Stationary, or it would open off the screen while the desktop is shown.
+        collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .ignoresCycle, .stationary]
         title = "Lidward"
     }
 

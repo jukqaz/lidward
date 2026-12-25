@@ -322,28 +322,19 @@ struct SettingsView: View {
         Section {
             // Set for the whole Mac, so no app in the list below has it.
             if state.status.externalHold {
-                LabeledContent {
-                } label: {
-                    Text(tr("macOS의 절전이 꺼져 있습니다", "Sleep is turned off in macOS"))
-                    Text(
-                        tr("절전을 끈 앱에서 다시 켜거나 터미널에서 실행하세요.", "Turn it on in the app that did this, or in Terminal:")
-                            + "\nsudo pmset -a disablesleep 0"
-                    )
-                    .textSelection(.enabled)
-                }
+                label(
+                    .trouble, tr("macOS의 절전이 꺼져 있습니다", "Sleep is turned off in macOS"),
+                    tr("절전을 끈 앱에서 다시 켜거나 터미널에서 실행하세요.", "Turn it on in the app that did this, or in Terminal:")
+                        + "\nsudo pmset -a disablesleep 0"
+                )
+                .textSelection(.enabled)
             }
             LabeledContent {
                 otherApps
             } label: {
-                HStack(spacing: 10) {
-                    Icon.apps.view(18).foregroundStyle(.secondary).frame(width: 24, height: 24)
-                        .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(tr("절전 방지 중인 다른 앱", "Other apps keeping it awake"))
-                        Text(tr("덮개가 열려 있을 때만 유효", "Only while the lid is open"))
-                            .font(.subheadline).foregroundStyle(.secondary)
-                    }
-                }
+                label(
+                    .apps, tr("절전 방지 중인 다른 앱", "Other apps keeping it awake"),
+                    tr("덮개가 열려 있을 때만 유효", "Only while the lid is open"))
             }
         }
         Section {
@@ -413,6 +404,16 @@ struct SettingsView: View {
     private static let unknown = { tr("알 수 없음", "Unknown") }
 
     private func empty(_ text: String) -> some View { Text(text).foregroundStyle(.secondary) }
+
+    private func label(_ symbol: Icon, _ title: String, _ note: String) -> some View {
+        HStack(spacing: 10) {
+            symbol.view(18).foregroundStyle(.secondary).frame(width: 24, height: 24).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                Text(note).font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
+    }
 
     private func label(_ icon: some View, _ title: String) -> some View {
         HStack(spacing: 10) {
