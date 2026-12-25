@@ -33,6 +33,7 @@ const SLEEP_ALLOWED_WAIT: Duration = Duration::from_secs(3);
 const STDERR_MAX_BYTES: u64 = 1024 * 1024;
 
 static LAST_TICK: AtomicU64 = AtomicU64::new(0);
+static APP_GONE: AtomicBool = AtomicBool::new(false);
 
 /// One moment on the three clocks.
 #[derive(Clone, Copy)]
@@ -132,8 +133,6 @@ struct Daemon {
     abandoned: Abandoned,
     /// Turned off, and about to remove itself.
     leaving: bool,
-    app_gone: bool,
-    last_app_check: u64,
     last_tick: Option<Now>,
 
     assertion: DisplayAssertion,
@@ -190,6 +189,7 @@ pub fn run(dry_run: bool) -> i32 {
     );
     LAST_TICK.store(macos::uptime_ms(), Ordering::Relaxed);
     start_watchdog(Arc::clone(&daemon.shutdown));
+    start_app_check();
     while let Some(rest) = daemon.tick() {
         daemon.rest(&rest);
     }
@@ -232,8 +232,6 @@ impl Daemon {
             last_good: LastGood::default(),
             abandoned: Abandoned::default(),
             leaving: false,
-            app_gone: false,
-            last_app_check: 0,
             last_tick: None,
             assertion: DisplayAssertion::new(),
             next_display_check: 0,
@@ -374,6 +372,8 @@ impl Daemon {
                 delta_s = step / 1000,
                 "the wall clock changed"
             );
+            // The last report carries the old time and looks dead.
+            self.last_status_write = 0;
         }
         slept
     }
@@ -406,12 +406,9 @@ impl Daemon {
     /// Whether the app went to the Trash. Without it nothing here can be
     /// turned off, and the screen of a closed Mac stays lit.
     fn is_abandoned(&mut self, now: Now, lid: Option<bool>) -> bool {
-        if now.ms.saturating_sub(self.last_app_check) >= STATUS_REFRESH_MS {
-            self.last_app_check = now.ms;
-            self.app_gone = files::app_gone();
-        }
         let dry = self.dry.is_some();
-        if !self.abandoned.update(self.app_gone, lid, now.up, dry) {
+        let gone = APP_GONE.load(Ordering::Relaxed);
+        if !self.abandoned.update(gone, lid, now.up, dry) {
             return false;
         }
         // The last look was up to 10 s ago, and the app may be back.
@@ -778,7 +775,7 @@ impl Daemon {
                 info!(
                     event = "action",
                     action = key,
-                    "power is back: waking the Mac fully for 30 s so the network reconnects"
+                    "waking the Mac fully for 30 s so the network reconnects"
                 );
             }
             match perform(action) {
@@ -1227,6 +1224,15 @@ fn trim_stderr_log() {
     if std::fs::metadata(&path).is_ok_and(|m| m.len() > STDERR_MAX_BYTES) {
         let _ = std::fs::rename(&path, path.with_extension("log.1"));
     }
+}
+
+/// Admins can write the app's place. Below a dead network mount a look at it
+/// never returns, which must not stop the loop.
+fn start_app_check() {
+    let _ = std::thread::Builder::new().spawn(|| loop {
+        APP_GONE.store(files::app_gone(), Ordering::Relaxed);
+        std::thread::sleep(Duration::from_millis(STATUS_REFRESH_MS));
+    });
 }
 
 fn start_watchdog(stop: Arc<AtomicBool>) {

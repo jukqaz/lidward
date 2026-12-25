@@ -287,7 +287,7 @@ final class BrightnessSession {
         openSample = nil
         recordWrite(from: from, restoring: false)
         // Before the write: the panel may confirm it only later.
-        if level > Policy.lit { saved?.idleLevel = level }
+        if saved?.forLid == false { saved?.idleLevel = level }
         leftover = false
         let accepted = panel.write(level)
         let actual = Policy.readBack(panel.read)

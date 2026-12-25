@@ -49,7 +49,7 @@ final class UpdateController {
         guard !ready else { return nil }
         return key == nil
             ? tr("업데이트를 지원하지 않는 빌드입니다", "This build doesn’t update itself")
-            : tr("응용 프로그램 폴더로 옮기세요", "Move Lidward to Applications")
+            : tr("응용 프로그램 폴더로 옮긴 뒤 다시 여세요", "Move Lidward to Applications and open it again")
     }
 
     func start(waitReason: @escaping (_ recheck: Bool) -> String?) {
@@ -129,7 +129,8 @@ final class UpdateController {
         }
         if defaults.string(forKey: "blockedUpdate") == release.version {
             guard defaults.string(forKey: "rolledBackUpdate") == release.version else {
-                message = tr("설치에 실패한 \(release.version)은 건너뜀", "Skipping \(release.version), which failed to install")
+                message = tr(
+                    "설치에 실패한 \(release.version) 버전은 건너뜀", "Skipping \(release.version), which failed to install")
                 return
             }
             guard manual else {

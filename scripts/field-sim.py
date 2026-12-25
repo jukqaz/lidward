@@ -208,6 +208,8 @@ def fresh_install(s):
     """Nothing stays awake, on power or battery, until the user asks for it."""
     s.start("power=ac lid=open", fresh=True)
     s.wait("off", lambda: released(s) and not s.chosen()["on_power"], 5)
+    lock = (s.run / "daemon.lock").stat().st_mode & 0o777
+    (s.ok if lock == 0o600 else s.fail)("no other account can take the lock", oct(lock))
     s.never("nothing on power", lambda: s.has("action") or s.has("display_hold"), 3)
     s.set("power=battery lid=open")
     s.never("nothing on battery", lambda: s.has("action") or s.has("display_hold"), 3)
@@ -876,6 +878,17 @@ def app_put_back(s):
     s.never("stays", lambda: not holding(s, "ac") or s.has("abandoned"), 14)
 
 
+def app_on_a_dead_server(s):
+    """A look at the app that never returns keeps nothing from stopping."""
+    s.conditions(unlimited=True)
+    s.control.with_name("app").write_text("/gone-server/Applications/Lidward.app\n0")
+    s.start("power=battery lid=closed battery=80")
+    s.wait("holds on battery", lambda: holding(s, "on"), 5)
+    s.never("still answers", lambda: time.time() - s.status()["updated_at"] > 20, 40)
+    s.set("power=battery lid=closed battery=4")
+    s.wait("stops on a low battery", lambda: s.phase() == "battery-low" and released(s), 8)
+
+
 def heat_in_a_bag(s):
     """On battery with the lid closed, macOS's warning counts one level sooner."""
     s.conditions(unlimited=True)
@@ -885,7 +898,7 @@ def heat_in_a_bag(s):
     s.wait("stop and sleep", lambda: s.phase() == "thermal" and released(s) and s.has("action", **WOULD_SLEEP), 17)
 
 
-SCENARIOS = [fresh_install, manual_and_off, open_only, heat_choice, heat_below, heat_in_a_bag, heat_after_a_cut, lower_floor, app_in_the_trash, app_moved, app_put_back, power_wait, always_on,
+SCENARIOS = [fresh_install, manual_and_off, open_only, heat_choice, heat_below, heat_in_a_bag, heat_after_a_cut, lower_floor, app_in_the_trash, app_moved, app_put_back, app_on_a_dead_server, power_wait, always_on,
              timer_on_battery, timer_on_power, change_conditions, closed_limit, lid_close_unplug, power_cut, flickering_power, lock_on_open, unplug_then_close,
              battery_floor, thermal_ac, thermal_battery,
              weak_reconnect, thermal_unknown_power, restart_thermal, restart_drain,

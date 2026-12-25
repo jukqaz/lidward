@@ -154,9 +154,9 @@ enum BrightnessPolicy {
             return v > idleLimit(i) ? .dim(reason: "idle") : .none
         }
         guard wantsLid(i) else { return v > idleLimit(i) ? .redim(restore: nil) : .none }
+        guard v > lit else { return v > 0 ? .redim(restore: nil) : .none }
         // The lid closed on an idle dim. That level is ours, not a new choice.
         if let level = i.idleLevel, matches(v, level) { return .redim(restore: nil) }
-        guard v > lit else { return v > 0 ? .redim(restore: nil) : .none }
         // During the transition, only count input after the initial dim.
         let settled =
             i.closedPanel == .dark

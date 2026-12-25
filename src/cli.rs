@@ -41,9 +41,9 @@ enum Cmd {
     Set(Choices),
     /// Show the event log
     Logs {
-        /// Number of lines
-        #[arg(short = 'n', long, default_value_t = 40)]
-        lines: usize,
+        /// Only the last lines, 40 unless --since is given
+        #[arg(short = 'n', long)]
+        lines: Option<usize>,
         /// Keep printing new lines
         #[arg(short, long)]
         follow: bool,
@@ -493,13 +493,14 @@ fn print_repairs() {
 // ---------- logs ----------
 
 fn logs(
-    lines: usize,
+    lines: Option<usize>,
     follow: bool,
     since: Option<String>,
     level: Option<String>,
     grep: Option<String>,
     json: bool,
 ) -> i32 {
+    let lines = lines.unwrap_or(if since.is_some() { usize::MAX } else { 40 });
     let mut filter = Filter {
         grep,
         ..Filter::default()

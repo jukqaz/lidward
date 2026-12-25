@@ -99,7 +99,7 @@ extension DaemonStatus {
                 if let celsius, celsius >= cool {
                     tr("배터리 \(celsius)°C · \(cool)°C 미만이면 켜짐", "Battery \(celsius)°C · resumes below \(cool)°C")
                 } else if overheated {
-                    tr("macOS 과열 경고 · 끝나면 켜짐", "macOS heat warning · resumes after")
+                    tr("macOS 과열 경고 · 끝나면 켜짐", "macOS heat warning · resumes when it ends")
                 } else if power == "battery", thermalPressure == 2 {
                     tr("macOS 발열 단계 2/4 · 1 이하면 켜짐", "macOS heat level 2 of 4 · resumes at 1")
                 } else {
@@ -157,7 +157,7 @@ extension DaemonStatus {
         if power == "AC" && discharging { return Self.weakPower }
         if let graceSeconds {
             let left = graceSeconds < 60 ? tr("\(graceSeconds)초", "\(graceSeconds) sec") : Self.countdown(graceSeconds)
-            return tr("전원 끊김 · \(left) 뒤 꺼짐", "Power lost · off in \(left)")
+            return tr("전원 끊김 · \(left) 뒤 꺼짐", "Unplugged · off in \(left)")
         }
         if !choice.awakeClosed { return Self.sleepsClosed }
         return power == "AC"

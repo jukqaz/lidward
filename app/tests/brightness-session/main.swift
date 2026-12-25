@@ -667,6 +667,17 @@ for (name, again, restart) in [("", false, false), (", held again", true, false)
         }
     }
 }
+test("hold ended on a closed idle dim to 0%: it doesn't open black") { r in
+    r.tick(0, false)
+    r.tick(301, false, idle: 310)
+    for t in 310...315 { r.tick(t) }
+    r.status.phase = "released"
+    r.tick(316)
+    guard r.panel.writes == [0, 0.64], !r.session.ownsPanel else { return false }
+    r.panel.value = 0
+    r.tick(330, false, idle: 0)
+    return r.panel.value == 0.64 && !r.session.ownsPanel
+}
 test("an idle dim at the chosen level survives an update and a restart") { r in
     r.dimToFloor()
     guard r.session.canHandOff(lidClosed: false), let saved = BrightnessSession.pending(in: store) else { return false }

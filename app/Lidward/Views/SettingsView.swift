@@ -308,7 +308,8 @@ struct SettingsView: View {
 
     /// What the battery measures, to choose by.
     private var temperatureNote: String? {
-        guard state.status.running, let now = state.status.celsius else {
+        guard state.status.running else { return nil }
+        guard let now = state.status.celsius else {
             return tr("배터리 온도를 읽지 못함", "Couldn’t read the battery’s temperature")
         }
         let current = tr("지금 \(now)°C", "Now \(now)°C")
@@ -319,6 +320,18 @@ struct SettingsView: View {
 
     @ViewBuilder private var status: some View {
         Section {
+            // Set for the whole Mac, so no app in the list below has it.
+            if state.status.externalHold {
+                LabeledContent {
+                } label: {
+                    Text(tr("macOS의 절전이 꺼져 있습니다", "Sleep is turned off in macOS"))
+                    Text(
+                        tr("절전을 끈 앱에서 다시 켜거나 터미널에서 실행하세요.", "Turn it on in the app that did this, or in Terminal:")
+                            + "\nsudo pmset -a disablesleep 0"
+                    )
+                    .textSelection(.enabled)
+                }
+            }
             LabeledContent {
                 otherApps
             } label: {
@@ -460,14 +473,22 @@ private struct NumberSlider: View {
         LabeledContent {
             HStack(spacing: 10) {
                 Slider(
-                    value: Binding(get: { shown }, set: { draft = ($0 / step).rounded() * step }),
+                    value: Binding(
+                        get: { shown },
+                        set: {
+                            // An arrow key moves it by less than a step, and nothing says that it was let go.
+                            if draft == nil {
+                                value = Int(($0 / step).rounded($0 < shown ? .down : .up) * step)
+                            } else {
+                                draft = ($0 / step).rounded() * step
+                            }
+                        }),
                     in: Double(range.lowerBound)...Double(range.upperBound)
                 ) {
                     Text(title)
                 } onEditingChanged: { editing in
-                    guard !editing, let draft else { return }
-                    if Int(draft) != value { value = Int(draft) }
-                    self.draft = nil
+                    if !editing, let draft, Int(draft) != value { value = Int(draft) }
+                    draft = editing ? shown : nil
                 }
                 .labelsHidden().tint(Palette.on).frame(width: 170)
                 .accessibilityValue(name(Int(shown)))

@@ -25,7 +25,7 @@ enum LidwardCLI {
     /// The CLI shipped inside the app (Contents/MacOS/lidward-cli; not
     /// "lidward", which would collide with "Lidward" on a case-insensitive
     /// volume). Used to install or update the daemon.
-    static let bundled: String? = Bundle.main.url(forAuxiliaryExecutable: "lidward-cli")?.path
+    static var bundled: String? { Bundle.main.url(forAuxiliaryExecutable: "lidward-cli")?.path }
 
     struct Result {
         var ok: Bool

@@ -16,7 +16,7 @@ A free, open-source menu bar app for Apple Silicon and macOS 26 or later. You br
 1. Copy `Lidward.app` to `/Applications` and open it. The app is not notarized by Apple, so macOS blocks it the first time: choose **Open Anyway** in **System Settings › Privacy & Security**. If macOS says the app is damaged, don't open it and read [Apple's advice](https://support.apple.com/102445).
 2. Click the small MacBook in the menu bar, choose **Install** and enter an administrator password once. If a new version needs a new service, **Update** appears in the same place.
 
-Once a day Lidward checks this repository for a new version and only tells you. In the settings you can let it install updates automatically, or stop checking. It needs no account and installs a release only if its signature matches the key built into the app. An update removes the previous version and keeps your settings.
+Once a day Lidward checks this repository for a new version and marks the gear in the panel with a dot. In the settings you can let it install updates automatically, or stop checking. It needs no account and installs a release only if its signature matches the key built into the app. An update removes the previous version and keeps your settings.
 
 ## Turn it on
 

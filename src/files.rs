@@ -94,8 +94,11 @@ pub fn daemon_lock() -> io::Result<File> {
         .write(true)
         .create(true)
         .truncate(false)
+        .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW)
         .open(lock_path())?;
+    // Whoever may read it may also lock it.
+    file.set_permissions(fs::Permissions::from_mode(0o600))?;
     file.try_lock()?;
     Ok(file)
 }
