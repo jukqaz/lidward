@@ -27,7 +27,7 @@ Click the small MacBook and turn on the switch, or pick a time. Until then Lidwa
 
 What you switch yourself comes first. A time you chose goes on when you unplug. Turned off while plugged in, it stays off until you connect power again.
 
-The MacBook in the menu bar has its eyes open while Lidward is on, and closed when it is off. It shows a plug while it depends on power, two bars during a pause, and “!” when something needs a look.
+The MacBook in the menu bar has its eyes open while Lidward is on, and closed when it is off. It shows a plug while it depends on power, two bars during a pause, and “!” when something needs a look. If the menu bar is too full to show it, open Lidward again: the panel appears.
 
 While Lidward is on, closing the lid dims the built-in screen to 0%, and opening it brings your brightness back. **While closed, the Mac is not locked:** an external display or a remote session still shows your desktop.
 
