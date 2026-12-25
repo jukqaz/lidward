@@ -289,7 +289,7 @@ final class BrightnessSession {
         openSample = nil
         recordWrite(from: from, restoring: false)
         // Before the write: the panel may confirm it only later.
-        if saved?.forLid == false { saved?.idleLevel = level }
+        if lastLid == false { saved?.idleLevel = level }
         leftover = false
         let accepted = panel.write(level)
         let actual = Policy.readBack(panel.read)
@@ -325,7 +325,8 @@ final class BrightnessSession {
             willWrite: { self.recordWrite(from: $0, restoring: true) }, write: panel.write)
         {
         case .done:
-            if record.idleLevel != nil {
+            // People choose 0% too. It is only ours after the lid closed on it.
+            if let level = record.idleLevel, record.forLid || level > Policy.lit {
                 record.unconfirmed = nil
                 givenBack = record
             }

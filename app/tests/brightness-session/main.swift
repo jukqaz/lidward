@@ -678,16 +678,36 @@ test("hold ended on a closed idle dim to 0%: it doesn't open black") { r in
     r.tick(330, false, idle: 0)
     return r.panel.value == 0.64 && !r.session.ownsPanel
 }
-test("0% chosen while the app was not running stays, also after an idle dim to 0%") { r in
-    r.tick(0, false)
-    r.tick(301, false, idle: 310)
-    r.tick(310)
-    r.session.restore(reason: "quit")
-    guard r.panel.value == 0.64 else { return false }
-    r.panel.value = 0
-    r.session = r.start()
-    for t in 400...405 { r.tick(t, false, idle: 0) }
-    return r.panel.value == 0 && !r.session.ownsPanel
+for (end, closed) in [("app", false), ("app", true), ("service", false)] {
+    test("0% picked after an idle dim to 0% ended with the \(end) is a choice\(closed ? ", lid closed" : "")") { r in
+        r.tick(0, false)
+        r.tick(301, false, idle: 310)
+        if closed { r.tick(302) }
+        if end == "app" {
+            r.session.restore(reason: "quit")
+        } else {
+            r.status.fresh = false
+            for t in 302...306 { r.tick(t, false, idle: Double(t)) }
+        }
+        guard r.panel.writes == [0, 0.64], !r.session.ownsPanel else { return false }
+        r.panel.value = 0
+        if end == "app" { r.session = r.start() }
+        r.status.fresh = true
+        for t in 400...402 { r.tick(t, false, idle: 0) }
+        return r.panel.writes == [0, 0.64] && !r.session.ownsPanel
+    }
+}
+test("an idle dim after an opening that couldn't be restored still ends with input") { r in
+    r.idleFloor = 0.2
+    r.close()
+    r.panel.readable = false
+    for t in 10...311 { r.tick(t, false, idle: Double(t)) }
+    r.panel.readable = true
+    r.panel.value = 0.64
+    r.tick(320, false, idle: 320)
+    guard r.panel.writes == [0, 0.2] else { return false }
+    r.tick(321, false, idle: 0)
+    return r.panel.value == 0.64 && !r.session.ownsPanel
 }
 test("an idle dim at the chosen level survives an update and a restart") { r in
     r.dimToFloor()
