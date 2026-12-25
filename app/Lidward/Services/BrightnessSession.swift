@@ -108,6 +108,8 @@ final class BrightnessSession {
         self.log = log
         saved = Self.pending(in: defaults)
         givenBack = Self.pending(in: defaults, Self.givenBackKey)
+        // People turn a panel all the way down themselves, too.
+        if let level = givenBack?.idleLevel, level <= Policy.lit { givenBack = nil }
         leftover = ownsPanel
     }
 

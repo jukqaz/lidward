@@ -678,6 +678,17 @@ test("hold ended on a closed idle dim to 0%: it doesn't open black") { r in
     r.tick(330, false, idle: 0)
     return r.panel.value == 0.64 && !r.session.ownsPanel
 }
+test("0% chosen while the app was not running stays, also after an idle dim to 0%") { r in
+    r.tick(0, false)
+    r.tick(301, false, idle: 310)
+    r.tick(310)
+    r.session.restore(reason: "quit")
+    guard r.panel.value == 0.64 else { return false }
+    r.panel.value = 0
+    r.session = r.start()
+    for t in 400...405 { r.tick(t, false, idle: 0) }
+    return r.panel.value == 0 && !r.session.ownsPanel
+}
 test("an idle dim at the chosen level survives an update and a restart") { r in
     r.dimToFloor()
     guard r.session.canHandOff(lidClosed: false), let saved = BrightnessSession.pending(in: store) else { return false }
