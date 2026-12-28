@@ -15,6 +15,7 @@ final class AppModel {
     private let screen = ScreenController()
     private let updates = UpdateController()
     private let preferences = Preferences()
+    private let recentLog = RecentLog()
     private lazy var wifi = WiFiKeeper(preferences)
     private var notices = Notices()
     private var timeUp = TimeUp()
@@ -99,7 +100,7 @@ final class AppModel {
         } else {
             let adjusted = adjustScreen()
             announce()
-            let counting = options.countdown && status.choice.until != nil
+            let counting = options.countdown && status.choice.until != nil && screen.lit
             if adjusted || panelVisible || settingsPane != nil || counting { publish() }
         }
         followChange()
@@ -130,9 +131,10 @@ final class AppModel {
         seen["pct"] = status.battery
         seen["charging"] = status.charging
         seen["celsius"] = status.celsius
+        let plugged = status.power != "battery"
         DispatchQueue.global(qos: .utility).async { [seen] in
             var seen = seen
-            seen["watts"] = LidwardCLI.adapterWatts()
+            if plugged { seen["watts"] = LidwardCLI.adapterWatts() }
             AppLog.note("trace", "\(seconds) s after a change", .info, ["after_s": seconds, "seen": seen])
         }
     }
@@ -203,8 +205,7 @@ final class AppModel {
         activityDue = nil
         cli.async {
             let others = OtherApps.read()
-            let logs = LidwardCLI.logs(latest: 20_000)
-            let recent = LogEvent.read(logs.output, commandOK: logs.ok)
+            let recent = self.recentLog.read()
             DispatchQueue.main.async {
                 self.activity = (others, recent)
                 if self.settingsPane == .status { self.activityDue = .now + .seconds(10) }

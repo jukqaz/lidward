@@ -43,7 +43,7 @@
 - 서비스는 `/var/log/lidward/lidward.jsonl`에, [앱](../app/Lidward/Support/AppLog.swift)은 `~/Library/Logs/Lidward/app.jsonl`에 같은 형식으로 기록한다. `lidward logs`는 둘을 시간순으로 합친다. 서비스는 1MiB 단위로 압축해 [40개, 총 16MiB, 180일](../src/logging.rs)까지, 앱은 1MiB 파일 두 개까지 남긴다. 어디로도 보내지 않으며 암호, 네트워크 이름, 사용자 폴더는 적지 않는다.
 - 요청과 결과를 따로 적어 서로 맞춰 볼 수 있게 한다. 요청은 `holding`·`sleep`·`lid_opened`·`choice`, 결과는 `changed`(전원·덮개·잠자기 설정의 실측값이 바뀜)·`system_sleep`·`locked`·`mac`(화면과 Mac이 실제로 꺼지고 켜짐)·`displays`(외장 화면 수)·`network`(연결 방식과 끊김)이다. 서비스는 15분마다 배터리와 온도도 남긴다. 덮개·전원·외장 화면이 바뀌거나 Mac이 깨어나면 앱은 [2분 동안 열 번](../app/Lidward/Models/Trace.swift) `trace`에 실제 밝기, 화면, 충전 전력과 서비스 상태를 남긴다. 새 동작을 넣으면 [판정 스크립트](../scripts/logreport.py)가 확인할 수 있는 결과도 함께 기록한다.
 - [내보낸 파일](../app/Lidward/Services/LogExport.swift)은 최근 7일의 기록과 `pmset -g log`의 Sleep·Wake·DarkWake 줄을 시간순으로 합친 것이다. 다른 줄에는 앱 이름이, 충전기 정보에는 일련번호가 있어 넣지 않는다. 읽지 못한 기록이 있으면 알리고 파일에도 적는다.
-- 상태 탭의 최근 7일 통계는 따로 모으지 않고 [서비스 기록](../app/Lidward/Models/LogEvent.swift)에서 더한다. 20분 넘게 기록이 없던 시간과 잠든 시간은 세지 않는다. 최근 기록의 ‘켜짐’은 요청한 때가 아니라 macOS에서 실제로 켜진 것을 확인한 때다.
+- 상태 탭의 최근 7일 통계는 따로 모으지 않고 [서비스 기록](../app/Lidward/Models/LogEvent.swift)에서 더한다. 20분 넘게 기록이 없던 시간과 잠든 시간은 세지 않는다. 최근 기록의 ‘켜짐’은 요청한 때가 아니라 macOS에서 실제로 켜진 것을 확인한 때다. 기록 파일이 바뀌었거나 1분이 지났을 때만 다시 읽는다.
 
 ## macOS에서 알아 둘 것
 
@@ -57,7 +57,7 @@
 - macOS 26부터 창 크기를 내용의 제한에 맡기면 창이 줄지 않거나 앱이 죽는다. 그래서 [패널](../app/Lidward/Views/PanelWindow.swift)은 크기를 직접 정한다. 메뉴 막대 아이콘을 누른 것도 바깥 클릭으로 들어온다. 그때 패널을 닫으면 아이콘이 곧바로 다시 열므로 넘긴다.
 - 덮개를 닫으면 내장 화면이 화면 목록에서 빠질 수 있다. 마지막 ID를 기억하되, CoreGraphics가 아직 내장 화면이라고 답할 때만 밝기를 쓴다.
 - 앱에 든 CLI의 이름은 `lidward-cli`다. `lidward`는 대소문자를 구분하지 않는 볼륨에서 `Lidward`와 겹친다.
-- 서비스는 상태 파일을 새 파일로 바꿔 놓으므로 앱은 그 폴더를 감시한다. 기록의 시각은 `Date.ISO8601FormatStyle`로 읽는다. `ISO8601DateFormatter`는 50배 오래 걸린다.
+- 서비스는 상태 파일을 새 파일로 바꿔 놓으므로 앱은 그 폴더를 감시한다. 기록의 시각은 `Date.ISO8601FormatStyle`로 읽는다. `ISO8601DateFormatter`는 50배 오래 걸린다. 남은 시간은 화면이 모두 꺼져 있으면 그리지 않고, 켜지면 1초 안에 맞춘다.
 
 ## 서비스 코드의 이유
 

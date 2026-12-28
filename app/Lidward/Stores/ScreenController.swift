@@ -14,6 +14,7 @@ final class ScreenController {
 
     var state: BrightnessSession.State { session.state }
     var ownsPanel: Bool { session.ownsPanel }
+    var lit: Bool { Self.displays.contains { CGDisplayIsAsleep($0) == 0 } }
     var available: Bool { session.ownsPanel || brightness.available }
 
     init() {
