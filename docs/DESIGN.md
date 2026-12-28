@@ -42,8 +42,8 @@
 - `readings`는 화면에 보여 줄 값이다. 10초마다 읽으며, 판단에는 배터리 온도만 쓴다. 읽지 못한 값은 화면에서 뺀다. 미리 알리는 온도는 앱이 이 값으로 직접 판단한다.
 - 서비스는 `/var/log/lidward/lidward.jsonl`에, [앱](../app/Lidward/Support/AppLog.swift)은 `~/Library/Logs/Lidward/app.jsonl`에 같은 형식으로 기록한다. `lidward logs`는 둘을 시간순으로 합친다. 서비스는 1MiB 단위로 압축해 [40개, 총 16MiB, 180일](../src/logging.rs)까지, 앱은 1MiB 파일 두 개까지 남긴다. 어디로도 보내지 않으며 암호, 네트워크 이름, 사용자 폴더는 적지 않는다.
 - 요청과 결과를 따로 적어 서로 맞춰 볼 수 있게 한다. 요청은 `holding`·`sleep`·`lid_opened`·`choice`, 결과는 `changed`(전원·덮개·잠자기 설정의 실측값이 바뀜)·`system_sleep`·`locked`·`mac`(화면과 Mac이 실제로 꺼지고 켜짐)·`displays`(외장 화면 수)·`network`(연결 방식과 끊김)이다. 서비스는 15분마다 배터리와 온도도 남긴다. 덮개·전원·외장 화면이 바뀌거나 Mac이 깨어나면 앱은 [2분 동안 열 번](../app/Lidward/Models/Trace.swift) `trace`에 실제 밝기, 화면, 충전 전력과 서비스 상태를 남긴다. 새 동작을 넣으면 [판정 스크립트](../scripts/logreport.py)가 확인할 수 있는 결과도 함께 기록한다.
-- [내보낸 파일](../app/Lidward/Services/LogExport.swift)은 최근 7일의 기록과 `pmset -g log`의 Sleep·Wake·DarkWake 줄을 시간순으로 합친 것이다. 다른 줄에는 앱 이름이, 충전기 정보에는 일련번호가 있어 넣지 않는다. macOS 기록을 읽지 못하면 그 사실을 경고로 남긴다.
-- 상태 탭의 최근 7일 통계는 따로 모으지 않고 [서비스 기록](../app/Lidward/Models/LogEvent.swift)에서 더한다. 20분 넘게 기록이 없던 시간과 잠든 시간은 세지 않는다.
+- [내보낸 파일](../app/Lidward/Services/LogExport.swift)은 최근 7일의 기록과 `pmset -g log`의 Sleep·Wake·DarkWake 줄을 시간순으로 합친 것이다. 다른 줄에는 앱 이름이, 충전기 정보에는 일련번호가 있어 넣지 않는다. 읽지 못한 기록이 있으면 알리고 파일에도 적는다.
+- 상태 탭의 최근 7일 통계는 따로 모으지 않고 [서비스 기록](../app/Lidward/Models/LogEvent.swift)에서 더한다. 20분 넘게 기록이 없던 시간과 잠든 시간은 세지 않는다. 최근 기록의 ‘켜짐’은 요청한 때가 아니라 macOS에서 실제로 켜진 것을 확인한 때다.
 
 ## macOS에서 알아 둘 것
 

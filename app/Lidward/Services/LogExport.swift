@@ -6,16 +6,16 @@ enum LogExport {
         return "Lidward \(day).log"
     }
 
-    static func text(_ log: String, macOS: String, since: Date) -> String {
+    static func text(_ log: LidwardCLI.Result, macOS: LidwardCLI.Result, since: Date) -> String {
         let iso = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
         var lines: [(date: Date, text: String)] = []
-        for line in log.replacing(NSHomeDirectory(), with: "~").split(separator: "\n") {
+        for line in log.output.replacing(NSHomeDirectory(), with: "~").split(separator: "\n") {
             let fields = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any]
             let date = (fields?["timestamp"] as? String).flatMap { try? iso.parse($0) }
             lines.append((date ?? lines.last?.date ?? since, String(line)))
         }
         let kinds = Set("SWD".utf8)
-        for line in macOS.utf8.split(separator: UInt8(ascii: "\n"))
+        for line in macOS.output.utf8.split(separator: UInt8(ascii: "\n"))
         where line.dropFirst(26).first.map(kinds.contains) == true {
             guard
                 let found = Substring(line).prefixMatch(
@@ -31,6 +31,10 @@ enum LogExport {
                     ], options: .sortedKeys)
             else { continue }
             lines.append((date, String(decoding: json, as: UTF8.self)))
+        }
+        for (read, what) in [(log, "part of the log"), (macOS, "what macOS noted about sleep")] where !read.ok {
+            let head = #"{"timestamp":"\#(Date.now.formatted(iso))","by":"app","event":"export","level":"WARN","#
+            lines.append((.now, head + #""message":"\#(what) is missing"}"#))
         }
         let sorted = lines.enumerated().sorted { ($0.element.date, $0.offset) < ($1.element.date, $1.offset) }
         return sorted.map { $0.element.text + "\n" }.joined()

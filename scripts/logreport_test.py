@@ -186,6 +186,8 @@ broken = report(HOUR, 600, live=True, code=1)
 assert broken.returncode == 1 and "읽지 못한 기록" in broken.stdout, "a log read only in part has to say so"
 broken = report([*HOUR, "no answer within 30 s"], 600)
 assert broken.returncode == 1 and "읽지 못한 기록" in broken.stdout, "a line it can't read has to say so"
+broken = report([*HOUR, line(1801, "export", "part of the log is missing", "WARN", **APP)], 600)
+assert broken.returncode == 1 and "읽지 못한 기록" in broken.stdout, "an exported log that lacks a part has to say so"
 twice = [line(1801, "update", "stopped: file", "ERROR", **APP), line(1809, "update", "stopped: launch", "ERROR", **APP)]
 seen = report([*HOUR[:-1], *twice, HOUR[-1]], 600).stdout
 assert all(at(T0 + t) in next(row for row in seen.splitlines() if what in row)

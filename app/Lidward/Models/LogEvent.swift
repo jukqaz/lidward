@@ -66,6 +66,7 @@ struct LogEvent: Equatable {
         var moment: Usage.Moment?
         var around = Around()
         var asleep = 0.0
+        var requested: (Kind, String)?
         for entry in entries.enumerated().sorted(by: { ($0.element.date, $0.offset) < ($1.element.date, $1.offset) }) {
             let (date, name, fields) = entry.element
             events += around.changes(fields).map { LogEvent(date: date, kind: $0.0, title: $0.1) }
@@ -73,11 +74,13 @@ struct LogEvent: Equatable {
             let slept = (fields["slept_s"] as? Double) ?? 0
             usage.add(moment, until: date, slept: slept)
             moment?.date = date
+            let flag = fields["sd"] as? String
             if name == "stop" {
                 moment = nil
             } else if let phase = fields["phase"] as? String {
+                if phase != "holding" { requested = nil }
                 moment = .init(
-                    date: date, on: phase == "holding" && fields["sd"] as? String != "0",
+                    date: date, on: phase == "holding" && flag != "0",
                     closed: fields["lid"] as? String == "closed",
                     battery: fields["power"] as? String == "battery")
             }
@@ -90,7 +93,13 @@ struct LogEvent: Equatable {
                 version = next ?? version
                 continue
             }
-            guard let (kind, title) = describe(name, fields) else { continue }
+            var described = describe(name, fields)
+            if flag == "0", ["holding", "conflict"].contains(name) {
+                requested = described
+                continue
+            }
+            if flag == "1", described == nil { described = requested.replaced(by: nil) }
+            guard let (kind, title) = described else { continue }
             var event = LogEvent(date: date, kind: kind, title: title)
             switch kind {
             case .paused:
@@ -180,7 +189,7 @@ struct LogEvent: Equatable {
 }
 
 extension Optional {
-    fileprivate mutating func replaced(by new: Wrapped) -> Wrapped? {
+    fileprivate mutating func replaced(by new: Wrapped?) -> Wrapped? {
         defer { self = new }
         return self
     }
