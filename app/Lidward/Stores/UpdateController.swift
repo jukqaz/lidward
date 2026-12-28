@@ -1,7 +1,5 @@
 import AppKit
 
-/// Only the installed user app checks for updates. No credentials, network
-/// requests or automatic installers run as the privileged service.
 final class UpdateController {
     private let installed = Bundle.main.bundleURL
     private let key = Bundle.main.object(forInfoDictionaryKey: AppUpdate.keyName) as? String
@@ -28,11 +26,8 @@ final class UpdateController {
         }
     }
     private var automatic: Bool { mode == .install }
-    /// A new version waits for the user.
     var found: Bool { pending != nil && !automatic && !busy }
 
-    /// While the app is being swapped or a rollback failed, the binary at
-    /// the install path may belong to a different version.
     var canRunAdminTools: Bool { !busy && !replacing && !recoveryRequired }
     var ready: Bool { waitReason != nil && !recoveryRequired }
     var buttonTitle: String {
@@ -43,7 +38,6 @@ final class UpdateController {
     private static var language: String { tr("ko", "en") }
     private static var current: String { tr("최신 버전", "Up to date") }
 
-    /// Shown under the version.
     var note: String? {
         if !message.isEmpty { return message }
         guard !ready else { return nil }
@@ -64,9 +58,6 @@ final class UpdateController {
     }
 
     private func restoreSchedule() {
-        // A manual rollback may have left a future check date and a result that
-        // belongs to another app version. One in another language can't be
-        // shown, so check again.
         guard defaults.string(forKey: "updateCheckedVersion") == appVersion,
             defaults.string(forKey: "updateLanguage") == Self.language
         else { return }
@@ -80,7 +71,6 @@ final class UpdateController {
         if mode != .never && (remaining <= 0 || remaining > 86_400) {
             check(manual: false)
         } else if let pending {
-            // Only an explicit action may retry a rolled-back release.
             let waiting = !retryAfterRollback && ContinuousClock.now < retryInstallAfter
             let attempt = automatic && !retryAfterRollback && !waiting
             let reason = waitReason?(attempt) ?? (waiting ? retryMessage : nil)
@@ -145,8 +135,6 @@ final class UpdateController {
 
     private func schedule(after seconds: TimeInterval, for version: String = appVersion) {
         nextCheck = Date().addingTimeInterval(seconds)
-        // An available update must be checked again on relaunch. A cached
-        // sentence alone cannot resume installation.
         defaults.set(pending == nil ? nextCheck : nil, forKey: "nextUpdateCheck")
         defaults.set(pending == nil ? message : nil, forKey: "updateResult")
         defaults.set(pending == nil ? version : nil, forKey: "updateCheckedVersion")
@@ -167,7 +155,6 @@ final class UpdateController {
                         release: release, installed: installed, current: appVersion, key: key, github: github)
                 }.value
                 var staging = candidate?.deletingLastPathComponent()
-                // The previous version, or one that isn't needed after all.
                 defer { if let staging { try? FileManager.default.removeItem(at: staging) } }
                 let reason = waitReason?(true)
                 guard let candidate, reason == nil else {
@@ -183,7 +170,6 @@ final class UpdateController {
                         try await AppHandoff.launch(installed, version: release.version)
                     }
                 } catch AppUpdate.Failure.restore {
-                    // The staging folder may contain the only copy of the old app.
                     staging = nil
                     throw AppUpdate.Failure.restore
                 }
@@ -211,18 +197,13 @@ final class UpdateController {
         pending = nil
         message = failure.message
         if failure == .restore {
-            // The running process no longer matches the app on disk.
             recoveryRequired = true
             return
         }
-        // A rejected release won't improve with hourly polling.
         schedule(after: [.network, .file, .installed].contains(failure) ? 3600 : 86_400)
     }
 }
 
-/// Launch Services still performs its normal security checks. The replacement
-/// builds its UI first, but waits for the previous app to quit before polling
-/// the daemon or controlling brightness.
 enum AppHandoff {
     static let flag = "--update-from"
 
@@ -249,8 +230,6 @@ enum AppHandoff {
         throw AppUpdate.Failure.launch
     }
 
-    /// Launch Services may cache the state of an app started from Terminal.
-    /// Signal 0 only tests whether this process still exists.
     private static func hasExited(_ app: NSRunningApplication) -> Bool {
         let pid = app.processIdentifier
         return pid <= 0 || (kill(pid, 0) != 0 && errno == ESRCH) || app.isTerminated

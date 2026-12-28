@@ -1,9 +1,6 @@
 import Foundation
 import System
 
-/// What the app did and saw, as JSON lines like the service's, so that
-/// `lidward logs` shows both in one order. The file stays on this Mac, and no
-/// line names a network, a person or a folder of theirs.
 enum AppLog {
     enum Level: String {
         case info = "INFO"
@@ -11,9 +8,7 @@ enum AppLog {
         case error = "ERROR"
     }
 
-    /// Set by the running app only, so that tests leave no traces.
     static var folder: URL?
-    /// Past this size the file becomes `app.1.jsonl`, in place of the one before.
     static var limit = 1024 * 1024
     private static let queue = DispatchQueue(label: "io.github.jukqaz.lidward.log")
     private static let clock = {
@@ -29,7 +24,6 @@ enum AppLog {
             guard let folder else { return }
             let text = String(message.replacingOccurrences(of: NSHomeDirectory(), with: "~").prefix(500))
             if level != .info {
-                // Trouble that repeats every few seconds must not push out the rest.
                 if let trouble, trouble.text == event + text, trouble.at.duration(to: .now) < .seconds(600) { return }
                 trouble = (event + text, .now)
             }

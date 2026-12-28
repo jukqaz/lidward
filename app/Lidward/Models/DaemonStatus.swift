@@ -9,14 +9,12 @@ struct DaemonStatus: Equatable {
     var phase = "unknown"
     var sleepDisabled: Bool?
     var pendingSleepDisabled: Bool?
-    /// macOS just turned the change down. The service keeps trying.
     var refused = false
     var owned: Bool?
     var power = "?"
     var battery: Int?
     var discharging = false
     var lidClosed: Bool?
-    /// False with an external display: closing the lid doesn’t cause sleep.
     var clamshellSleeps: Bool?
     var displayHeld = false
     var displayRequested: Bool?
@@ -24,26 +22,15 @@ struct DaemonStatus: Equatable {
     var version: String?
     var thermalPressure: Int?
     var choice = Choice()
-    /// The user turned it off, so power has to come back before it counts.
     var powerMuted = false
-    /// Minutes awake on battery with the lid closed, towards the limit.
     var closedMinutes = 0
-    /// Until it turns off because the power is gone.
     var graceSeconds: Int?
     var charging: Bool?
-    /// Until the battery is empty, or full while charging.
     var minutes: Int?
-    /// Of the battery.
     var celsius: Int?
-    /// The highest it ever recorded.
     var celsiusMax: Int?
 
-    /// Status is polled on the main thread. A pipe or huge status file
-    /// must not freeze the menu while the service is being repaired.
     private static func readFile(_ path: String, limit: Int) -> Data? {
-        // Only a regular file (the type is read without following a link).
-        // If it is swapped after this check, the open still refuses a link
-        // and never waits, and the read stops one byte past the limit.
         let type = try? FileManager.default.attributesOfItem(atPath: path)[.type] as? FileAttributeType
         let options: FileDescriptor.OpenOptions = [.nonBlocking, .noFollow, .closeOnExec]
         guard type == .typeRegular,
@@ -55,8 +42,6 @@ struct DaemonStatus: Equatable {
         return data.count <= limit ? data : nil
     }
 
-    /// Signal zero checks existence without disturbing the service. A live
-    /// root daemon normally denies our user permission to send signals.
     private static func processExists(_ value: Int?) -> Bool {
         guard let value, let pid = pid_t(exactly: value), pid > 1 else { return false }
         return kill(pid, 0) == 0 || errno == EPERM
@@ -107,20 +92,13 @@ struct DaemonStatus: Equatable {
 
     var running: Bool { installed && fresh }
     var wantsHold: Bool { phase == "holding" }
-    /// The display is as the user wants it: kept on, or free to sleep.
     var displaySettled: Bool { displayHeld || (wantsHold && displayRequested == false) }
-    // The global flag can be effective while a different setting owns it.
-    // Display management follows the service's own display assertion.
     var holding: Bool { running && wantsHold && sleepDisabled == true }
     var protecting: Bool { ["thermal", "battery-low", "closed-limit"].contains(phase) }
-    /// The settings only match the service this app needs.
     var canChoose: Bool { running && !needsServiceUpdate && !serviceVersionUnknown }
-    /// The user's choice asks for a hold on this supply. An unknown supply
-    /// doesn't end one, nor does a power cut that may be over in a moment.
     var wanted: Bool {
         choice.manual || (choice.onPower && !powerMuted && (power != "battery" || graceSeconds != nil))
     }
-    /// Whether the service would hold with these choices.
     var keepsAwake: Bool {
         if discharging, let battery, battery < choice.floor { return false }
         if lidClosed == true, power == "battery", choice.closedHours > 0, closedMinutes >= choice.closedHours * 60 {
@@ -128,35 +106,25 @@ struct DaemonStatus: Equatable {
         }
         return wanted && !(sleepsAtOnce && !choice.awakeClosed)
     }
-    /// What to expect once the service has this choice. `now` also counts if
-    /// it changes no setting: off lasts until power is connected again, on
-    /// ends that.
     func after(_ new: Choice, now: [String] = []) -> DaemonStatus {
         let off = now == ["--for", "off"]
         let same = new.manual == choice.manual && new.onPower == choice.onPower
         var s = self
         s.choice = new
         s.powerMuted = (off || (same && now.isEmpty && powerMuted)) && new.onPower && power != "battery"
-        // The wait after a power cut goes on, unless the user changes what counts.
         let left = graceSeconds.map { $0 + new.powerWait - choice.powerWait }
         s.graceSeconds = same && !off ? left.flatMap { $0 > 0 ? $0 : nil } : nil
         return s
     }
-    /// macOS itself warns. On battery a closed Mac pauses one level sooner.
     var overheated: Bool { (thermalPressure ?? 0) >= 3 }
-    /// The battery temperature at which a closed Mac pauses on this supply.
     var heatLimit: Int { choice.heat - (power == "battery" ? Choice.sooner : 0) }
-    /// Letting go now puts the Mac to sleep before anyone opens the lid.
     var sleepsAtOnce: Bool { lidClosed == true && clamshellSleeps != false }
     func secondsLeft(at now: Date = Date()) -> Int? {
         guard let until = choice.until, until > now else { return nil }
-        // A second that has started still counts.
         return Int(until.timeIntervalSince(now).rounded(.up))
     }
     var externalHold: Bool { running && sleepDisabled == true && pendingSleepDisabled == nil && owned == false }
 
-    // First release with the current service. The signing preflight verifies
-    // that the service sources and dependencies still match this release.
     static let minimumServiceVersion = "0.13.1"
 
     private var olderService: Bool? {
@@ -164,7 +132,5 @@ struct DaemonStatus: Equatable {
     }
     var needsServiceUpdate: Bool { running && olderService == true }
     var serviceVersionUnknown: Bool { running && olderService == nil }
-    /// An older service that keeps the Mac awake can be turned off before its
-    /// update, by the command installed with it.
     var canOnlyTurnOff: Bool { needsServiceUpdate && holding }
 }

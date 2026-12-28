@@ -50,10 +50,14 @@
 - 유휴 잠자기 방지 요청만으로는 덮개를 닫을 때의 잠자기를 막지 못한다. 그래서 켜져 있는 동안 `pmset -a disablesleep 1`을 쓴다. 여러 앱이 함께 쓰는 값이라 누가 바꿨는지 알 수 없으므로, 직접 설정한 값만 해제한다.
 - 닫은 동안 화면을 끄면 잠겨서 원격 접속이 끊길 수 있어 밝기만 0%로 낮춘다. 그동안은 잠기지 않는다. 닫은 Mac에 나중에 외장 화면을 연결하면 바탕 화면이 보인다.
 - 화면을 잠그는 공개 API는 없다. 비공개 `SACLockScreenImmediate`나 키 입력 대신 `pmset displaysleepnow`로 화면을 끈다. macOS가 암호를 ‘즉시’ 요구할 때만 잠기므로 앱이 `sysadminctl -screenLock status`로 확인해 알리고, 서비스는 `ioreg`의 `IOConsoleLocked`로 실제로 잠겼는지 확인한다.
-- [Wi-Fi 다시 연결](../app/Lidward/Services/WiFi.swift)은 공개 API인 CoreWLAN과 Network만 쓴다. 연결 여부는 macOS가 알려 주는 값을 쓰고 확인용 요청을 보내지 않는다. 네트워크 이름·암호·위치는 읽지 않고 접속은 macOS에 맡긴다. macOS가 ‘연결 없음’으로 확정할 때만 움직인다. 끄기 전에 시각을 저장하고 다시 켜진 것을 확인한 뒤 지우므로, 앱이 중간에 끝나도 다음 실행 때 켠다. 1시간이 지난 기록은 사용자가 직접 껐을 수 있어 따르지 않는다.
+- [Wi-Fi 다시 연결](../app/Lidward/Services/WiFi.swift)은 공개 API인 CoreWLAN과 Network만 쓴다. 연결 여부는 macOS가 알려 주는 값을 쓰고 확인용 요청을 보내지 않는다. 원격 접속이 언제 가능했는지 알 수 있게, 이 옵션이 꺼져 있어도 연결과 끊김은 기록한다. 네트워크 이름·암호·위치는 읽지 않고 접속은 macOS에 맡긴다. macOS가 ‘연결 없음’으로 확정할 때만 움직인다. 끄기 전에 시각을 저장하고 다시 켜진 것을 확인한 뒤 지우므로, 앱이 중간에 끝나도 다음 실행 때 켠다. 1시간이 지난 기록은 사용자가 직접 껐을 수 있어 따르지 않는다.
 - 밝기는 비공개 `DisplayServices`로 바꾼다. 공개 API는 닫은 Apple Silicon에서 화면을 찾지 못한다. 쓸 수 없는 Mac에서도 절전 방지는 동작한다. 처음부터 2% 이하면 손대지 않는다.
 - 발열 기준은 배터리 온도다. macOS의 열 압력(0~4)은 단계일 뿐 몇 도인지 알려 주지 않고, 칩 온도는 비공개 API로만 읽을 수 있다. 배터리 온도는 0.01°C 단위이며 macOS 27부터는 `AppleSmartBattery`가 아니라 `AppleSmartBatteryPack`의 `BatteryData`에 있다. 역대 최고 온도는 그 안의 `LifetimeData`에 1°C 단위로 있다.
 - 전원을 빼도 닫힌 Mac이 깨어 있을 수 있어 `pmset sleepnow`를 요청한다. 전원이 돌아오거나 잠들었다 깬 뒤 다시 켜질 때는 `caffeinate -u -t 30`으로 사용자 활동을 알린다. 일부만 깨어난 Mac은 네트워크에 다시 연결하지 않기 때문이다.
+- macOS 26부터 창 크기를 내용의 제한에 맡기면 창이 줄지 않거나 앱이 죽는다. 그래서 [패널](../app/Lidward/Views/PanelWindow.swift)은 크기를 직접 정한다. 메뉴 막대 아이콘을 누른 것도 바깥 클릭으로 들어온다. 그때 패널을 닫으면 아이콘이 곧바로 다시 열므로 넘긴다.
+- 덮개를 닫으면 내장 화면이 화면 목록에서 빠질 수 있다. 마지막 ID를 기억하되, CoreGraphics가 아직 내장 화면이라고 답할 때만 밝기를 쓴다.
+- 앱에 든 CLI의 이름은 `lidward-cli`다. `lidward`는 대소문자를 구분하지 않는 볼륨에서 `Lidward`와 겹친다.
+- 서비스는 상태 파일을 새 파일로 바꿔 놓으므로 앱은 그 폴더를 감시한다. 기록의 시각은 `Date.ISO8601FormatStyle`로 읽는다. `ISO8601DateFormatter`는 50배 오래 걸린다.
 
 ## 앱 구조
 

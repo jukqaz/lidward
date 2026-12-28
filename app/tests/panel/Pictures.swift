@@ -1,10 +1,7 @@
-// Pictures for review: the real panel and settings window, with real glass.
 import AppKit
 import SwiftUI
 
 @MainActor enum Pictures {
-    /// Looks active without taking the keyboard, and sits behind the desktop
-    /// picture where nobody sees it.
     private final class Still: NSWindow {
         override var isKeyWindow: Bool { true }
         override var isMainWindow: Bool { true }
@@ -47,7 +44,6 @@ import SwiftUI
         }
     }
 
-    /// The menu bar item as the app fills it, on dark and light.
     private static func bar() -> NSView {
         let names = [
             "off", "timer", "timer-off", "timer-closed", "unlimited", "power", "power-cut", "heat", "refused", "old",
@@ -75,7 +71,6 @@ import SwiftUI
         return all
     }
 
-    /// On and off, for the README (docs/images, as JPEG).
     private struct Pair: View {
         var body: some View {
             HStack(spacing: 36) {

@@ -1,7 +1,5 @@
 import AppKit
 
-/// Every question and notice that needs its own window: what happened, then
-/// what to do.
 enum Dialogs {
     private static func make(_ title: String, _ text: String, _ buttons: String...) -> NSAlert {
         let alert = NSAlert()
@@ -19,13 +17,9 @@ enum Dialogs {
 
     static func tell(_ title: String, _ text: String) { _ = run(make(title, text)) }
 
-    // MARK: Questions
-
     enum Leaving { case keep, turnOff, stay }
 
-    /// The service goes on without the app, which nobody would notice later.
     static func leaving(_ status: DaemonStatus, _ ending: Ending) -> NSAlert {
-        // The service puts a closed Mac to sleep without the app.
         let follows = status.choice.until != nil && !status.sleepsAtOnce && status.next(ending) ?? .nothing != .nothing
         var text = [
             follows
@@ -55,7 +49,6 @@ enum Dialogs {
         }
     }
 
-    /// A choice that lets a closed Mac sleep at once.
     static func sleeping() -> NSAlert {
         let alert = make(
             tr("절전 방지가 꺼지고 바로 절전됩니다", "Your Mac will sleep right away"),
@@ -67,7 +60,6 @@ enum Dialogs {
 
     static func confirmSleep() -> Bool { run(sleeping()) == .alertSecondButtonReturn }
 
-    /// Where to save a file, or `nil` if the user cancelled.
     static func askWhere(_ name: String) -> URL? {
         let panel = NSSavePanel()
         panel.appearance = .lidward
@@ -76,13 +68,10 @@ enum Dialogs {
         return panel.runModal() == .OK ? panel.url : nil
     }
 
-    /// macOS has the last word on login items and notifications.
     static func allowInSettings(_ title: String, _ text: String, open: () -> Void) {
         let alert = make(title, text, Words.systemSettings, Words.cancel)
         if run(alert) == .alertFirstButtonReturn { open() }
     }
-
-    // MARK: Failures
 
     static func notSaved() {
         tell(
@@ -94,8 +83,6 @@ enum Dialogs {
         tell(tr("내보내지 못했습니다", "Couldn’t export it"), tr("다른 폴더를 골라 다시 시도하세요.", "Try again with another folder."))
     }
 
-    /// The installer refuses places where others could replace the service, and
-    /// names the command that repairs them.
     static func installFailed(_ output: String) -> NSAlert {
         var text = tr(
             "전원을 연결하고 다시 시도하세요. 그래도 안 되면 덮개를 열고 하세요.",

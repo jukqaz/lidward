@@ -1,7 +1,6 @@
 import CryptoKit
 import Foundation
 
-/// Only signed releases from the public repository can enter the update path.
 enum AppUpdate {
     static let repository = "jukqaz/lidward"
     static let archive = "Lidward-macOS-arm64.zip"
@@ -61,8 +60,6 @@ enum AppUpdate {
         }
     }
 
-    /// Reads public releases without an account, a token or any local tool.
-    /// The pinned signature, not the connection, decides what may be installed.
     struct GitHub {
         struct Response {
             var status: Int
@@ -75,7 +72,6 @@ enum AppUpdate {
                 throw Failure.format
             }
             let response = try get(url, 1024 * 1024)
-            // A public repository without a published release answers 404.
             if response.status == 404 { return nil }
             guard response.status == 200 else { throw Failure.network }
             guard let release = try? JSONDecoder().decode(Release.self, from: response.body) else {
@@ -84,7 +80,6 @@ enum AppUpdate {
             return release
         }
 
-        /// `available(after:)` has already limited the tag to a numeric version.
         func download(_ release: Release, into directory: URL) throws {
             for (name, limit) in [(signature, 128), (archive, maxBytes)] {
                 let path = "https://github.com/\(repository)/releases/download/\(release.tagName)/\(name)"
@@ -98,8 +93,6 @@ enum AppUpdate {
         }
     }
 
-    /// One blocking HTTPS request with no cookies, cache or saved credentials.
-    /// It stops as soon as the body exceeds the limit or leaves HTTPS.
     private final class Download: NSObject, URLSessionDataDelegate {
         private let limit: Int
         private let done = DispatchSemaphore(value: 0)
@@ -120,7 +113,6 @@ enum AppUpdate {
             let session = URLSession(configuration: config, delegate: transfer, delegateQueue: nil)
             defer { session.invalidateAndCancel() }
             session.dataTask(with: url).resume()
-            // The session delivers a result or its own timeout before this one.
             guard transfer.done.wait(timeout: .now() + 130) == .success, !transfer.failed else {
                 throw Failure.network
             }
@@ -152,8 +144,6 @@ enum AppUpdate {
 }
 
 extension AppUpdate {
-    /// The daemon snapshot can predate a lid/power change. Compare it with
-    /// fresh macOS readings before the download and again before the exchange.
     static func liveAllowsReplacement(_ result: LidwardCLI.Result) -> Bool {
         struct Report: Decodable {
             struct Reading: Decodable, Equatable {
@@ -173,8 +163,6 @@ extension AppUpdate {
         return report.running && live.power == "AC" && live == report.daemon && (!live.lidClosed || live.sleepDisabled)
     }
 
-    /// The signing key is pinned in the trusted local build. Check the archive
-    /// before asking macOS to unpack it. Only the public key travels with the app.
     static func unpack(in directory: URL, release: Release, current: String, key: String) throws -> URL {
         guard try release.available(after: current) else { throw Failure.format }
         func read(_ name: String) throws -> Data {
@@ -230,8 +218,6 @@ extension AppUpdate {
         guard service.ok, service.output == "lidward \(version)" else { throw Failure.format }
     }
 
-    /// An atomic, same-volume exchange. On a failed launch the old process
-    /// still owns the menu and can reverse the same exchange.
     static func exchange(_ installed: URL, _ candidate: URL) throws {
         guard installed.deletingLastPathComponent() != candidate.deletingLastPathComponent(),
             FileSwap.exchange(installed.path, candidate.path)
@@ -270,14 +256,12 @@ extension AppUpdate {
     ) throws -> URL? {
         guard try release.available(after: current) else { throw Failure.format }
         guard liveAllowsReplacement(status()) else { return nil }
-        // A custom icon or a tag breaks the seal. The release isn't at fault.
         do { try validate(installed, version: current, key: key) } catch { throw Failure.installed }
         let folder = try FileManager.default.url(
             for: .itemReplacementDirectory, in: .userDomainMask,
             appropriateFor: installed, create: true)
         var ready = false
         defer {
-            // Only an unused download is left here.
             if !ready { try? FileManager.default.removeItem(at: folder) }
         }
         try github.download(release, into: folder)
@@ -286,23 +270,18 @@ extension AppUpdate {
         return ready ? app : nil
     }
 
-    /// Only a completed rollback permits an explicit retry. A rejected
-    /// signature or an interrupted exchange does not.
     static func block(_ version: String?) {
         let defaults = UserDefaults.standard
         defaults.removeObject(forKey: "rolledBackUpdate")
         defaults.set(version, forKey: "blockedUpdate")
     }
 
-    /// The previous bundle stays available until the new process reports ready.
     @MainActor
     static func replace(
         installed: URL, candidate: URL, version: String,
         launch: () async throws -> Void
     ) async throws {
         try exchange(installed, candidate)
-        // Block repeat launches only once the new app is actually in place.
-        // An interrupted download or failed swap can be retried safely.
         block(version)
         do {
             try await launch()

@@ -20,15 +20,21 @@ sh app/tests/run.sh --panel <폴더> pictures
 
 - `cargo test --locked -- --ignored`는 실제 화면 유지 요청을 잠시 생성·해제한다. 로그인한 Mac에서 `sh app/tests/handoff.sh`는 시험 앱의 교체와 복원을 검사한다. 설치판 검증은 별도다.
 - 화면 문구는 `tr("한국어", "English")`로 두 언어를 함께 쓴다. [사용 안내](README.ko.md)를 바꾸면 [영어판](README.md)도 맞춘다.
+- 앱·시험·스크립트에는 주석을 두지 않는다. 코드만으로 알 수 없는 이유는 [설계](docs/DESIGN.md)에, 바꾼 까닭은 커밋에 적는다. `unsafe`가 안전한 근거와 실행 결과에 출력되는 설명은 남긴다. 서비스(`src/`, `Cargo.toml`)의 주석은 서비스를 새로 낼 때 지운다. 주석만 바뀌어도 업데이트에 관리자 암호가 필요해지기 때문이다.
 - 상태 필드를 바꾸면 [앱 파서](app/Lidward/Models/DaemonStatus.swift)와 [스냅샷](src/snapshots/)을 함께 검토한다. `app/tools/update-sign.swift`는 키체인 접근에 영향을 줄 수 있어 일괄 서식 변경에서 제외한다.
 
 ## 화면 확인
 
-`sh app/tests/run.sh --panel <폴더>`는 실제 패널과 설정 창에 모의 상태를 넣어 검사하고, 두 언어의 그림을 폴더에 저장한다. 설치된 앱과 서비스는 건드리지 않는다. 빌드한 앱을 직접 열면 실제 서비스와 화면을 제어하므로 [실기기 절차](docs/FIELD-TESTS.ko.md)를 따른다. 앱 아이콘과 강조색은 `Resources`에 만들어 둔 파일이다. [AppIcon.svg](app/tools/AppIcon.svg)나 색을 바꾸면 [make-icon.swift](app/tools/make-icon.swift)로 다시 만든다. 이때만 Xcode가 필요하다.
+`sh app/tests/run.sh --panel <폴더>`는 실제 패널과 설정 창에 모의 상태를 넣어 검사하고, 두 언어의 그림을 폴더에 저장한다. 설치된 앱과 서비스는 건드리지 않는다. 빌드한 앱을 직접 열면 실제 서비스와 화면을 제어하므로 [실기기 절차](docs/FIELD-TESTS.ko.md)를 따른다. 앱 아이콘과 강조색은 `Resources`에 만들어 둔 파일이다. [AppIcon.svg](app/tools/AppIcon.svg)나 색을 바꾸면 `app/`에서 [make-icon.swift](app/tools/make-icon.swift)로 다시 만든다. 이때만 Xcode가 필요하다.
+
+```sh
+swiftc -parse-as-library Lidward/Support/Palette.swift tools/make-icon.swift -o /tmp/make-icon
+/tmp/make-icon tools/AppIcon.svg Lidward/Resources
+```
 
 ## 장애 확인과 복구
 
-`python3 scripts/logreport.py --since 1d`로 어긋난 요청과 오류의 시각을 찾는다. 이어서 [상태와 최근 기록](README.ko.md#명령어)에서 그 시각, 앱·CLI·실행 중인 서비스 버전, 전원·덮개, 요청과 실제 결과, 복구 여부를 대조한다. `daemon.updated_at`이 갱신되는지 확인한다.
+`python3 scripts/logreport.py --since 1d`로 어긋난 요청과 오류의 시각을 찾는다. 다른 Mac의 기록은 설정 › 상태에서 내보낸 `.log` 파일의 경로를 넘긴다. 이어서 [상태와 최근 기록](README.ko.md#명령어)에서 그 시각, 앱·CLI·실행 중인 서비스 버전, 전원·덮개, 요청과 실제 결과, 복구 여부를 대조한다. `daemon.updated_at`이 갱신되는지 확인한다.
 
 - 앱과 서비스는 따로 교체된다. 새 앱 실행 실패 시 이전 앱으로 되돌리기를 시도한다. 복원까지 실패하면 자동 업데이트를 반복하지 말고 검증한 이전 앱을 현장에서 다시 설치한다.
 - 서비스 교체 실패 시 설치기는 이전 실행 파일과 두 launchd 작업을 복구한다. 중단을 확인할 수 없다면 파일을 보존한다. 이전 서비스가 필요하면 설정 호환성을 확인하고 승인된 소스에서 `cargo build --release --locked` 후 `sudo ./target/release/lidward install`을 실행한다. 버전·상태 갱신과 원격 입력을 다시 확인한다.

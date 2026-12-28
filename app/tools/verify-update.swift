@@ -1,5 +1,3 @@
-// Smoke-test the signed files with the same client shipped inside Lidward.
-// This tool never swaps apps or touches the service or the private key.
 import Foundation
 
 @main
@@ -28,7 +26,6 @@ enum VerifyUpdate {
         if args[1] == "check" {
             guard let latest, latest.tagName == "v" + version else { throw AppUpdate.Failure.format }
             release = latest
-            // Simulate a fresh client and an up-to-date client, without installing either.
             previous = "0.0.0"
             guard try !release.available(after: version) else { throw AppUpdate.Failure.format }
             try github.download(release, into: directory)

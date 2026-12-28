@@ -45,7 +45,6 @@ TIMED = f"Conditions {{ until: Some({UNTIL}), unlimited: false }}"
 TIMER = [line(1, "conditions", chosen=TIMED),
          line(2, "changed", "reason ac -> timer", **dict(ON, reason="timer"))]
 
-# Title: what comes first, then the log if it works, then if it fails.
 CASES = {
     "켜면 절전이 막힘": ([line(1, "holding", **dict(ON, sd="0"))], [line(2, "changed", "sd 0 -> 1", **ON)],
                   [snapshot(400, dict(ON, sd="0"))]),
@@ -105,37 +104,26 @@ def wait(t, seconds):
     return line(t, "conditions", chosen=f"Conditions {{ until: None, power_wait: {seconds} }}")
 
 
-# What came before decides: the check, the log, the verdicts it gets and from when on they count.
 for name, lines, expected, *since in [
-    # Closing an already dimmed screen has to take it the rest of the way to 0.
     ("덮개에 맞춘 밝기", [*IDLE, DIM], [True]),
     ("덮개에 맞춘 밝기", IDLE + LATER, [False]),
-    # What the app said counts less than the brightness it read.
     ("덮개에 맞춘 밝기", [seen(5, "closed", 0), seen(5, "closed", 12), seen(5, "open", 60), seen(5, "open", 0)],
      [True, False, True, False]),
     ("덮개에 맞춘 밝기", [seen(1, "open", 0), seen(5, "closed", "unknown"), seen(5, "open", 60, phase="released")], []),
-    # The app may log the wake before the service logs the sleep.
     ("닫힌 채 끝나면 절전", [*SLEEP, WOKE, line(4000, "system_sleep", slept_s=3970)], [True]),
     ("닫힌 채 끝나면 절전", [*SLEEP, WOKE, snapshot(4000, OFF)], [False]),
-    # After a restart of the Mac only the first start of the app needs no quit before it.
     ("서비스와 앱 실행", RESTARTED, [True] * 4),
     ("서비스와 앱 실행", [*RESTARTED, line(40, "app_start", version="0.10.0", **APP)], [False] + [True] * 5),
-    # A screen that is off already needs no turning off, a Mac still has to sleep.
     ("끝난 뒤 동작", [DARK, ended("screen"), *LATER], [True]),
     ("끝난 뒤 동작", [DARK, BRIGHT, ended("screen"), *LATER], [False]),
     ("끝난 뒤 동작", [DARK, ended("sleep"), *LATER], [False]),
-    # Nobody knows what a restart of the Mac left on the screen.
     ("끝난 뒤 동작", [DARK, line(5, "start", version="0.10.0", awake_s=25), ended("screen"), *LATER], [False]),
-    # Another wait chosen meanwhile makes the first one void.
     ("전원이 끊긴 뒤 유예", [*CUT, wait(10, 300), snapshot(200, dict(ON, power="battery"))], []),
-    # A time that ended while the service was off needs nothing when it is read again.
     ("고른 시간에 끝남", [*TIMER, line(50, "stop"), line(200, "start", version="0.10.0"),
                   line(200, "conditions", chosen=TIMED)], []),
-    # A window judges by what was set before it, and only what is in it.
     ("전원이 끊긴 뒤 유예", [wait(1, 300), *CUT, line(305, "changed", "phase holding -> released", **OFF)], [True], 4),
     ("닫은 동안 화면 유지", [snapshot(2, ON), DARK, *LATER], [False, True], 1),
     ("닫은 동안 화면 유지", [DARK, *LATER], [], 300),
-    # A sleep that began before the window but ended in it is a problem of the window.
     ("닫은 채 깨어 있음", [line(400, "system_sleep", slept_s=300)], [False], 200),
 ]:
     seen = verdicts(name, lines, *since)
@@ -146,8 +134,6 @@ assert [parse_duration(s) for s in ("90", "30m", "12h", "7d", "1h30m")] == [5400
 
 
 def report(lines, since, live=False):
-    """What is printed about a saved log, or about what `lidward logs` says if it is asked for all of it.
-    The period is a text, or starts at this second of the log."""
     since = since if isinstance(since, str) else f"{time.time() - T0 - since:.0f}s"
     with tempfile.TemporaryDirectory() as folder:
         saved, lidward = Path(folder, "saved.log"), Path(folder, "lidward")
@@ -161,7 +147,6 @@ def report(lines, since, live=False):
 HOUR = START + [line(10, "io", "too early", "ERROR"), snapshot(900, ON), snapshot(1800, ON),
                 line(1810, "service", "the service is silent", "WARN", **APP)]
 seen = report(HOUR, 600)
-# The two starts may round to different seconds.
 assert seen.stdout.partition("~")[2] == report(HOUR, 600, live=True).stdout.partition("~")[2], (
     "what came before the period is needed too")
 assert seen.returncode == 0 and "the service is silent" in seen.stdout, "a warning is shown, but isn't a problem"

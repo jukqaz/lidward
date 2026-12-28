@@ -1,5 +1,3 @@
-// The real panel and settings window, fed with sample states. Commands go to a
-// recorder: no live model, login item, screen, service or update is opened.
 import AppKit
 import SwiftUI
 
@@ -13,15 +11,12 @@ enum PanelTests {
     }
 
     static func main() {
-        // A crash must not swallow the results before it.
         setvbuf(stdout, nil, _IOLBF, 0)
-        // Nor may a control that waits for a real mouse stop the run for good.
         alarm(180)
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.prohibited)
         Language.korean = true
         MainActor.assumeIsolated {
-            // One part, so that they can run side by side.
             switch CommandLine.arguments.dropFirst().first {
             case "looks":
                 looks()
@@ -42,8 +37,6 @@ enum PanelTests {
         exit(failed ? 1 : 0)
     }
 
-    // MARK: Helpers
-
     static func inBoth(_ body: () -> Bool) -> Bool {
         defer { Language.korean = true }
         return [true, false].allSatisfy {
@@ -54,7 +47,6 @@ enum PanelTests {
 
     static func hangul(_ text: String) -> Bool { text.unicodeScalars.contains { (0xAC00...0xD7A3).contains($0.value) } }
 
-    /// Of black text on a colour.
     static func contrast(_ color: Color) -> Double {
         guard let c = NSColor(color).usingColorSpace(.sRGB) else { return 0 }
         func linear(_ v: Double) -> Double { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
@@ -66,9 +58,6 @@ enum PanelTests {
         ceil((text as NSString).size(withAttributes: [.font: font]).width)
     }
 
-    /// Chooses the first other value of a menu, once in a sweep: macOS 26 keeps
-    /// what was picked although nothing changed, and would then pick another.
-    /// Only the main thread has menus.
     final class Picker: @unchecked Sendable {
         var y: CGFloat = 0
         var last: (titles: [String], y: CGFloat)?
@@ -83,7 +72,6 @@ enum PanelTests {
         }
     }
 
-    /// A window nobody sees, with a recorder behind its controls.
     @MainActor final class Stand {
         let model = AppState()
         let window: NSWindow
@@ -102,7 +90,6 @@ enum PanelTests {
             size = { host.naturalSize }
             model.perform = { [unowned self] in commands.append($0) }
             window.orderFrontRegardless()
-            // A menu closes at once, with its first other value chosen.
             menus = NotificationCenter.default.addObserver(
                 forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil
             ) { [picker] note in
@@ -118,7 +105,6 @@ enum PanelTests {
             window.orderOut(nil)
         }
 
-        /// The size the window really takes.
         @discardableResult func show(_ state: MenuSnapshot) -> NSSize {
             model.state = state
             window.setContentSize(size())
@@ -127,8 +113,6 @@ enum PanelTests {
         }
 
         private func click(_ point: NSPoint) {
-            // On macOS 26 the values in a form are text that can be selected. It
-            // would wait for a real mouse.
             if window.contentView?.hitTest(point) is NSTextView { return }
             picker.y = point.y
             func event(_ type: NSEvent.EventType) -> NSEvent? {
@@ -137,8 +121,6 @@ enum PanelTests {
                     context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
             }
             guard let down = event(.leftMouseDown), let up = event(.leftMouseUp) else { return }
-            // On macOS 26 SwiftUI uses AppKit controls, which take the release
-            // from the queue themselves.
             NSApp.postEvent(up, atStart: false)
             window.sendEvent(down)
             let left = NSApp.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true)
@@ -146,8 +128,6 @@ enum PanelTests {
             RunLoop.main.run(until: .now + 0.004)
         }
 
-        /// Clicks along a line and returns each command once, in order. The
-        /// positions of single controls stay free to change.
         func sweep(from a: NSPoint, to b: NSPoint, step: CGFloat = 12) -> [MenuCommand] {
             commands = []
             picker.last = nil
@@ -159,8 +139,6 @@ enum PanelTests {
             return commands.reduce(into: []) { if $0.last != $1 { $0.append($1) } }
         }
     }
-
-    // MARK: Looks
 
     @MainActor static func looks() {
         let icons = MenuBarIcon.Glyph.allCases.map { MenuBarIcon.image($0) }
@@ -204,7 +182,6 @@ enum PanelTests {
         check("contrast", text >= 4.5, String(format: "강조색 위 검은 글자 %.1f∶1", text))
 
         let stand = Stand { PanelView(model: $0) }
-        // Each size with the first state that has it.
         var sizes: [String: String] = [:]
         _ = inBoth {
             for item in Samples.all {
@@ -235,8 +212,6 @@ enum PanelTests {
         check("placement", placed && waiting, "왼쪽 끝·가운데·오른쪽 끝에서 화면 안에 표시 · 아이콘이 자리 잡은 뒤 열림")
     }
 
-    // MARK: Words
-
     static func words() {
         let wrong = Samples.all.filter {
             let end = $0.state.status.clock ?? ""
@@ -249,7 +224,6 @@ enum PanelTests {
                 ? "상태 \(Samples.all.count)개의 아이콘·큰 글자·설명"
                 : wrong.map { "\($0.name): \($0.state.headline) / \($0.state.note)" }.joined(separator: ", "))
 
-        // The time that is lit, and the reading that only the reason shows.
         let lit: [(String, Span, String?)] = [
             ("timer-off", .minutes(120), nil), ("timer-over", .minutes(60), nil), ("timer-other", .minutes(300), nil),
             ("unlimited", .minutes(0), nil), ("power", .power, nil), ("heat", .minutes(0), "46°C"),
@@ -257,7 +231,6 @@ enum PanelTests {
         ]
         let dark = lit.filter { name, span, quoted in
             var state = Samples.named(name)
-            // “5%” is also in “25%”.
             if name == "low-weak" {
                 (state.status.battery, state.status.choice.floor, state.status.minutes) = (5, 25, nil)
             }
@@ -265,7 +238,6 @@ enum PanelTests {
         }
         check("chosen", dark.isEmpty, dark.isEmpty ? "고른 시간과 이유에 나온 온도만 강조" : "\(dark.map(\.0))")
 
-        // VoiceOver hears when it ends, and names it can say.
         Language.korean = false
         let cut = Samples.named("power-cut")
         let said = [
@@ -285,7 +257,6 @@ enum PanelTests {
         let spoken = inBoth {
             Samples.all.allSatisfy { item in
                 let s = item.state
-                // The switch, or the button for the service.
                 let button = s.serviceStep.map { width($0.title, PanelView.label) + 38 } ?? 74
                 if s.headline == s.countdown {
                     fit(s.headline, PanelView.time, inner - button)
@@ -300,7 +271,6 @@ enum PanelTests {
             }
         }
         _ = inBoth {
-            // With the margins of a capsule, and a symbol where there is one.
             for minutes in Options.times + [15, 720] {
                 fit(Span.minutes(minutes).title, PanelView.label, (inner - 3 * PanelView.gap) / 4 - 24)
             }
@@ -312,7 +282,6 @@ enum PanelTests {
         }
         check("fit", tight.isEmpty, tight.isEmpty ? "두 언어의 모든 상태에서 잘리는 문구 없음" : tight.sorted().joined(separator: " / "))
 
-        // The widest line about the Mac still leaves a gap between its parts.
         var worst = Samples.holding
         (worst.battery, worst.thermalPressure, worst.celsius, worst.lidClosed) = (100, 3, 45, true)
         (worst.power, worst.minutes) = ("battery", 12 * 60 + 45)
@@ -340,12 +309,9 @@ enum PanelTests {
         check("language", spoken && labels, "한국어·영어 상태 \(Samples.all.count)개와 단추 문구가 섞이지 않음")
     }
 
-    // MARK: Panel
-
     @MainActor static func panel() {
         let stand = Stand { PanelView(model: $0) }
         let right = PanelView.width - 1
-        // From the lower edge: the line about the Mac, two rows of times, the switch.
         let last = 2 * PanelView.space + PanelView.line + PanelView.control / 2
         let first = last + PanelView.control + PanelView.gap
         func head(_ height: CGFloat) -> CGFloat { height - PanelView.space - PanelView.line - PanelView.large / 2 }
@@ -359,7 +325,6 @@ enum PanelTests {
             return [head(height), first, last].flatMap { sweep($0) }
         }
 
-        // The switch gives what it would turn on, or off. Then every time.
         func times(_ minutes: [Int] = Options.times, power: Bool = true) -> [MenuCommand] {
             (minutes + [0]).map { .on(.minutes($0)) } + (power ? [.on(.power)] : [])
         }
@@ -386,7 +351,6 @@ enum PanelTests {
             let height = stand.show(item.state).height
             let got = [head(height), last].flatMap { sweep($0, step: 16) }
             let service: [MenuCommand] = item.state.serviceStep?.enabled == true ? [.service] : []
-            // Without the row that turns it off, nothing else is there.
             let lower: [MenuCommand] = item.state.status.canOnlyTurnOff && !item.state.busy ? [.off] : []
             if got != service + lower {
                 wrong.append("\(item.name) \(got)")
@@ -417,9 +381,6 @@ enum PanelTests {
         stand.close()
     }
 
-    // MARK: Settings
-
-    /// Clicks down the right edge, where a form keeps its controls.
     @MainActor static func column(
         _ pane: SettingsPane, _ x: CGFloat, _ state: MenuSnapshot, _ want: [MenuCommand]? = nil
     ) -> [MenuCommand] {
@@ -431,7 +392,6 @@ enum PanelTests {
         }
         let got = sweep()
         if want == nil || got == want { return got }
-        // On a busy Mac a form may take longer to be ready for the first click.
         RunLoop.main.run(until: .now + 0.5)
         return sweep()
     }
@@ -465,7 +425,6 @@ enum PanelTests {
             wrong.append("\(name) \(got.count)/\(want.count) #\(i): \(i < got.count ? "\(got[i])" : "-")")
         }
 
-        // Every control from top to bottom; a menu gives its first other value.
         let update: [MenuCommand] = [.update, set { $0.updates = .never }]
         let rest: [MenuCommand] = [
             .login(false), set { $0.countdown = false }, set { $0.alerts.paused = false }, set { $0.alerts.ending = 0 },
@@ -491,11 +450,9 @@ enum PanelTests {
             expect("lock \(answer)", .awake, first + lid + more + wifi + idle) { $0.screenLock = answer }
         }
         expect("no brightness", .awake, first + lid + wifi + idle) { $0.brightnessAvailable = false }
-        // A screen left to macOS: its menu keeps it on again.
         expect("asleep", .awake, (first + lid + wifi).map(Self.asleep) + [.choose(sample.status.choice)]) {
             ($0.status.choice.display, $0.options.idleMinutes) = (false, 0)
         }
-        // What has nothing to add is not there.
         var bare = sample
         (bare.status.choice.onPower, bare.status.choice.awakeClosed) = (false, false)
         expect(
@@ -516,7 +473,6 @@ enum PanelTests {
             tested.rawValue, wrong.isEmpty,
             wrong.isEmpty ? "조작 \(count)번이 모두 제 값만 바꿈 · 할 수 없을 때는 해당 부분만 차단" : wrong.joined(separator: "\n\t"))
 
-        // On the sliders' track, away from the sample values.
         guard tested == .awake || tested == .safety else { return }
         let moved = column(tested, SettingsView.width - 150, sample)
         func level(_ pick: (MenuCommand) -> Int?, _ range: ClosedRange<Int>, _ step: Int) -> String? {
@@ -566,7 +522,6 @@ enum PanelTests {
             ).height
         }
         stand.close()
-        // Together with its title bar it fits the smallest built-in screen.
         let grows = heights[0] < heights[1] && heights[1] < heights[2] && heights[2] < 700
         let raw = String(repeating: "X", count: 2000)
         let line = #"{"timestamp":"2026-01-01T03:04:05.000Z","event":"system_sleep","message":"\#(raw)"}"#
@@ -592,7 +547,6 @@ enum PanelTests {
         }
         check("height", tall.isEmpty, tall.isEmpty ? "모든 탭이 가장 작은 내장 화면에 들어감" : "\(tall)")
 
-        // The note about 0 % is the only difference: idle dimming is off in both.
         let awake = Stand { SettingsView(pane: .awake, model: $0) }
         let notes = [true, false].map { can in
             awake.show(Samples.snapshot { ($0.options.idleMinutes, $0.brightnessAvailable) = (0, can) }).height
@@ -621,7 +575,6 @@ enum PanelTests {
                 && !window.styleMask.contains(.resizable) && !window.styleMask.contains(.miniaturizable),
             "설정 탭 \(SettingsPane.allCases.count)개 · 표준 설정 창 · 한글 자판에서도 ⌘Q")
 
-        // Neither is seen: the panel is off the screen, the window transparent.
         let panel = PanelWindow(model: model)
         panel.setFrameOrigin(NSPoint(x: -4000, y: -4000))
         window.alphaValue = 0
@@ -640,12 +593,9 @@ enum PanelTests {
         check("click outside", open == [true, false], "설정 창을 누르면 패널이 닫힘 · 확인 창 같은 다른 창에는 열려 있음")
     }
 
-    // MARK: Dialogs
-
     @MainActor static func dialogs() {
         var (remote, timed) = (Samples.holding, Samples.named("timer").status)
         remote.lidClosed = true
-        // As `secure_folders` in src/install.rs says it and osascript passes it on.
         let folders = "/usr/local /usr/local/libexec"
         let command = "sudo chown root:wheel \(folders) && sudo chmod 755 \(folders)"
         let refusal =
@@ -656,7 +606,6 @@ enum PanelTests {
                 Dialogs.leaving(Samples.holding, .sleep), Dialogs.leaving(remote, .sleep),
                 Dialogs.leaving(timed, .sleep), Dialogs.sleeping(),
             ]
-            // macOS names their only button.
             let failures = [Dialogs.installFailed(""), Dialogs.installFailed(refusal)]
             let texts =
                 alerts.flatMap { [$0.messageText, $0.informativeText] + $0.buttons.map(\.title) }
@@ -667,8 +616,6 @@ enum PanelTests {
             Dialogs.leaving(status, ending).informativeText
         }
         let warned = text(remote, .nothing) != text(Samples.holding, .nothing)
-        // Only what the app does: it is missing without a time, without a
-        // choice, and once the service puts a closed Mac to sleep.
         let after = "시간이 끝난 뒤의 동작"
         let named = text(timed, .sleep).contains(after) && text(timed, .screen).contains(after)
         timed.lidClosed = true

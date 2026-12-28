@@ -73,7 +73,7 @@ lidward logs --since 15m
 
 `lidward logs` shows what the service and the app did, in order. The logs stay on this Mac.
 
-**Settings › Status › Export** saves the last 7 days as one file, together with the times macOS really slept and woke. It has the Mac’s model and macOS version, but no names of users, networks or other apps.
+**Settings › Status › Export** saves the last 7 days as one file, together with the times macOS really slept and woke. It has the Mac's model and macOS version, but no names of users, networks or other apps.
 
 ## Uninstall
 

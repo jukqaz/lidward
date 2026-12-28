@@ -1,7 +1,4 @@
 #!/bin/sh
-# Model tests and isolated app-update fixtures (no Xcode project needed).
-#   run.sh --panel [folder [part ...]]   the real windows; saves pictures of them
-#                                        there. "pictures" alone doesn't test.
 set -eu
 folder=
 [ -z "${2-}" ] || { mkdir -p "$2"; folder=$(cd "$2" && pwd); }
@@ -15,7 +12,6 @@ cleanup() {
 }
 trap cleanup EXIT
 if [ "${1-}" = --panel ]; then
-  # Send real clicks to a recorder, with no service or device access.
   shift
   sources=$(ls Lidward/*/*.swift | grep -v '^Lidward/App/')
   flags="-swift-version 5 -parse-as-library -target arm64-apple-macos26.0"
@@ -30,9 +26,6 @@ if [ "${1-}" = --panel ]; then
   for pid in $pids; do wait "$pid"; done
   exit 0
 fi
-# Only two app files may contain unsafe code: DisplayServices has no public
-# API (Brightness.swift), and renamex_np has no safe wrapper (FileSwap.swift).
-# The build makes every use explicit.
 allowed='^Lidward/Services/(Brightness|FileSwap)\.swift$'
 outside=$(grep -rlw unsafe Lidward --include='*.swift' | grep -Ev "$allowed" || true)
 if [ -n "$outside" ]; then
@@ -41,7 +34,6 @@ if [ -n "$outside" ]; then
 fi
 echo "PASS  unsafe code only in Brightness.swift and FileSwap.swift"
 status="Lidward/Models/DaemonStatus.swift Lidward/Models/Reading.swift Lidward/Models/StatusText.swift Lidward/Models/Choice.swift Lidward/Models/Options.swift Lidward/Support/Icon.swift"
-# The tests don't depend on each other.
 (cd .. && sh app/tools/release.sh compile && echo "PASS  release verifier compiles") &
 pids=$!
 build() {

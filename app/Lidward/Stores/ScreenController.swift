@@ -1,23 +1,15 @@
 import AppKit
 
-/// Dims the built-in screen for this login session and gives it back when the
-/// session, the app or the hold ends.
 final class ScreenController {
-    /// kCGAnyInputEventType. Imported C enums accept any raw value, so the
-    /// fallback is never used.
     private static let anyInput = CGEventType(rawValue: ~0) ?? .null
 
     private let brightness = Brightness()
     private lazy var session = BrightnessSession(panel: brightness) { message in
         AppLog.note("brightness", message, message.contains("unconfirmed") ? .warn : .info)
     }
-    /// This login session is on the physical display. Fast user switching
-    /// posts a notification, so it isn't asked every second.
     private(set) var onConsole = ScreenController.sessionOnConsole()
-    /// The service sees only what macOS makes of them.
     private(set) var externalDisplays = ScreenController.countExternal()
     private(set) var wakes = 0
-    /// The session came back to the physical display.
     var returned: () -> Void = {}
 
     var state: BrightnessSession.State { session.state }
@@ -33,11 +25,9 @@ final class ScreenController {
         }
         center.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: .main) {
             [weak self] _ in
-            // Hand the panel back before the next user's session owns it.
             self?.restore(reason: "switched to another user")
             self?.onConsole = false
         }
-        // What macOS itself did, to compare with what was asked for.
         for (name, text) in [
             (NSWorkspace.screensDidSleepNotification, "the displays turned off"),
             (NSWorkspace.screensDidWakeNotification, "the displays turned on"),
@@ -64,7 +54,6 @@ final class ScreenController {
 
     private static func countExternal() -> Int { displays.count { CGDisplayIsBuiltin($0) == 0 } }
 
-    /// The brightness and the displays as they are, for the log.
     var seen: [String: Any] {
         [
             "brightness": brightness.read().map { Int(($0 * 100).rounded()) } as Any? ?? "unknown",
@@ -96,7 +85,6 @@ final class ScreenController {
 
     func canHandOff(lidClosed: Bool?) -> Bool { session.canHandOff(lidClosed: lidClosed) }
 
-    /// Whether the panel's state changed.
     func tick(_ status: DaemonStatus, _ options: Options, replacingService: Bool) -> Bool {
         guard onConsole, brightness.supported || session.ownsPanel else { return false }
         let previous = session.state

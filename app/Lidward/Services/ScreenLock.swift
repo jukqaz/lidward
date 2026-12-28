@@ -1,7 +1,5 @@
 import Foundation
 
-/// Turning the screen off locks the Mac only if macOS asks for the password
-/// at once.
 enum ScreenLock {
     enum Answer { case atOnce, later, unknown }
 

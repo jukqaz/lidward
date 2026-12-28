@@ -192,7 +192,6 @@ let folded = LogEvent.read([line("sleep", 7), line("sleep", 6), line("system_sle
 check("a request to sleep isn’t sleep yet", folded.events.map(\.title) == ["깨어남", "절전 요청"])
 let tie = LogEvent.read([line("released", 2), line("holding", 2)].joined(separator: "\n"))
 check("keep original sequence for equal timestamps", tie.events.map(\.title) == ["켜짐", "꺼짐"])
-/// Minutes after 1 a.m., with the state the service writes on most lines.
 func moment(_ event: String, _ minute: Int, _ phase: String, _ power: String, _ lid: String, slept: Int = 0) -> String {
     let time = String(format: "%02d:%02d", 1 + minute / 60, minute % 60)
     return #"{"timestamp":"2026-12-01T\#(time):00.000Z","event":"\#(event)","message":"","phase":"\#(phase)","#
@@ -400,7 +399,6 @@ report.removeValue(forKey: "discharging")
 check("unknown discharge state cannot authorize an update", try !(loadReport().updateWaitReason == nil))
 try FileManager.default.removeItem(at: settingsFile)
 
-// By power and by hand, on each supply.
 func wanted(_ choice: Choice, muted: Bool = false) -> [Bool] {
     ["AC", "battery", "?"].map { power in
         status { ($0.choice, $0.power, $0.powerMuted) = (choice, power, muted) }.wanted
@@ -486,7 +484,6 @@ unplugged.power = "unknown"
 check("an unknown supply is not called plugged in", unplugged.vitals.first?.full == "19%")
 check("a silent service has no measurements", status { $0.fresh = false }.vitals.isEmpty)
 
-// A choice shows at once and gives way to the service's report.
 let start = ContinuousClock.now
 var next = ready.choice
 next.onPower = false
@@ -512,7 +509,6 @@ check("the service may round the end of a timer", next.matches(close))
 close.until = now.addingTimeInterval(60)
 check("another timer is another choice", !next.matches(close))
 
-// Only what changed goes to the service.
 check("nothing to send", Choice().arguments(from: Choice()).isEmpty)
 check(
     "a time, no limit and the end of both",
@@ -538,7 +534,6 @@ check(
         return c.lid == $0 && c.awakeClosed == ($0 != .sleep)
     })
 
-// Changing the wait after a power cut while it runs.
 let cut = status { ($0.power, $0.lidClosed, $0.graceSeconds, $0.choice.powerWait) = ("battery", true, 200, 300) }
 func waiting(_ seconds: Int) -> DaemonStatus {
     var c = cut.choice
@@ -549,7 +544,6 @@ check("a longer wait goes on", waiting(600).graceSeconds == 500 && waiting(600).
 check("one that is over already puts a closed Mac to sleep", waiting(60).graceSeconds == nil && !waiting(60).keepsAwake)
 check("turning it off ends the wait", !cut.after(cut.choice, now: ["--for", "off"]).keepsAwake)
 
-// What a stop for heat says has to be true whatever caused it.
 func stopped(_ celsius: Int, _ pressure: Int, on power: String) -> DaemonStatus {
     status {
         ($0.phase, $0.sleepDisabled, $0.owned, $0.lidClosed) = ("thermal", false, false, true)
@@ -573,7 +567,6 @@ check(
 let justCut = status { ($0.power, $0.battery, $0.charging, $0.minutes) = ("battery", 64, true, 65) }
 check("the time to a full battery is not the time left", justCut.vitals.first?.full == "64%")
 
-// Notifications.
 func told(_ options: Options, _ states: DaemonStatus..., after: Double = 0) -> [Notice.Kind] {
     var notices = Notices()
     return states.enumerated().flatMap { i, s in
@@ -593,7 +586,6 @@ check("nothing chosen, nothing said", told(Options(), ready, dark, ready, hot).i
 check("the first report is not news", told(every, hot).isEmpty)
 check("turning it on or off is no news", told(every, ready, dark, dark, ready).isEmpty)
 check("a pause", told(every, ready, dark, ready, hot, hot) == [.paused])
-/// Closed, with the battery at this temperature.
 func warm(_ celsius: Int?, on power: String = "AC") -> DaemonStatus {
     status { ($0.lidClosed, $0.celsius, $0.power) = (true, celsius, power) }
 }
@@ -625,7 +617,6 @@ check("until it is unplugged", told(every, powered, powered, powered, cutLate, c
 let short = status { ($0.choice.until, $0.choice.onPower) = (now.addingTimeInterval(240), false) }
 check("nor when it is close at the first report", told(every, short, short, after: 1).isEmpty)
 check("not for five minutes just chosen", told(every, dark, short, short, after: 1).isEmpty)
-/// What it says about the end, for the minutes chosen for each report.
 func warnings(_ reports: (at: Double, before: Int)...) -> [String] {
     var notices = Notices()
     let s = status { ($0.choice.until, $0.choice.onPower) = (now.addingTimeInterval(900), false) }
@@ -648,9 +639,7 @@ check(
     Ending.allCases.map(dark.next) == Ending.allCases && ready.next(.sleep) == nil
         && status { ($0.lidClosed, $0.choice.onPower) = (true, false) }.next(.nothing) == .sleep)
 
-// The end of a chosen time.
 let timing = status { ($0.choice.until, $0.choice.onPower) = (now.addingTimeInterval(60), false) }
-/// Whether the time ran out by itself, for reports at these seconds.
 func ranOut(_ reports: (Double, DaemonStatus)...) -> Int {
     var up = TimeUp()
     return reports.filter { up.happened($0.1, now: now.addingTimeInterval($0.0)) }.count
@@ -667,7 +656,6 @@ check(
 var shut = dark
 shut.lidClosed = true
 check("a closed Mac is left to the service", ranOut((0, timing), (61, shut)) == 0)
-/// What really follows the end, for a Mac in this state until then.
 func follows(_ timed: DaemonStatus, _ ending: Ending) -> Ending? {
     var over = timed.choice.onPower && timed.power == "AC" ? ready : dark
     (over.lidClosed, over.clamshellSleeps, over.power) = (timed.lidClosed, timed.clamshellSleeps, timed.power)
@@ -697,8 +685,6 @@ var foreignly = dark
 foreignly.sleepDisabled = true
 check("another app keeps it on", ranOut((0, timing), (61, foreignly), (200, foreignly)) == 0)
 
-// Saved settings.
-// A path, because macOS never deletes a file in Library/Preferences.
 let suite = FileManager.default.temporaryDirectory.appending(path: "LidwardPreferencesTests.\(UUID().uuidString)").path
 let store = UserDefaults(suiteName: suite)!
 func preferences(_ old: [String: Any] = [:]) -> Preferences {
@@ -734,7 +720,6 @@ let answers: [(String, ScreenLock.Answer)] = [
 ]
 check("only “immediately” locks at once", answers.allSatisfy { ScreenLock.read($0.0) == $0.1 })
 
-// The app's own log.
 let logFolder = FileManager.default.temporaryDirectory.appending(path: "LidwardLogTests.\(UUID().uuidString)")
 func logged(_ name: String = "app.jsonl") -> [[String: Any]] {
     let text = (try? String(contentsOf: logFolder.appending(path: name), encoding: .utf8)) ?? ""

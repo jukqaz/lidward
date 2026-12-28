@@ -1,17 +1,13 @@
 import Foundation
 import System
 
-/// Follows the status file the service rewrites. It replaces the file, so
-/// this watches the folder and arms itself again if the folder goes away.
 final class StatusMonitor {
     private(set) var status = DaemonStatus()
     var changed: () -> Void = {}
-    /// The app replaces the service, so a silent one is no trouble.
     var replacing = false
     private var watcher: DispatchSourceFileSystemObject?
     private var lastLoad = ContinuousClock.now
 
-    /// Whether the status differs from the last one.
     @discardableResult func reload() -> Bool {
         lastLoad = .now
         let current = DaemonStatus.load()
@@ -27,8 +23,6 @@ final class StatusMonitor {
         return true
     }
 
-    /// Called every second. File events do the work; this only notices a
-    /// silent service, a missing folder or a report that went stale.
     func tick(urgent: Bool) -> Bool {
         let rearmed = watcher == nil
         if rearmed { watch() }
@@ -47,7 +41,6 @@ final class StatusMonitor {
                 source.cancel()
                 self.watcher = nil
             }
-            // Heartbeats and temporary files don't imply a new state.
             if self.reload() { self.changed() }
         }
         source.setCancelHandler { try? fd.close() }

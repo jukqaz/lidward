@@ -10,11 +10,8 @@ on:
       - '.github/workflows/publish.yml'
   pull_request:
     paths-ignore: *docs
-  # Finds new advisories against dependencies that have not changed, and runs
-  # the power simulations in real time.
   schedule:
     - cron: '17 3 * * 1'
-  # Only a full run on main can authorize publication.
   workflow_dispatch:
 
 permissions:
@@ -35,7 +32,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0 # check-service.py compares against the minimum supported tag.
+          fetch-depth: 0
           persist-credentials: false
       - run: cargo fmt --check
       - run: python3 -B app/tools/check-service.py
@@ -78,11 +75,10 @@ jobs:
         with:
           cache-bin: 'false'
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      # The update signer is deliberately excluded. Keychain trusts its exact build.
       - run: >-
           swift format lint --strict -r app/Lidward app/tests
           app/tools/make-icon.swift app/tools/verify-update.swift
-      - run: sh app/build.sh # Verifies the signature, too.
+      - run: sh app/build.sh
       - name: Power simulations, app tests and the real windows
         shell: bash
         env:
@@ -93,5 +89,5 @@ jobs:
           sh app/tests/run.sh --panel &
           windows=$!
           sh app/tests/run.sh
-          wait "$windows" # First: a broken window must not wait for the simulations.
+          wait "$windows"
           wait "$simulation"

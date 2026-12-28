@@ -1,4 +1,3 @@
-// Sample states for the real panel and settings window.
 import AppKit
 
 enum Samples {
@@ -34,7 +33,6 @@ enum Samples {
         released(&s)
         s.status.phase = phase
         s.status.choice.unlimited = true
-        // Heat and the time limit stop only a closed Mac.
         if phase == "battery-low" { s.status.battery = 19 } else { s.status.lidClosed = true }
     }
 
@@ -65,8 +63,6 @@ enum Samples {
     private static let wait = "잠시 기다려 주세요"
     private static let password = "관리자 암호 한 번 입력"
 
-    /// Every state a person can meet, with what it must look like and say. “#” is
-    /// when the time ends.
     static var all: [Item] {
         [
             Item("power", .onPower, on, "덮개를 닫아도 켜짐"),
@@ -123,14 +119,12 @@ enum Samples {
                 timer(9, picked: 30, &$0)
                 $0.status.lidClosed = true
             },
-            // The service notices the end up to a second later.
             Item("timer-over", .on, "0:00", "#에 꺼짐") {
                 onBattery(&$0)
                 timer(-1, picked: 60, &$0)
                 $0.secondsLeft = nil
                 $0.status.choice.onPower = false
             },
-            // Set by the command line.
             Item("timer-other", .on, "8:00:00", "#에 꺼짐") {
                 timer(8 * 3600, picked: 0, &$0)
                 $0.status.choice.onPower = false
@@ -152,7 +146,6 @@ enum Samples {
                 paused("battery-low", &$0)
                 $0.status.power = "AC"
             },
-            // Nothing is held back, so there is nothing to report.
             Item("low-off", .off, off, "덮개를 닫으면 절전") {
                 paused("battery-low", &$0)
                 ($0.status.choice.unlimited, $0.status.choice.onPower) = (false, false)
@@ -233,7 +226,6 @@ enum Samples {
         return item.state
     }
 
-    /// The settings window with real-looking content.
     static var settings: MenuSnapshot {
         snapshot {
             $0.status.celsiusMax = 46

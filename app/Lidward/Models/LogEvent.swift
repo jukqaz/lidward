@@ -1,19 +1,14 @@
 import Foundation
 
-/// What the log of the last days adds up to.
 struct Usage: Equatable {
-    /// Seconds it stayed awake with the lid closed, and on battery.
     var closed = 0.0
     var battery = 0.0
     var pauses: [SafetyStop: Int] = [:]
 
-    /// The state an event left behind, and since when.
     fileprivate struct Moment {
         var date: Date
         let on, closed, battery: Bool
     }
-    /// The service writes one every 15 minutes. What it didn't write for longer
-    /// than this doesn't count.
     private static let gap = 20 * 60.0
 
     fileprivate mutating func add(_ moment: Moment?, until date: Date, slept: Double = 0) {
@@ -24,7 +19,6 @@ struct Usage: Equatable {
     }
 }
 
-/// The few changes a person cares about. Raw diagnostics stay in the log.
 struct LogEvent: Equatable {
     enum Kind: Equatable {
         case on, off, slept, woke, updated, trouble
@@ -48,7 +42,6 @@ struct LogEvent: Equatable {
 
     static func read(_ output: String, commandOK: Bool = true, now: Date = Date()) -> ReadResult {
         var complete = commandOK
-        // ISO8601DateFormatter takes 50 times as long.
         let iso = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
         var entries: [(date: Date, name: String, fields: [String: Any])] = []
         for line in output.split(separator: "\n") {
@@ -58,8 +51,6 @@ struct LogEvent: Equatable {
                 complete = false
                 continue
             }
-            // The app notes what it did for the service's events. Only the
-            // displays are its own to count.
             guard o["by"] == nil || o["external"] != nil else { continue }
             guard let date = try? iso.parse(ts) else {
                 complete = false
@@ -77,7 +68,6 @@ struct LogEvent: Equatable {
         var asleep = 0.0
         for entry in entries.enumerated().sorted(by: { ($0.element.date, $0.offset) < ($1.element.date, $1.offset) }) {
             let (date, name, fields) = entry.element
-            // Before what it leads to.
             events += around.changes(fields).map { LogEvent(date: date, kind: $0.0, title: $0.1) }
             if fields["by"] != nil { continue }
             let slept = (fields["slept_s"] as? Double) ?? 0
@@ -91,7 +81,6 @@ struct LogEvent: Equatable {
                     battery: fields["power"] as? String == "battery")
             }
             if name == "start" {
-                // A restart alone changes nothing the user can see.
                 let next = fields["version"] as? String
                 if let next, let version, next != version, LidwardVersion.isOlder(version, than: next) != nil {
                     events.append(
@@ -104,12 +93,9 @@ struct LogEvent: Equatable {
             var event = LogEvent(date: date, kind: kind, title: title)
             switch kind {
             case .paused:
-                // The service notes a safety stop in every mode. It matters
-                // only if a hold ends with it.
                 stop = event
                 continue
             case .on, .off:
-                // Each service start announces its hold again.
                 guard awake != (kind == .on) else { continue }
                 awake = kind == .on
                 if kind == .off, let stop, date.timeIntervalSince(stop.date) < 60 {
@@ -118,7 +104,6 @@ struct LogEvent: Equatable {
                 }
                 stop = nil
             case .woke:
-                // A sleeping Mac wakes by itself for moments. That is one sleep.
                 let again = events.last.map { $0.kind == .woke && date.timeIntervalSince($0.date) - slept < 600 }
                 if again == true { events.removeLast() } else { asleep = 0 }
                 asleep += slept
@@ -136,7 +121,6 @@ struct LogEvent: Equatable {
         return ReadResult(events: events.suffix(limit).reversed(), complete: complete, usage: usage)
     }
 
-    /// How the lid is and what is connected, as the last line said.
     private struct Around {
         var closed: Bool?
         var plugged: Bool?
@@ -195,7 +179,6 @@ struct LogEvent: Equatable {
 }
 
 extension Optional {
-    /// What it was before, if anything.
     fileprivate mutating func replaced(by new: Wrapped) -> Wrapped? {
         defer { self = new }
         return self

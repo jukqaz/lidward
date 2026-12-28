@@ -1,15 +1,11 @@
 import SwiftUI
 
-/// Shapes as the path data of an SVG, which macOS draws sharp at any size: what
-/// is filled, where a shape in a shape is a hole, and lines with round ends.
 struct Drawing {
     var fill = ""
     var line = ""
     var weight = 1.5
-    /// Of the lines.
     var opacity = 1.0
 
-    /// The part of the grid from there, in the colour of the text around it.
     func image(x: CGFloat = 0, y: CGFloat = 0, width: CGFloat = 20, height: CGFloat = 20) -> NSImage {
         let svg = """
             <svg xmlns="http://www.w3.org/2000/svg" width="\(width)" height="\(height)" \
@@ -24,7 +20,6 @@ struct Drawing {
         return image
     }
 
-    /// A rectangle with round corners, or a circle.
     static func box(_ x: Double, _ y: Double, _ width: Double, _ height: Double, _ r: Double) -> String {
         let (w, h) = (width - 2 * r, height - 2 * r)
         return "M\(x + r) \(y)h\(w)a\(r) \(r) 0 0 1 \(r) \(r)v\(h)a\(r) \(r) 0 0 1 \(-r) \(r)h\(-w)"
@@ -32,32 +27,23 @@ struct Drawing {
     }
 }
 
-/// Every symbol in the windows, in one style: lines of 1.5 on a grid of 20.
-/// None of them is Apple's.
 enum Icon: Hashable {
-    // The Mac.
     case open, closed, temperature
     case battery(Int)
-    /// The battery with external power connected.
     case powered
-    // Times, next to semibold text.
     case unlimited, power
-    // Settings.
     case gear, pause, gauge, apps, tool, log
-    // The log.
     case paused, trouble, slept, woke, update, display
 
     private static var cache: [Icon: NSImage] = [:]
 
     var image: NSImage {
         if let image = Self.cache[self] { return image }
-        // The thermometer is narrow, and the text next to it starts as close.
         let image = self == .temperature ? drawing.image(x: 5, width: 10) : drawing.image()
         Self.cache[self] = image
         return image
     }
 
-    /// As wide as it is drawn, so that text next to it can't squeeze it.
     func view(_ height: CGFloat) -> some View {
         Image(nsImage: image).resizable().frame(width: height * image.size.width / image.size.height, height: height)
     }
@@ -70,7 +56,6 @@ enum Icon: Hashable {
             + "a.3.3 0 0 1 .25-.14h5.74a.4.4 0 0 1 .4.4v.2a1.9 1.9 0 0 1-1.9 1.9H2.9A1.9 1.9 0 0 1 1 13.6z"
         return switch self {
         case .open: Drawing(fill: deck, line: box(3.25, 2.75, 13.5, 8, 1.75))
-        // Faint where the screen was.
         case .closed:
             Drawing(
                 fill: deck
