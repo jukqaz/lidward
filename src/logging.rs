@@ -128,10 +128,15 @@ impl Rotator {
 
 impl Write for Rotator {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if !self.current().exists() {
+            self.file = None;
+            self.size = 0;
+        }
         if self.size > 0 && self.size + buf.len() as u64 > self.limits.segment_bytes {
             self.rotate();
         }
         if self.file.is_none() {
+            fs::create_dir_all(&self.dir)?;
             self.reopen()?;
         }
         let f = self
@@ -582,6 +587,21 @@ mod tests {
         ] {
             assert_eq!(fs::read(dir.path().join(file)).unwrap(), b"private");
         }
+    }
+
+    #[test]
+    fn a_log_deleted_while_running_starts_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("lidward");
+        let mut log = Rotator::open(&folder, Limits::default()).unwrap();
+        log.write_all(b"one\n").unwrap();
+        fs::remove_file(folder.join(CURRENT)).unwrap();
+        log.write_all(b"two\n").unwrap();
+        assert_eq!(fs::read(folder.join(CURRENT)).unwrap(), b"two\n");
+        fs::remove_file(folder.join(CURRENT)).unwrap();
+        fs::remove_dir(&folder).unwrap();
+        log.write_all(b"three\n").unwrap();
+        assert_eq!(fs::read(folder.join(CURRENT)).unwrap(), b"three\n");
     }
 
     #[test]

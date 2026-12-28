@@ -119,6 +119,7 @@ for name, lines, expected, *since in [
     ("덮개에 맞춘 밝기", [seen(5, "open", 0)], []),
     ("덮개에 맞춘 밝기", [seen(1, "open", 0), seen(5, "closed", "unknown"), seen(5, "open", 60, phase="released")], []),
     ("닫힌 채 끝나면 절전", [*SLEEP, WOKE, line(4000, "system_sleep", slept_s=3970)], [True]),
+    ("닫힌 채 끝나면 절전", [*SLEEP, line(17, "Sleep", "Entering Sleep state", by="macos"), line(21, "holding", **ON)], [True]),
     ("닫힌 채 끝나면 절전", [*SLEEP, WOKE, snapshot(4000, OFF)], [False]),
     ("서비스와 앱 실행", RESTARTED, [True] * 4),
     ("서비스와 앱 실행", [*RESTARTED, line(40, "app_start", version="0.10.0", **APP)], [False] + [True] * 5),
