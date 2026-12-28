@@ -199,6 +199,7 @@ final class BrightnessSession {
             }
         case .none:
             openSample = nil
+            if lid == true { leftover = false }
             recovered(ownsPanel && (current == 0 || lid == false) ? .dark : .normal)
         case .restore:
             break
@@ -234,10 +235,12 @@ final class BrightnessSession {
         guard var record = saved else { return }
         if failure?.restoring == false { failure = nil }
         guard force || ready(now) else { return }
+        let closedByUs = record.forLid && !leftover && record.unconfirmed?.restoring != true
         switch Policy.finishRestore(
             read: panel.read, saved: record.level, idle: !record.forLid && !leftover, idleLevel: record.idleLevel,
             retrying: record.unconfirmed?.observed,
-            interrupted: record.unconfirmed?.interruptedRange(target: record.level, idle: sessionIdle),
+            interrupted: closedByUs
+                ? 0...1 : record.unconfirmed?.interruptedRange(target: record.level, idle: sessionIdle),
             willWrite: { self.recordWrite(from: $0, restoring: true) }, write: panel.write)
         {
         case .done:

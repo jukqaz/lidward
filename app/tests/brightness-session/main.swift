@@ -138,6 +138,36 @@ for (at, idle) in [(2, 500.0), (14, 0), (17, 142)] {
         return r.panel.writes == [0, 0, 0.64] && !r.session.ownsPanel
     }
 }
+for level: Float in [0.0625, 0.35, 0.82] {
+    test("macOS lighting the display to \(level) as the lid opens still opens at the level from before closing") { r in
+        r.close()
+        r.panel.value = level
+        r.tick(6, false)
+        guard r.panel.writes == [0, 0.64], !r.session.ownsPanel else { return false }
+        r.panel.value = 0.9
+        r.tick(7, false)
+        return r.panel.value == 0.9
+    }
+}
+test("an app restarted while closed also opens at that level when macOS lights the display") { r in
+    r.close()
+    r.session = r.start()
+    r.tick(6)
+    r.panel.value = 0.0625
+    r.tick(7, false)
+    return r.panel.writes == [0, 0.64] && !r.session.ownsPanel
+}
+test("a level chosen right after opening wins over a restore that was not confirmed") { r in
+    r.close()
+    r.panel.value = 0.0625
+    r.panel.echo = 0.2
+    r.tick(6, false)
+    guard r.session.ownsPanel else { return false }
+    r.panel.echo = nil
+    r.panel.value = 0.9
+    r.tick(8, false)
+    return r.panel.writes == [0, 0.64] && r.panel.value == 0.9 && !r.session.ownsPanel
+}
 test("two changes while closed stay dark and open at the first level") { r in
     r.close()
     r.adjust(0.16)
@@ -203,13 +233,6 @@ test("input, partial restore and restart during one continuous lid outage") { r 
     r.panel.echo = nil
     r.tick(303, nil, idle: 1.1)
     return r.panel.writes == [0, 0.64, 0.64] && !r.start().ownsPanel
-}
-test("a different choice on opening wins") { r in
-    r.close()
-    r.adjust()
-    r.panel.value = 0.82
-    r.tick(18, false)
-    return r.panel.value == 0.82 && !r.session.ownsPanel
 }
 test("rejected re-dim reports retry and clears it when dark") { r in
     r.close()
@@ -324,14 +347,14 @@ test("opening after a partial re-dim restores the first level, not the failed wr
     r.tick(15, false)
     return r.panel.value == 0.64 && !r.session.ownsPanel
 }
-test("a local choice after a partial re-dim survives opening") { r in
+test("a change after a partial re-dim doesn't survive opening") { r in
     r.close()
     r.panel.echo = 0.08
     r.adjust()
     r.panel.echo = nil
     r.panel.value = 0.82
     r.tick(15, false)
-    return r.panel.value == 0.82 && !r.session.ownsPanel && r.panel.writes == [0, 0]
+    return r.panel.writes == [0, 0, 0.64] && !r.session.ownsPanel
 }
 test("a fresh local change during a retry is left alone") { r in
     r.close()
@@ -560,7 +583,7 @@ test("the idle level picked by hand right after a dim is a choice") { r in
     return r.panel.value == 0.2 && !r.session.ownsPanel
 }
 for (name, again, restart) in [("", false, false), (", held again", true, false), (", after a restart", false, true)] {
-    for (level, expected) in [(Float(0.2), Float(0.64)), (0.35, 0.35)] {
+    for (level, expected) in [(Float(0.2), Float(0.64)), (0.35, again ? 0.64 : 0.35)] {
         test("hold ended on a closed idle dim\(name): macOS opens at \(level)") { r in
             r.dimToFloor()
             r.tick(310)
