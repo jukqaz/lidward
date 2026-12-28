@@ -322,6 +322,7 @@ def main():
         lines, partly = read.stdout.splitlines(), read.returncode != 0
     log = Log(lines, since)
     events = [e for e in log.events if e["t"] >= since]
+    partly = partly or any(e["event"] == "export" and e.get("level") == "WARN" for e in events)
     if all("by" in e for e in events):
         sys.exit(f"{at(since) + '부터 ' if since else ''}{'.'.join(map(str, FIRST))} 이후 서비스의 기록이 없습니다. (전체 {len(lines)}줄)")
     print(f"판정 기간 {at(max(since, log.events[0]['t']))} ~ {at(events[-1]['t'])} · {len(events)}줄\n")

@@ -254,9 +254,30 @@ check(
             moment("snapshot", 0, "holding", "AC", "closed"),
             moment("system_sleep", 40, "holding", "AC", "closed", slept: 1800),
         ], minute: 40) == (10, 0, [:]))
-let turnedDown = moment("snapshot", 0, "holding", "battery", "closed").replacingOccurrences(
-    of: #""event""#, with: #""sd":"0","event""#)
-check("nor does a hold that macOS turned down", usage([turnedDown], minute: 10) == (0, 0, [:]))
+func flagged(_ event: String, _ minute: Int, _ phase: String, sd: Int) -> String {
+    moment(event, minute, phase, "battery", "closed").replacingOccurrences(
+        of: #""event""#, with: #""sd":"\#(sd)","event""#)
+}
+let requested = flagged("holding", 0, "holding", sd: 0)
+check("nor does a hold that macOS turned down", usage([requested], minute: 10) == (0, 0, [:]))
+check(
+    "a request is on only once macOS says so",
+    titles([requested]).isEmpty && titles([requested, flagged("snapshot", 5, "holding", sd: 0)]).isEmpty
+        && titles([requested, flagged("changed", 1, "holding", sd: 1)]) == ["켜짐"]
+        && titles([requested, flagged("released", 1, "released", sd: 0), flagged("changed", 2, "released", sd: 1)])
+            == ["꺼짐"]
+)
+check(
+    "nor is it lost while the power source can’t be read",
+    titles([requested, flagged("snapshot", 1, "unknown-power", sd: 0), flagged("changed", 2, "holding", sd: 1)])
+        == ["켜짐"]
+)
+check(
+    "so is one after another app turned it off",
+    titles([flagged("holding", 0, "holding", sd: 1), flagged("conflict", 20, "holding", sd: 0)]) == ["켜짐"]
+        && titles([flagged("conflict", 20, "holding", sd: 0), flagged("changed", 21, "holding", sd: 1)])
+            == ["다른 앱이 꺼서 다시 켜짐"]
+)
 check(
     "a stop that changed nothing isn’t counted",
     usage([line("battery_low", 1), line("closed_limit", 2)], minute: 5).pauses.isEmpty)
@@ -291,10 +312,14 @@ let pmset = [
 ]
 let oneOClock = ISO8601DateFormatter().date(from: "2026-12-01T01:00:00Z") ?? .distantPast
 let home = NSHomeDirectory()
-let exported = LogExport.text(
-    [line("holding", 10), "not a line in \(home)/Apps", line("released", 40)].joined(separator: "\n"),
-    macOS: pmset.joined(separator: "\n"), since: oneOClock
-).split(separator: "\n").map(String.init)
+func export(_ log: [String], ok: Bool = true, macOS: Bool = true) -> [String] {
+    LogExport.text(
+        .init(ok: ok, output: log.joined(separator: "\n")),
+        macOS: .init(ok: macOS, output: macOS ? pmset.joined(separator: "\n") : "no answer within 30.0 s"),
+        since: oneOClock
+    ).split(separator: "\n").map(String.init)
+}
+let exported = export([line("holding", 10), "not a line in \(home)/Apps", line("released", 40)])
 check(
     "an exported log has macOS’s sleep between Lidward’s lines, and nobody’s name",
     exported.map { text in
@@ -305,6 +330,16 @@ check(
 check(
     "an exported log still reads like the log",
     LogEvent.read(exported.joined(separator: "\n")).events.map(\.title) == ["꺼짐", "켜짐"])
+func missing(_ lines: [String]) -> [String] {
+    lines.compactMap { text in
+        let fields = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: String]
+        return fields?["event"] == "export" && fields?["level"] == "WARN" ? fields?["message"] : nil
+    }
+}
+check(
+    "an exported log says what it lacks",
+    missing(exported).isEmpty && missing(export([line("holding", 10)], ok: false)) == ["part of the log is missing"]
+        && missing(export([line("holding", 10)], macOS: false)) == ["what macOS noted about sleep is missing"])
 check("its name has a day and ends in .log", LogExport.fileName.wholeMatch(of: #/Lidward \d{4}-\d\d-\d\d\.log/#) != nil)
 
 var trace = Trace<Int>()

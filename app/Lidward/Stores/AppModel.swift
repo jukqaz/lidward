@@ -340,21 +340,21 @@ final class AppModel {
         let (external, seen) = (screen.externalDisplays, screen.seen)
         DispatchQueue.global(qos: .userInitiated).async { [seen] in
             let status = try? JSONSerialization.jsonObject(with: Data(LidwardCLI.status().output.utf8))
-            let slept = LidwardCLI.exec("/usr/bin/pmset", ["-g", "log"])
             AppLog.note(
-                "export", "the log was exported" + (slept.ok ? "" : " without what macOS noted about sleep"),
-                slept.ok ? .info : .warn,
+                "export", "the log was exported", .info,
                 [
                     "version": appVersion, "macos": ProcessInfo.processInfo.operatingSystemVersionString,
                     "external": external, "seen": seen, "watts": LidwardCLI.adapterWatts() ?? 0,
                     "status": status ?? "unknown", "sleep_settings": LidwardCLI.sleepSettings(),
                 ])
             let since = Date(timeIntervalSinceNow: -Double(LidwardCLI.logDays) * 86_400)
-            let text = LogExport.text(LidwardCLI.logs().output, macOS: slept.output, since: since)
+            let (log, slept) = (LidwardCLI.logs(), LidwardCLI.exec("/usr/bin/pmset", ["-g", "log"]))
+            let text = LogExport.text(log, macOS: slept, since: since)
             let saved = (try? Data(text.utf8).write(to: file)) != nil
             DispatchQueue.main.async {
                 guard saved else { return Dialogs.notExported() }
                 NSWorkspace.shared.activateFileViewerSelecting([file])
+                if !log.ok || !slept.ok { Dialogs.partlyExported() }
             }
         }
     }

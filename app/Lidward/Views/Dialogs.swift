@@ -83,6 +83,12 @@ enum Dialogs {
         tell(tr("내보내지 못했습니다", "Couldn’t export it"), tr("다른 폴더를 골라 다시 시도하세요.", "Try again with another folder."))
     }
 
+    static func partlyExported() {
+        tell(
+            tr("일부 기록을 읽지 못했습니다", "Part of the log couldn’t be read"),
+            tr("읽은 기록만 파일에 저장했습니다.", "The file has only what could be read."))
+    }
+
     static func installFailed(_ output: String) -> NSAlert {
         var text = tr(
             "전원을 연결하고 다시 시도하세요. 그래도 안 되면 덮개를 열고 하세요.",
