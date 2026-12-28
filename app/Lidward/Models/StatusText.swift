@@ -153,6 +153,7 @@ extension DaemonStatus {
 
     func next(_ ending: Ending) -> Ending? {
         if choice.onPower, power != "battery" { return nil }
+        if externalHold { return .nothing }
         return sleepsAtOnce ? .sleep : ending
     }
 

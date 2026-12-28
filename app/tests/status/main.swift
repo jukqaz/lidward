@@ -248,6 +248,16 @@ check(
             moment("system_sleep", 15, "holding", "AC", "closed", slept: 600), line("stop", 0),
         ].map { $0.replacingOccurrences(of: "01:00:00.100", with: "01:20:00.000") }, minute: 90) == (10, 0, [:]))
 check(
+    "the time before a long sleep counts",
+    usage(
+        [
+            moment("snapshot", 0, "holding", "AC", "closed"),
+            moment("system_sleep", 40, "holding", "AC", "closed", slept: 1800),
+        ], minute: 40) == (10, 0, [:]))
+let turnedDown = moment("snapshot", 0, "holding", "battery", "closed").replacingOccurrences(
+    of: #""event""#, with: #""sd":"0","event""#)
+check("nor does a hold that macOS turned down", usage([turnedDown], minute: 10) == (0, 0, [:]))
+check(
     "a stop that changed nothing isn’t counted",
     usage([line("battery_low", 1), line("closed_limit", 2)], minute: 5).pauses.isEmpty)
 let week = (0..<3_000).map { moment("snapshot", $0 % 1_200, "holding", "AC", "closed") }.joined(separator: "\n")
@@ -312,9 +322,6 @@ let settingsFile = FileManager.default.temporaryDirectory.appendingPathComponent
 if mkfifo(settingsFile.path, 0o600) != 0 { fatalError("fixture") }
 check("never block the menu on a pipe", !DaemonStatus.load(path: settingsFile.path, cliPath: settingsFile.path).fresh)
 try FileManager.default.removeItem(at: settingsFile)
-try Data(repeating: 65, count: 128 * 1024 + 1).write(to: settingsFile)
-check("reject oversized data", !DaemonStatus.load(path: settingsFile.path, cliPath: settingsFile.path).fresh)
-try FileManager.default.removeItem(at: settingsFile)
 var report: [String: Any] = [
     "pid": Int(getpid()), "dry_run": false, "updated_at": Date().timeIntervalSince1970,
     "discharging": false, "power": "AC", "phase": "holding", "display_held": true, "lid_closed": false,
@@ -325,6 +332,16 @@ func loadReport() throws -> DaemonStatus {
     return DaemonStatus.load(path: settingsFile.path, cliPath: settingsFile.path)
 }
 check("valid live report", try (loadReport().updateWaitReason == nil))
+check(
+    "a running service needs no link to its command",
+    DaemonStatus.load(path: settingsFile.path, cliPath: settingsFile.path + ".missing").running)
+let limits = try [0, 1].map { over in
+    var data = try JSONSerialization.data(withJSONObject: report)
+    data.append(Data(repeating: 32, count: 128 * 1024 + over - data.count))
+    try data.write(to: settingsFile)
+    return DaemonStatus.load(path: settingsFile.path, cliPath: settingsFile.path).fresh
+}
+check("reject oversized data", limits == [true, false])
 report["owned"] = false
 check("load external owner", try loadReport().externalHold)
 report.removeValue(forKey: "owned")
@@ -359,7 +376,7 @@ let everything = Choice(
 check("read every option", chosen.choice == everything)
 check(
     "read the state behind it",
-    chosen.graceSeconds == 12 && chosen.powerMuted
+    chosen.graceSeconds == 12 && chosen.powerMuted && chosen.offAt == 7
         && chosen.closedMinutes == 30 && chosen.clamshellSleeps == false)
 report["readings"] = "?"
 report["grace_remaining_s"] = NSNull()
@@ -647,6 +664,8 @@ func ranOut(_ reports: (Double, DaemonStatus)...) -> Int {
 check("the time is up, once", ranOut((0, timing), (61, dark), (62, dark)) == 1)
 check("the release is reported later", ranOut((0, timing), (60, status { $0.choice.onPower = false }), (62, dark)) == 1)
 check("turned off early", ranOut((0, timing), (10, dark), (61, dark)) == 0)
+let byHand = status { ($0.choice.onPower, $0.phase, $0.sleepDisabled, $0.offAt) = (false, "released", false, 7) }
+check("turned off in the last seconds", ranOut((0, timing), (55, byHand), (61, byHand)) == 0)
 check("power goes on", ranOut((0, timing), (61, ready), (70, dark)) == 0)
 check("without an end instead", ranOut((0, timing), (30, endless), (61, endless), (65, dark)) == 0)
 check("the Mac slept through it", ranOut((0, timing), (4000, dark)) == 0)
@@ -680,6 +699,12 @@ let untrue = [false, true].flatMap { closed in
     }
 }
 check("what the panel says about the end comes true \(untrue)", untrue.isEmpty)
+let shared = status {
+    ($0.choice.until, $0.choice.onPower, $0.owned, $0.lidClosed) = (timing.choice.until, false, false, true)
+}
+check(
+    "no sleep is promised while another app holds",
+    !shared.sleepsAtOnce && Ending.allCases.allSatisfy { shared.next($0) == .nothing })
 check("nothing on a lid nobody can read", ranOut((0, timing), (61, status { ($0, $0.lidClosed) = (dark, nil) })) == 0)
 var foreignly = dark
 foreignly.sleepDisabled = true
@@ -695,11 +720,13 @@ func preferences(_ old: [String: Any] = [:]) -> Preferences {
 check("a new user starts with nothing on", preferences().options == Options())
 let kept = preferences()
 let changed = Options(
-    updates: .notify, countdown: false, alerts: Alerts(paused: false, ending: 1, heat: 10), ending: .sleep,
+    updates: .install, countdown: true, alerts: Alerts(paused: true, ending: 1, heat: 10), ending: .sleep,
     idleMinutes: 10, idleFloor: 0, wifiMinutes: 10)
 kept.options = changed
 kept.removeLeftovers()
-check("every setting is remembered", kept.options == changed)
+check("every setting is remembered", kept.options == changed && Preferences(store).options == changed)
+kept.options = Options()
+check("and so is going back", Preferences(store).options == Options())
 kept.lastTime = 120
 check("the last time too", kept.lastTime == 120)
 check(

@@ -13,7 +13,7 @@ struct Usage: Equatable {
 
     fileprivate mutating func add(_ moment: Moment?, until date: Date, slept: Double = 0) {
         guard let moment, moment.on else { return }
-        let seconds = max(0, min(date.timeIntervalSince(moment.date), Self.gap) - slept)
+        let seconds = max(0, min(date.timeIntervalSince(moment.date) - slept, Self.gap))
         if moment.closed { closed += seconds }
         if moment.battery { battery += seconds }
     }
@@ -77,7 +77,8 @@ struct LogEvent: Equatable {
                 moment = nil
             } else if let phase = fields["phase"] as? String {
                 moment = .init(
-                    date: date, on: phase == "holding", closed: fields["lid"] as? String == "closed",
+                    date: date, on: phase == "holding" && fields["sd"] as? String != "0",
+                    closed: fields["lid"] as? String == "closed",
                     battery: fields["power"] as? String == "battery")
             }
             if name == "start" {

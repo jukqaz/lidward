@@ -22,8 +22,9 @@ import SwiftUI
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
         p.arguments = ["-x", "-o", "-l\(window.windowNumber)", path]
-        try? p.run()
-        p.waitUntilExit()
+        try? FileManager.default.removeItem(atPath: path)
+        if (try? p.run()) != nil { p.waitUntilExit() }
+        if !FileManager.default.fileExists(atPath: path) { PanelTests.check("picture", false, path) }
     }
 
     private struct Panels: View {

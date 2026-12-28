@@ -8,6 +8,7 @@ final class WiFiKeeper {
     private let monitor = NWPathMonitor()
     private var network: String?
     private var known = false
+    private var lost = false
 
     init(_ preferences: Preferences) {
         let radio = WiFiReset.Radio {
@@ -37,7 +38,8 @@ final class WiFiKeeper {
             guard let self else { return }
             let kinds: [(NWInterface.InterfaceType, String)] = [(.wiredEthernet, "Ethernet"), (.wifi, "Wi-Fi")]
             let kind = kinds.first { path.usesInterfaceType($0.0) }?.1 ?? "another way"
-            let now = path.status == .unsatisfied ? nil : kind
+            lost = path.status == .unsatisfied
+            let now = path.status == .satisfied ? kind : nil
             guard !known || now != network else { return }
             (network, known) = (now, true)
             AppLog.note("network", now.map { "connected by \($0)" } ?? "no connection")
@@ -52,8 +54,7 @@ final class WiFiKeeper {
     }
 
     func tick(after minutes: Int, needed: Bool) {
-        let connected = network != nil || !known
-        guard policy.shouldReset(after: minutes, needed: minutes > 0 && needed, connected: connected) else { return }
+        guard policy.shouldReset(after: minutes, needed: minutes > 0 && needed, connected: !lost) else { return }
         queue.async {
             self.reset.turnOff()
             self.queue.asyncAfter(deadline: .now() + 3) { self.finish() }
