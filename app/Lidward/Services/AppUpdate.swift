@@ -67,12 +67,11 @@ enum AppUpdate {
         }
         var get: (_ url: URL, _ limit: Int) throws -> Response = { try Download.run($0, limit: $1) }
 
-        func latest() throws -> Release? {
+        func latest() throws -> Release {
             guard let url = URL(string: "https://api.github.com/repos/\(repository)/releases/latest") else {
                 throw Failure.format
             }
             let response = try get(url, 1024 * 1024)
-            if response.status == 404 { return nil }
             guard response.status == 200 else { throw Failure.network }
             guard let release = try? JSONDecoder().decode(Release.self, from: response.body) else {
                 throw Failure.format
@@ -254,7 +253,6 @@ extension AppUpdate {
             LidwardCLI.exec(LidwardCLI.newest, ["status", "--json"], timeout: 5)
         }
     ) throws -> URL? {
-        guard try release.available(after: current) else { throw Failure.format }
         guard liveAllowsReplacement(status()) else { return nil }
         func checkInstalled() throws {
             do { try validate(installed, version: current, key: key) } catch { throw Failure.installed }

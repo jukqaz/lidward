@@ -17,13 +17,9 @@ thermal, SleepDisabled None: thermal: SleepDisabled is unreadable
 closed-limit, SleepDisabled Some(false): awake on battery with the lid closed for 4 h: released so the Mac can sleep
 closed-limit, SleepDisabled Some(true): closed-limit: SleepDisabled=1 without an active hold
 closed-limit, SleepDisabled None: closed-limit: SleepDisabled is unreadable
-unknown-power, SleepDisabled Some(false): power source unreadable: starting nothing new
-unknown-power, SleepDisabled Some(true): power source unreadable: starting nothing new
-unknown-power, SleepDisabled None: power source unreadable: starting nothing new
 battery-low, no reading: battery unreadable while discharging: sleep allowed
 released, clearing: released: SleepDisabled=1, release pending
 lingering: holding (ac): the power is gone, staying awake 12s more
-no power reading, clearing: power source unreadable: release pending
 chosen:
   stay awake     off
   stops          below 20% battery, 4 h closed on battery

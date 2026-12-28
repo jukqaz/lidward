@@ -1,5 +1,5 @@
 use crate::cli::{phase_text, EXIT_ERROR};
-use crate::conditions::{Conditions, OVERHEATED};
+use crate::conditions::OVERHEATED;
 use crate::daemon;
 use crate::files::{self, Status};
 use crate::macos;
@@ -192,6 +192,7 @@ pub fn install() -> i32 {
 
 fn install_files() -> io::Result<Status> {
     nix::sys::stat::umask(Mode::S_IWGRP | Mode::S_IWOTH);
+    let _restart = files::restart_lock()?;
     let exe = fs::read(std::env::current_exe()?)?;
     let bin = files::bin_path();
     let link = files::link_path();
@@ -219,10 +220,6 @@ fn install_files() -> io::Result<Status> {
         if let Some(s) = status {
             if s.display_held {
                 bridge.set(true).map_err(io::Error::other)?;
-            }
-            let known = s.version.starts_with("0.1") && s.settings_error.is_none();
-            if known && Conditions::load().is_err() {
-                s.conditions.save()?;
             }
         }
     }
@@ -381,7 +378,6 @@ fn new_daemon(s: &Status, previous_pid: Option<u32>, since: i64, version: Option
         && version.is_none_or(|v| s.version == v)
         && (s.lid_closed != Some(true)
             || match s.phase.as_str() {
-                "unknown-power" => false,
                 "holding" => s.sleep_disabled == Some(true) && display_as_wanted(s),
                 _ => true,
             })
@@ -430,10 +426,13 @@ pub fn uninstall(release: bool) -> i32 {
         let clear = uninstall_release(release, flag, power, macos::lid_closed())?;
         Ok(Some((owner, clear)))
     };
-    if let Err(e) = plan() {
-        eprintln!("lidward: {e}. Installation unchanged.");
-        return EXIT_ERROR;
-    }
+    let _restart = match plan().and_then(|_| files::restart_lock()) {
+        Ok(lock) => lock,
+        Err(e) => {
+            eprintln!("lidward: {e}. Installation unchanged.");
+            return EXIT_ERROR;
+        }
+    };
     let undo = |e: String, lock: fs::File| {
         drop(lock);
         let state = start_jobs().map_or_else(
@@ -504,6 +503,7 @@ fn remove_installation() -> io::Result<()> {
         files::guard_plist_path(),
         files::status_path(),
         files::lock_path(),
+        files::restart_lock_path(),
     ] {
         files::remove_if_present(&path)?;
     }
@@ -530,14 +530,13 @@ mod tests {
     #[test]
     fn uninstall_preserves_recovery_on_ambiguous_power_or_lid() {
         let yes = Some(true);
-        assert!(uninstall_release(false, yes, Power::Unknown, yes).is_err());
         assert!(uninstall_release(false, yes, Power::Ac, None).is_err());
         assert!(uninstall_release(false, None, Power::Ac, yes).is_err());
         assert!(!uninstall_release(false, yes, Power::Ac, yes).unwrap());
         assert!(uninstall_release(false, Some(false), Power::Ac, yes).unwrap());
         assert!(uninstall_release(false, yes, Power::Battery, None).unwrap());
-        assert!(uninstall_release(false, yes, Power::Unknown, Some(false)).unwrap());
-        assert!(uninstall_release(true, None, Power::Unknown, None).unwrap());
+        assert!(uninstall_release(false, yes, Power::Ac, Some(false)).unwrap());
+        assert!(uninstall_release(true, None, Power::Ac, None).unwrap());
     }
 
     #[test]
@@ -560,7 +559,7 @@ mod tests {
             assert!(!confirmed_hold(&s, Some(true)));
         }
         s.pending_sleep_disabled = None;
-        for phase in ["released", "battery-low", "thermal", "unknown-power"] {
+        for phase in ["released", "battery-low", "thermal"] {
             s.phase = phase.into();
             assert!(!confirmed_hold(&s, Some(true)));
         }
@@ -585,9 +584,7 @@ mod tests {
         assert!(can_replace_service(Power::Ac, Some(false), None, None));
         assert!(!can_replace_service(Power::Ac, yes, yes, None));
         assert!(!can_replace_service(Power::Ac, None, yes, Some(&s)));
-        for p in [Power::Battery, Power::Unknown] {
-            assert!(!can_replace_service(p, yes, yes, Some(&s)));
-        }
+        assert!(!can_replace_service(Power::Battery, yes, yes, Some(&s)));
         for actual in [None, Some(false)] {
             assert!(!can_replace_service(Power::Ac, yes, actual, Some(&s)));
         }
@@ -639,8 +636,6 @@ mod tests {
         assert!(!new_daemon(&s, Some(54), 101, Some("new")));
         s.sleep_disabled = Some(true);
         assert!(new_daemon(&s, Some(54), 101, Some("new")));
-        s.phase = "unknown-power".into();
-        assert!(!new_daemon(&s, Some(54), 101, Some("new")));
         s.phase = "thermal".into();
         assert!(new_daemon(&s, Some(54), 101, Some("new")));
         s.sleep_disabled = Some(false);

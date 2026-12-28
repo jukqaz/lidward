@@ -30,7 +30,7 @@ import SwiftUI
     private struct Panels: View {
         static let shown = [
             "off", "unlimited", "timer-off", "power", "open-only", "power-off", "power-cut", "unlimited-battery",
-            "heat", "install", "heat-level", "heat-macos", "refused", "old", "old-battery",
+            "heat", "install", "heat-level", "switched-off", "refused", "old", "old-paused",
         ]
         var body: some View {
             Grid(horizontalSpacing: 32, verticalSpacing: 32) {

@@ -30,7 +30,7 @@ enum VerifyUpdate {
         let release: AppUpdate.Release
         let previous: String
         if args[1] == "check" {
-            guard let latest, latest.tagName == "v" + version else { throw AppUpdate.Failure.format }
+            guard latest.tagName == "v" + version else { throw AppUpdate.Failure.format }
             release = latest
             previous = "0.0.0"
             guard try !release.available(after: version) else { throw AppUpdate.Failure.format }
@@ -41,7 +41,7 @@ enum VerifyUpdate {
                 return AppUpdate.Release.Asset(name: name, size: info.fileSize ?? 0)
             }
             release = .init(tagName: "v" + version, draft: false, prerelease: false, assets: assets)
-            previous = latest?.version ?? "0.0.0"
+            previous = latest.version
         }
         _ = try AppUpdate.unpack(in: directory, release: release, current: previous, key: key)
         print("Verified \(release.tagName) with the Lidward updater.")

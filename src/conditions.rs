@@ -164,7 +164,6 @@ pub struct Reasons {
 impl Reasons {
     pub fn on(self, power: Power) -> Option<Reason> {
         match power {
-            Power::Unknown => None,
             _ if self.timer => Some(Reason::Timer),
             _ if self.unlimited => Some(Reason::On),
             _ => (power == Power::Ac && self.on_power).then_some(Reason::Ac),
@@ -173,10 +172,6 @@ impl Reasons {
 
     pub fn used(self) -> bool {
         self.on_power || self.unlimited || self.until.is_some() || self.off_at.is_some()
-    }
-
-    pub fn by_hand(self) -> bool {
-        self.timer || self.unlimited
     }
 }
 
@@ -188,7 +183,7 @@ mod tests {
     #[test]
     fn a_new_install_does_nothing_until_asked() {
         let c = Conditions::default();
-        for power in [Power::Ac, Power::Battery, Power::Unknown] {
+        for power in [Power::Ac, Power::Battery] {
             assert_eq!(c.reasons(0).on(power), None);
         }
         assert!(!c.lock_on_open && c.awake_closed && c.heat_stop == 50);
@@ -263,8 +258,6 @@ mod tests {
             }
             assert_eq!(on(1_000, Power::Ac), ac);
             assert_eq!(on(1_000, Power::Battery), battery);
-            assert_eq!(on(999, Power::Unknown), None);
-            assert_eq!(on(1_000, Power::Unknown), None);
         }
     }
 
@@ -278,11 +271,7 @@ mod tests {
             c.too_hot(heat, power, stopped) == Some(true)
         };
         let c = Conditions::default();
-        for (power, limit, pressure) in [
-            (Power::Ac, 50, 3),
-            (Power::Unknown, 50, 3),
-            (Power::Battery, 45, 2),
-        ] {
+        for (power, limit, pressure) in [(Power::Ac, 50, 3), (Power::Battery, 45, 2)] {
             assert!(!at(&c, power, Some(limit - 1), 0, false));
             assert!(at(&c, power, Some(limit), 0, false));
             assert!(at(&c, power, Some(limit - 3), 0, true));
@@ -316,7 +305,7 @@ mod tests {
             };
             let text = serde_json::to_string(&c).unwrap();
             prop_assert_eq!(Conditions::parse(&text).unwrap(), c);
-            for power in [Power::Ac, Power::Battery, Power::Unknown] {
+            for power in [Power::Ac, Power::Battery] {
                 let heat = Heat { pressure: Some(OVERHEATED), celsius: None };
                 prop_assert_eq!(c.too_hot(heat, power, false), Some(true));
             }

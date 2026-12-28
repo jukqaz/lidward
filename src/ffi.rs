@@ -159,6 +159,16 @@ pub fn assertion_release(id: u32) -> c_int {
 }
 
 pub fn sysctl_string(name: &str) -> Option<String> {
+    let value = sysctl(name)?;
+    let text = value.split(|b| *b == 0).next()?;
+    Some(String::from_utf8_lossy(text).into_owned())
+}
+
+pub fn sysctl_is_set(name: &str) -> bool {
+    sysctl(name).is_some_and(|value| value.iter().any(|b| *b != 0))
+}
+
+fn sysctl(name: &str) -> Option<Vec<u8>> {
     let name = CString::new(name).ok()?;
     let mut buf = [0u8; 256];
     let mut len = buf.len();
@@ -175,8 +185,7 @@ pub fn sysctl_string(name: &str) -> Option<String> {
     if rc != 0 {
         return None;
     }
-    let text = buf.get(..len)?.split(|b| *b == 0).next()?;
-    Some(String::from_utf8_lossy(text).into_owned())
+    buf.get(..len).map(<[u8]>::to_vec)
 }
 
 pub fn process_path(pid: libc::pid_t) -> Option<String> {

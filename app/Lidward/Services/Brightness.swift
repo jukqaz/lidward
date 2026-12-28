@@ -34,12 +34,12 @@ final class Brightness: BrightnessPanel {
         var n: UInt32 = 0
         // It writes at most `limit` IDs into the buffer.
         if unsafe CGGetOnlineDisplayList(limit, &ids, &n) == .success,
-            let d = ids.prefix(Int(n)).first(where: { CGDisplayIsBuiltin($0) != 0 })
+            let d = ids.prefix(Int(n)).first(where: { CGDisplayIsBuiltin($0) == 1 })
         {
             lastBuiltin = d
             return d
         }
-        guard let lastBuiltin, CGDisplayIsBuiltin(lastBuiltin) != 0 else { return nil }
+        guard let lastBuiltin, CGDisplayIsBuiltin(lastBuiltin) == 1 else { return nil }
         return lastBuiltin
     }
 

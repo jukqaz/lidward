@@ -155,7 +155,7 @@ struct PanelView: View {
 
     private var off: some View {
         HStack {
-            Text(DaemonStatus.on).font(.system(size: 13))
+            Text(state.status.pause?.title ?? DaemonStatus.on).font(.system(size: 13))
             Spacer(minLength: 0)
             Button {
                 model.perform(.off)

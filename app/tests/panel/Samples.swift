@@ -178,9 +178,16 @@ enum Samples {
                 ($0.busy, $0.installing) = (true, true)
             },
             Item("silent", .alert, "다시 설치 필요", password) { $0.status.fresh = false },
+            Item("switched-off", .alert, "서비스 꺼짐", "시스템 설정에서 lidward를 모두 켜세요") {
+                ($0.status.fresh, $0.status.switchedOff) = (false, true)
+            },
             Item("old", .alertOn, "업데이트 필요", password) { $0.status.version = "0.10.1" },
             Item("old-battery", .alertOn, "업데이트 필요", "전원을 연결하세요") {
                 onBattery(&$0)
+                $0.status.version = "0.10.1"
+            },
+            Item("old-paused", .alert, "업데이트 필요", "전원을 연결하세요") {
+                paused("battery-low", &$0)
                 $0.status.version = "0.10.1"
             },
             Item("old-off", .alert, "업데이트 필요", password) {
@@ -190,12 +197,6 @@ enum Samples {
             Item("old-installing", .alertOn, "업데이트 필요", "설치 중") {
                 $0.status.version = "0.10.1"
                 ($0.busy, $0.installing) = (true, true)
-            },
-            Item("version", .alertOn, "상태를 알 수 없음", wait) { $0.status.version = nil },
-            Item("owner", .alertOn, "상태를 알 수 없음", wait) { $0.status.owned = nil },
-            Item("no-supply", .alertOn, "상태를 알 수 없음", wait) {
-                $0.status.power = "unknown"
-                $0.status.battery = nil
             },
             Item("unread", .alert, "상태를 알 수 없음", wait) { $0.status.sleepDisabled = nil },
             Item("starting", .alert, "켜는 중", wait) {

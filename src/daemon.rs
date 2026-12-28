@@ -98,7 +98,7 @@ struct Daemon {
     saw_clear: bool,
 
     mem: Memory,
-    last_phase: Phase,
+    last_phase: Option<Phase>,
     last_facts: Option<Facts>,
     supply: PowerProbe,
     discharge: Drain,
@@ -193,7 +193,7 @@ impl Daemon {
             owner: None,
             saw_clear: files::reported_clear(),
             mem: Memory::default(),
-            last_phase: Phase::UnknownPower,
+            last_phase: None,
             last_facts: None,
             supply: PowerProbe::default(),
             discharge: Drain::default(),
@@ -267,10 +267,8 @@ impl Daemon {
         self.announce(&step.events, &wanted, &ctx);
         let writes = step.writes_flag();
         self.act(now, &mut step, pending, seen.flag, &ctx);
-        if let Some(want) = step.display_hold {
-            self.hold_display(now, want, seen.slept, &ctx);
-        }
-        self.last_phase = step.phase;
+        self.hold_display(now, step.display_hold, seen.slept, &ctx);
+        self.last_phase = Some(step.phase);
         self.report(now, wanted, &inputs, &seen, &step);
         self.snapshot(now, &inputs, &seen, &ctx);
         let let_go = self.owner.is_some() && !self.mem.holding && !self.mem.owned;
@@ -441,7 +439,6 @@ impl Daemon {
                     now.ms,
                     now.up,
                 );
-                self.celsius = self.runstate.protection.celsius.map(|c| (c, now.up));
                 self.record_dirty = true;
             }
             _ if self.throttle.check("runstate", now.ms).is_some() => {
@@ -530,7 +527,6 @@ impl Daemon {
             let mem = &self.mem;
             let next = Protection {
                 hot: inputs.hot,
-                celsius: self.celsius.map(|(c, _)| c),
                 low: mem.battery_stop(inputs),
                 heat_ms: self.heat.elapsed(now.up),
                 drain_ms: if inputs
@@ -568,7 +564,8 @@ impl Daemon {
         let loaded = self.owner.is_some();
         let mut owner = self.owner.take().unwrap_or_default();
         owner.owned = self.mem.owned;
-        owner.releasing = self.mem.releases_on_stop(inputs, self.last_phase);
+        let restarts = files::restarting() || macos::shutting_down();
+        owner.releasing = self.mem.releases_on_stop(inputs, self.last_phase, restarts);
         if self.dry.is_none() && loaded {
             if owner.releasing {
                 if let Err(e) = finish_release(&mut owner, self.mem.pending == Some(true)) {
@@ -590,7 +587,8 @@ impl Daemon {
             event = "stop",
             owned = owner.owned,
             power = inputs.power.label(),
-            phase = self.last_phase.label(),
+            phase = self.last_phase.map_or("-", Phase::label),
+            restarts,
             "stopping; SleepDisabled {}",
             if owner.owned {
                 "left as it is"
@@ -639,12 +637,8 @@ impl Daemon {
             if dry_run {
                 return inputs.still_allows_sleep(seen.power, seen.lid, seen.clamshell, seen.flag);
             }
-            let mut power = macos::power_source(true);
-            if power == Power::Unknown {
-                power = confirm_power(power, macos::battery());
-            }
             inputs.still_allows_sleep(
-                power,
+                confirm_power(macos::power_source(true), macos::battery()),
                 macos::lid_closed(),
                 macos::clamshell_causes_sleep(),
                 macos::sleep_disabled(),
@@ -890,7 +884,7 @@ impl Daemon {
                 until: wanted.until.filter(|_| inputs.reasons.timer),
                 ..wanted
             },
-            display_requested: step.display_hold,
+            display_requested: Some(step.display_hold),
             display_held: self.display_held(),
             thermal_pressure: seen.thermal,
             readings: self.readings,

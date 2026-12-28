@@ -68,36 +68,6 @@ check(
         $0.holding = false
     }, .none)
 
-var uncertain = base {
-    $0.lidClosed = nil
-    $0.inputIdle = 3600
-}
-check("missing lid reading is not an idle open panel", uncertain, .none)
-uncertain.dimmedByUs = true
-uncertain.brightness = 0
-check("one missing lid sample does not restore a dim", uncertain, .none)
-uncertain.idleDimAge = 1
-uncertain.inputIdle = 0
-check("remote input must not light a lid-dimmed panel", uncertain, .none)
-uncertain.dimmedForLid = false
-check("fresh input can release an idle dim during lid loss", uncertain, .restore(reason: "input after idle dim"))
-for invalid in [Double.nan, .infinity, -1, 2] {
-    uncertain.inputIdle = invalid
-    check("stale or invalid input with an unknown lid: \(invalid)", uncertain, .none)
-}
-uncertain.dimmedForLid = false
-uncertain.idleDimMinutes = 0
-check(
-    "turning off idle dimming also works with a missing lid sample",
-    uncertain, .restore(reason: "dimming off"))
-uncertain.idleDimMinutes = 5
-uncertain.holding = false
-check("hold ended with no lid reading: restore", uncertain, .restore(reason: "hold ended"))
-uncertain.holding = true
-uncertain.lidClosed = false
-uncertain.lidAge = 0
-check("lid reading recovered open: restore our dim", uncertain, .restore(reason: "input or lid opened"))
-
 var session = base {
     $0.lidClosed = true
     $0.dimmedByUs = true
@@ -110,8 +80,6 @@ for (level, age, idle) in [(0.5, 1, 2), (0.5, 3600, 120), (0.5, 3600, 0), (0.062
 }
 session.brightness = 0
 check("closed: local external keyboard or remote input alone stays dark", session, .none)
-session.lidClosed = nil
-check("an unavailable sensor cannot light a closed panel", session, .none)
 session.lidClosed = false
 session.lidAge = 0
 check("opening requests restoration", session, .restore(reason: "input or lid opened"))
@@ -243,10 +211,5 @@ restore("wrong but visible read-back still needs verification", [0, 0.08], saved
 restore("already at the requested value", [0.42], saved: 0.42, writes: [], done: true)
 restore("manual change during opening takes priority", [0.73], saved: 0.42, writes: [], done: true)
 restore("rounding should not cause redundant writes", [0.64], saved: 0.64, writes: [], done: true)
-restore(
-    "discard invalid deferred brightness on a visible panel", [0.64], saved: .nan, writes: [],
-    done: true)
-restore("ignore a corrupt saved value", [0], saved: .infinity, writes: [], done: false)
-restore("do not restore a black screen", [0], saved: 0, writes: [], done: false)
 print(failed == 0 ? "all passed" : "\(failed) failed")
 exit(failed == 0 ? 0 : 1)

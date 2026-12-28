@@ -10,14 +10,15 @@ final class StatusMonitor {
 
     @discardableResult func reload() -> Bool {
         lastLoad = .now
-        let current = DaemonStatus.load()
+        var current = DaemonStatus.load()
+        current.switchedOff = current.installed && !current.fresh && !replacing && LidwardCLI.switchedOff
         guard current != status else { return false }
         if current.running != status.running {
             let silent = status.running
             AppLog.note(
                 "service", silent ? "the service is silent" : "the service reports",
                 silent && !replacing ? .warn : .info,
-                ["version": current.version ?? "-"])
+                ["version": current.version ?? "-", "switched_off": current.switchedOff])
         }
         status = current
         return true

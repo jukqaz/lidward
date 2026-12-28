@@ -1,7 +1,7 @@
 import Foundation
 
 struct Notice: Equatable {
-    enum Kind: String, CaseIterable { case paused, ending, heat }
+    enum Kind: String, CaseIterable { case paused, ending, limit, heat }
 
     let kind: Kind
     let title: String
@@ -12,6 +12,7 @@ struct Notices {
     private var last: DaemonStatus?
     private var warned: (until: Date, before: Int)?
     private var warm = false
+    private var limited = false
 
     mutating func next(_ s: DaemonStatus, _ options: Options, now: Date = Date()) -> [Notice] {
         guard s.running else { return [] }
@@ -21,6 +22,8 @@ struct Notices {
         let soon = s.pause == nil && s.next(options.ending) != nil && left.map { $0 <= alerts.ending } ?? false
         defer { if soon, let until = s.choice.until { warned = (until, alerts.ending) } }
         let warmer = isWarmer(s, alerts.heat)
+        let closing = s.closedMinutesLeft.flatMap { $0 <= alerts.ending && $0 < left ?? .max ? $0 : nil }
+        defer { limited = closing != nil }
         guard let last else { return [] }
         var list: [Notice] = []
         if alerts.paused, let pause = s.pause, last.pause == nil {
@@ -44,6 +47,14 @@ struct Notices {
                 Notice(
                     kind: .ending, title: title,
                     body: tr("더 쓰려면 켜 둘 시간을 다시 고르세요.", "To keep it on, choose a time again.")))
+        }
+        if let closing, !limited {
+            list.append(
+                Notice(
+                    kind: .limit, title: tr("\(closing)분 뒤 중지됩니다", "Pauses in \(closing) min"),
+                    body: tr(
+                        "덮개를 닫고 배터리로 쓴 지 \(s.choice.closedHours)시간이 됩니다. 전원을 연결하면 계속 켜집니다.",
+                        "That makes \(s.choice.closedHours) hr closed on battery. Connect power to keep it on.")))
         }
         return list
     }
@@ -74,7 +85,7 @@ struct TimeUp {
             self.until = nil
             return false
         }
-        guard now >= until, !s.holding, s.sleepDisabled == false else {
+        guard now >= until, s.sleepDisabled == false else {
             if now < until.addingTimeInterval(-10) { self.until = nil }
             return false
         }

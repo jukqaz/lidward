@@ -138,7 +138,6 @@ pub fn discharging(
     let below = bat.percent.is_some_and(|p| p < floor);
     let sample = match bat.amperage_ma {
         Some(a) if a < 0 && (low || below) => Some(true),
-        _ if power == Power::Unknown => None,
         _ if bat.charging == Some(true) => Some(false),
         Some(a) => Some(a <= DISCHARGE_MA),
         None => bat.percent.and_then(|p| {
@@ -192,7 +191,6 @@ impl Protection {
             a == b || (!stopping && a != 0 && b != 0 && a.abs_diff(b) < CLOSED_CHECKPOINT_MS)
         };
         if self.hot == next.hot
-            && (!next.hot || self.celsius == next.celsius)
             && self.low == next.low
             && self.closed_awake == next.closed_awake
             && self.power_muted == next.power_muted
@@ -253,7 +251,7 @@ impl PowerProbe {
 }
 
 pub fn confirm_power(source: Power, bat: macos::BatteryInfo) -> Power {
-    if source == Power::Unknown
+    if source == Power::Ac
         && bat.external == Some(false)
         && bat.charging != Some(true)
         && bat.amperage_ma.is_some_and(|a| a < 0)
@@ -395,7 +393,7 @@ mod tests {
 
     #[test]
     fn negative_current_and_falling_capacity_protect_only_after_sustained_drain() {
-        for power in [Power::Unknown, Power::Ac] {
+        for power in [Power::Ac] {
             let mut drain = Drain::default();
             for sec in 0..=90 {
                 let bat = macos::BatteryInfo {
@@ -585,7 +583,7 @@ mod tests {
             };
             let s = tick(t * 1_000, power, bat, false);
             assert_eq!(s.phase, Phase::BatteryLow);
-            assert_eq!(s.display_hold, Some(false));
+            assert!(!s.display_hold);
             assert!(s.actions.is_empty());
         }
         for (sec, current, slept) in [
@@ -658,17 +656,33 @@ mod tests {
     }
 
     #[test]
-    fn unknown_source_needs_corroborated_battery_drain() {
-        let mut b = macos::BatteryInfo {
+    fn a_failed_power_reading_that_looks_like_ac_is_corrected_by_the_battery() {
+        let unplugged = macos::BatteryInfo {
             external: Some(false),
+            amperage_ma: Some(-250),
             ..Default::default()
         };
-        assert_eq!(confirm_power(Power::Unknown, b), Power::Unknown);
-        b.amperage_ma = Some(-250);
-        assert_eq!(confirm_power(Power::Ac, b), Power::Ac);
-        assert_eq!(confirm_power(Power::Unknown, b), Power::Battery);
-        b.external = None;
-        assert_eq!(confirm_power(Power::Unknown, b), Power::Unknown);
+        assert_eq!(confirm_power(Power::Ac, unplugged), Power::Battery);
+        for b in [
+            macos::BatteryInfo {
+                external: Some(true),
+                ..unplugged
+            },
+            macos::BatteryInfo {
+                external: None,
+                ..unplugged
+            },
+            macos::BatteryInfo {
+                amperage_ma: Some(0),
+                ..unplugged
+            },
+            macos::BatteryInfo {
+                charging: Some(true),
+                ..unplugged
+            },
+        ] {
+            assert_eq!(confirm_power(Power::Ac, b), Power::Ac);
+        }
     }
 
     #[test]
@@ -679,7 +693,6 @@ mod tests {
             (Power::Battery, true, 1, false),
             (Power::Battery, true, 2, true),
             (Power::Battery, false, 4, false),
-            (Power::Unknown, true, 2, false),
         ] {
             let mut t = Hot::default();
             let mut hot = false;
@@ -740,7 +753,10 @@ mod tests {
         saved.restore(&mut mem, &mut heat, &mut drain, i.now_ms, 0);
         for power in [Power::Ac, Power::Battery] {
             i.power = power;
-            assert!(!mem.releases_on_stop(&i, Phase::Holding), "{power:?}");
+            assert!(
+                !mem.releases_on_stop(&i, Some(Phase::Holding), true),
+                "{power:?}"
+            );
         }
         i.now_ms += 1_000;
         assert_eq!(state::step(&mut mem, &i).phase, Phase::Holding);
@@ -803,20 +819,5 @@ mod tests {
         saved.restore(&mut mem, &mut heat, &mut drain, 0, 0);
         assert!(mem.closed_awake && mem.power_muted);
         assert!(saved.checkpoint(Protection::default(), false));
-    }
-
-    #[test]
-    fn a_stop_remembers_the_latest_temperature() {
-        let at = |hot, celsius| Protection {
-            hot,
-            celsius: Some(celsius),
-            ..Protection::default()
-        };
-        let mut saved = Protection::default();
-        assert!(saved.checkpoint(at(true, 40), false));
-        assert!(!saved.checkpoint(at(true, 40), false));
-        assert!(saved.checkpoint(at(true, 52), false));
-        assert!(saved.checkpoint(at(false, 40), false));
-        assert!(!saved.checkpoint(at(false, 41), false));
     }
 }

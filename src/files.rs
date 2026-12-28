@@ -67,6 +67,9 @@ pub fn status_path() -> PathBuf {
 pub fn lock_path() -> PathBuf {
     run_dir().join("daemon.lock")
 }
+pub fn restart_lock_path() -> PathBuf {
+    run_dir().join("restart.lock")
+}
 pub fn control_lock() -> io::Result<File> {
     let dir = File::open(control_dir())?;
     for _ in 0..LOCK_WAIT_MS / 25 {
@@ -78,18 +81,35 @@ pub fn control_lock() -> io::Result<File> {
     }
     Err(io::Error::from(io::ErrorKind::TimedOut))
 }
-pub fn daemon_lock() -> io::Result<File> {
-    fs::create_dir_all(run_dir())?;
+fn lock_file(path: &Path) -> io::Result<File> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
     let file = OpenOptions::new()
         .write(true)
         .create(true)
         .truncate(false)
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW)
-        .open(lock_path())?;
+        .open(path)?;
     let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
+    Ok(file)
+}
+pub fn daemon_lock() -> io::Result<File> {
+    let file = lock_file(&lock_path())?;
     file.try_lock()?;
     Ok(file)
+}
+pub fn restart_lock() -> io::Result<File> {
+    let file = lock_file(&restart_lock_path())?;
+    file.lock_shared()?;
+    Ok(file)
+}
+pub fn restarting() -> bool {
+    is_held(&restart_lock_path())
+}
+fn is_held(lock: &Path) -> bool {
+    open_regular(lock).is_ok_and(|file| matches!(file.try_lock(), Err(TryLockError::WouldBlock)))
 }
 pub fn log_dir() -> PathBuf {
     under("var/log/lidward")
@@ -315,7 +335,6 @@ pub fn save_owner(owner: &Owner) -> io::Result<()> {
 #[serde(default)]
 pub struct Protection {
     pub hot: bool,
-    pub celsius: Option<i64>,
     pub low: bool,
     pub heat_ms: u64,
     pub drain_ms: u64,
@@ -442,6 +461,20 @@ pub fn fresh_status() -> Option<Status> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_restart_lock_ends_with_whoever_held_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("run/restart.lock");
+        assert!(!is_held(&path));
+        let holders: Vec<File> = (0..2)
+            .map(|_| lock_file(&path).unwrap())
+            .inspect(|file| file.lock_shared().unwrap())
+            .collect();
+        assert!(is_held(&path));
+        drop(holders);
+        assert!(!is_held(&path));
+    }
 
     #[test]
     fn only_a_confirmed_same_boot_resumes_protection() {
