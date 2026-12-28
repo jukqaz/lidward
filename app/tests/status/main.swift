@@ -822,6 +822,24 @@ check(
     place.count == 2 && place[0] == here.path && UInt64(place[1]) != nil
         && LidwardCLI.place(there.path) == "\(there.path)\n\(place[1])")
 check("a running app that moved leaves its number in place", LidwardCLI.place(here.path) == nil)
+
+let noted = folder.appending(path: "lidward.jsonl")
+try? Data("one".utf8).write(to: noted)
+var (loads, readable) = (0, true)
+let recentLog = RecentLog(files: [noted, folder.appending(path: "missing")]) {
+    loads += 1
+    return LidwardCLI.Result(ok: readable, output: "")
+}
+let opened = ContinuousClock.now
+for passed in [0, 10, 50] { _ = recentLog.read(now: opened + .seconds(passed)) }
+check("an unchanged log is read once a minute", loads == 1)
+_ = recentLog.read(now: opened + .seconds(60))
+check("the times keep moving in an unchanged log", loads == 2)
+try? FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: 5)], ofItemAtPath: noted.path)
+readable = false
+_ = recentLog.read(now: opened + .seconds(61))
+check("a changed log is read at once", loads == 3)
+check("a failed read is tried again", !recentLog.read(now: opened + .seconds(62)).complete && loads == 4)
 try? FileManager.default.removeItem(at: folder)
 
 let garbled = LidwardCLI.exec("/usr/bin/printf", ["\\377"])
