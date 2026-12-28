@@ -1,8 +1,6 @@
 import Foundation
 
 enum BrightnessPolicy {
-    static let lidRelight: TimeInterval = 10
-    static let userInput: TimeInterval = 30
     static let lit: Float = 0.02
 
     static func matches(_ a: Float, _ b: Float) -> Bool {
@@ -22,8 +20,8 @@ enum BrightnessPolicy {
     }
 
     static func finishRestore(
-        read: () -> Float?, saved: Float, idle: Bool = false, idleLevel: Float? = nil, beforeAdjustment: Float? = nil,
-        retrying: Float? = nil, interrupted: ClosedRange<Float>? = nil,
+        read: () -> Float?, saved: Float, idle: Bool = false, idleLevel: Float? = nil, retrying: Float? = nil,
+        interrupted: ClosedRange<Float>? = nil,
         willWrite: (Float) -> Void = { _ in }, write: (Float) -> Bool
     ) -> Restoration {
         guard let current = read(), (0...1).contains(current) else { return .retry(retrying) }
@@ -33,9 +31,8 @@ enum BrightnessPolicy {
             if idle {
                 guard current < saved else { return .done }
             } else {
-                let oldLevel = beforeAdjustment.map { matches(current, $0) } ?? false
                 let ours = [retrying, idleLevel].contains { $0.map { matches(current, $0) } ?? false }
-                guard oldLevel || ours || interrupted?.contains(current) == true else { return .done }
+                guard ours || interrupted?.contains(current) == true else { return .done }
             }
         }
         willWrite(current)
@@ -44,31 +41,25 @@ enum BrightnessPolicy {
         return after > lit && matches(after, saved) ? .done : .retry(after)
     }
 
-    enum ClosedPanel {
-        case settling, dark, adjustedWithInput
-    }
-
     struct Inputs {
         var holding: Bool
         var displayHeld: Bool
         var lidClosed: Bool?
         var idleDimMinutes: Int
         var idleFloor: Float = 0
-        var idleLevel: Float?
         var lidAge: TimeInterval
         var inputIdle: TimeInterval
         var dimmedByUs: Bool
         var dimmedForLid = true
         var idleDimAge: TimeInterval?
         var retryIdleRestore = false
-        var closedPanel: ClosedPanel = .settling
         var brightness: Float?
     }
 
     enum Action: Equatable {
         case none
         case dim(reason: String)
-        case redim(restore: Float?)
+        case redim
         case restore(reason: String)
     }
 
@@ -77,10 +68,6 @@ enum BrightnessPolicy {
     }
 
     static func wantsLid(_ i: Inputs) -> Bool { i.lidClosed == true }
-
-    static func inputAfterClose(_ i: Inputs) -> Bool {
-        i.inputIdle >= 0 && i.inputIdle < min(i.lidAge, userInput)
-    }
 
     static func wants(_ i: Inputs) -> Bool {
         let idle = min(i.lidAge, i.inputIdle)
@@ -111,12 +98,6 @@ enum BrightnessPolicy {
             if wantsLid(i) { return v > lit ? .dim(reason: "lid closed") : .none }
             return v > idleLimit(i) ? .dim(reason: "idle") : .none
         }
-        guard wantsLid(i) else { return v > idleLimit(i) ? .redim(restore: nil) : .none }
-        guard v > lit else { return v > 0 ? .redim(restore: nil) : .none }
-        if let level = i.idleLevel, matches(v, level) { return .redim(restore: nil) }
-        let settled =
-            i.closedPanel == .dark
-            || (i.closedPanel == .settling && i.lidAge >= lidRelight && i.inputIdle >= 0 && i.inputIdle < userInput)
-        return .redim(restore: inputAfterClose(i) || settled ? v : nil)
+        return v > (wantsLid(i) ? 0 : idleLimit(i)) ? .redim : .none
     }
 }

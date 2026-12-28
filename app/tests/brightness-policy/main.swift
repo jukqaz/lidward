@@ -98,63 +98,23 @@ uncertain.lidClosed = false
 uncertain.lidAge = 0
 check("lid reading recovered open: restore our dim", uncertain, .restore(reason: "input or lid opened"))
 
-let owned = base {
+var session = base {
     $0.lidClosed = true
     $0.dimmedByUs = true
-    $0.brightness = 0
 }
-check(
-    "relit right after the lid change: dim again",
-    base {
-        $0.lidClosed = true
-        $0.dimmedByUs = true
-        $0.lidAge = 1
-        $0.inputIdle = 2
-    }, .redim(restore: nil))
-check(
-    "relit with nobody at the keys (auto-brightness): dim again",
-    base {
-        $0.lidClosed = true
-        $0.dimmedByUs = true
-        $0.inputIdle = 120
-    }, .redim(restore: nil))
-check(
-    "a closed-lid adjustment updates the restore value without releasing the dim",
-    base {
-        $0.lidClosed = true
-        $0.dimmedByUs = true
-        $0.inputIdle = 2
-    }, .redim(restore: 0.5))
-
-var session = owned
-session.inputIdle = 0
+for (level, age, idle) in [(0.5, 1, 2), (0.5, 3600, 120), (0.5, 3600, 0), (0.0625, 17, 142), (0.015, 3600, 0)]
+    as [(Float, Double, Double)]
+{
+    (session.brightness, session.lidAge, session.inputIdle) = (level, age, idle)
+    check("closed: \(level) after \(age) s, input \(idle) s ago: dark again", session, .redim)
+}
+session.brightness = 0
 check("closed: local external keyboard or remote input alone stays dark", session, .none)
-session.brightness = 0.16
-session.lidAge = 9
-check("closed: input after dimming counts even in the first ten seconds", session, .redim(restore: 0.16))
-session.lidAge = 10
-session.inputIdle = 29.99
-check("closed: remember remote adjustment and return to zero", session, .redim(restore: 0.16))
-session.brightness = 0.42
-check("closed: replace the earlier adjustment", session, .redim(restore: 0.42))
-session.brightness = 0
-check("closed: the next dark reading never replaces the saved brightness", session, .none)
-session.brightness = 0.71
-session.inputIdle = 30
-session.closedPanel = .adjustedWithInput
-check("closed: passive relight preserves the requested value", session, .redim(restore: nil))
-session.closedPanel = .dark
-check(
-    "closed: after a confirmed zero, allow an adjustment from a client with no session input", session,
-    .redim(restore: 0.71))
-session.brightness = 0.015
-check("closed: a small positive level returns to zero but is unsafe to restore", session, .redim(restore: nil))
-session.brightness = 0
 session.lidClosed = nil
-check("an unavailable sensor cannot release a deferred adjustment", session, .none)
+check("an unavailable sensor cannot light a closed panel", session, .none)
 session.lidClosed = false
 session.lidAge = 0
-check("opening after remote adjustments requests restoration", session, .restore(reason: "input or lid opened"))
+check("opening requests restoration", session, .restore(reason: "input or lid opened"))
 
 check(
     "lid opens after a long closed spell: restore at once",
@@ -224,7 +184,7 @@ check(
         $0.dimmedByUs = true
         $0.inputIdle = 600
         $0.brightness = 0.3
-    }, .redim(restore: nil))
+    }, .redim)
 check(
     "lid closes while idle-dimmed: stay dark",
     base {
@@ -254,13 +214,13 @@ check(
     }, .none)
 
 func restore(
-    _ name: String, _ samples: [Float?], saved: Float = 0.6, previous: Float? = nil, succeeds: Bool = true,
+    _ name: String, _ samples: [Float?], saved: Float = 0.6, succeeds: Bool = true,
     writes expected: [Float], done: Bool
 ) {
     var values = samples.makeIterator()
     var writes: [Float] = []
     let result = P.finishRestore(
-        read: { values.next() ?? nil }, saved: saved, beforeAdjustment: previous,
+        read: { values.next() ?? nil }, saved: saved,
         write: {
             writes.append($0)
             return succeeds
@@ -279,19 +239,12 @@ restore("acknowledged but still dark", [0, 0], writes: [0.6], done: false)
 restore("disconnected during restore", [0, nil], writes: [0.6], done: false)
 restore("confirmed, even with brightness rounding", [0, 0.59], writes: [0.6], done: true)
 restore("leave the user's brightness alone", [0.4], writes: [], done: true)
-restore("open after two closed-lid adjustments", [0, 0.42], saved: 0.42, previous: 0.64, writes: [0.42], done: true)
-restore(
-    "system relit at a rounded version of the old level", [0.6399, 0.42], saved: 0.42, previous: 0.64, writes: [0.42],
-    done: true)
 restore("wrong but visible read-back still needs verification", [0, 0.08], saved: 0.42, writes: [0.42], done: false)
+restore("already at the requested value", [0.42], saved: 0.42, writes: [], done: true)
+restore("manual change during opening takes priority", [0.73], saved: 0.42, writes: [], done: true)
+restore("rounding should not cause redundant writes", [0.64], saved: 0.64, writes: [], done: true)
 restore(
-    "a write acknowledged at the unchanged old level is still pending",
-    [0.64, 0.64], saved: 0.42, previous: 0.64, writes: [0.42], done: false)
-restore("already at the requested value", [0.42], saved: 0.42, previous: 0.64, writes: [], done: true)
-restore("manual change during opening takes priority", [0.73], saved: 0.42, previous: 0.64, writes: [], done: true)
-restore("rounding should not cause redundant writes", [0.64], saved: 0.64, previous: 0.64, writes: [], done: true)
-restore(
-    "discard invalid deferred brightness on a visible panel", [0.64], saved: .nan, previous: 0.64, writes: [],
+    "discard invalid deferred brightness on a visible panel", [0.64], saved: .nan, writes: [],
     done: true)
 restore("ignore a corrupt saved value", [0], saved: .infinity, writes: [], done: false)
 restore("do not restore a black screen", [0], saved: 0, writes: [], done: false)
