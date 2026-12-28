@@ -95,6 +95,10 @@ DARK, BRIGHT = (line(t, "mac", f"the displays turned {way}", **APP) for t, way i
 SLEEP, WOKE = CASES["닫힌 채 끝나면 절전"][0], line(3999, "mac", "the Mac woke up", **APP)
 RESTARTED = [line(20, "start", version="0.10.0", awake_s=25), line(30, "app_start", version="0.10.0", **APP)]
 CUT = CASES["전원이 끊긴 뒤 유예"][0]
+TOLD = [CUT[0], line(5, "linger", "the power is gone: staying awake for 5m 0s more", **dict(ON, power="battery"))]
+INSTALL = CASES["앱 업데이트"][0]
+RETRY = [line(200, "update", "installing 0.10.1", **APP), line(230, "app_start", version="0.10.1", **APP)]
+WIFI = CASES["Wi-Fi 다시 연결"][0]
 
 
 def ended(then):
@@ -129,6 +133,19 @@ for name, lines, expected, *since in [
     ("닫은 동안 화면 유지", [snapshot(2, ON), DARK, *LATER], [False, True], 1),
     ("닫은 동안 화면 유지", [DARK, *LATER], [], 300),
     ("닫은 채 깨어 있음", [line(400, "system_sleep", slept_s=300)], [False], 200),
+    ("덮개에 맞춘 밝기", [*IDLE[:-1], line(5, "changed", "phase holding -> released", **OFF), *LATER], []),
+    ("전원이 끊긴 뒤 유예", [*TOLD, snapshot(200, dict(ON, power="battery"))], []),
+    ("전원이 끊긴 뒤 유예", [*TOLD, snapshot(400, dict(ON, power="battery"))], [False]),
+    ("앱 업데이트", [*INSTALL, line(20, "update", "postponed: Connect power", "WARN", **APP), *LATER], []),
+    ("앱 업데이트", [*INSTALL, line(20, "update", "stopped: file", "ERROR", **APP), *LATER], [False]),
+    ("앱 업데이트", [*INSTALL, line(20, "update", "stopped: file", "ERROR", **APP), *RETRY], [False, True]),
+    ("끝난 뒤 동작", [ended("sleep"), line(19, "mac", "the displays turned off", **APP), *LATER], [False]),
+    ("끝난 뒤 동작", [ended("sleep"), line(19, "mac", "the Mac goes to sleep", **APP)], [True]),
+    ("Wi-Fi 다시 연결", [*WIFI, line(9, "wifi", "turning it off failed: refused", "ERROR", **APP),
+                    line(12, "wifi", "the restart is over", **APP)], [False]),
+    ("닫은 동안 화면 유지", [line(1, "display_hold", held=False), snapshot(2, dict(ON, display_held=True)), DARK, *LATER],
+     [False, True]),
+    ("닫은 동안 화면 유지", [snapshot(2, dict(ON, display_held=False)), DARK, *LATER], [True]),
 ]:
     seen = verdicts(name, lines, *since)
     assert seen == expected, f"{name}: {seen} instead of {expected}"
@@ -137,12 +154,19 @@ assert not Log([line(0, "start", version="0.9.0"), line(1, "holding", **OFF)]).e
 assert [parse_duration(s) for s in ("90", "30m", "12h", "7d", "1h30m")] == [5400, 1800, 43200, 604800, 5400]
 
 
-def report(lines, since, live=False):
+awake = [line(100, "changed", **ON), line(799, "mac", "the Mac woke up", **APP), line(800, "system_sleep", slept_s=600),
+         snapshot(860, ON)]
+note = [note for _, title, found in judge(Log(START + awake)) for _, ok, note in found
+        if title == "닫은 채 깨어 있음" and ok]
+assert note == ["모두 4분"], f"counts the sleep as awake: {note}"
+
+
+def report(lines, since, live=False, code=0):
     since = since if isinstance(since, str) else f"{time.time() - T0 - since:.0f}s"
     with tempfile.TemporaryDirectory() as folder:
         saved, lidward = Path(folder, "saved.log"), Path(folder, "lidward")
         saved.write_text("\n".join(lines))
-        lidward.write_text(f'#!/bin/sh\ncase "$*" in *--since*) exit 1;; esac\ncat "{saved}"\n')
+        lidward.write_text(f'#!/bin/sh\ncase "$*" in *--since*) exit 1;; esac\ncat "{saved}"\nexit {code}\n')
         lidward.chmod(0o755)
         command = [sys.executable, "-B", logreport.__file__, "--since", since, lidward if live else saved]
         return subprocess.run(command, capture_output=True, text=True)
@@ -158,5 +182,13 @@ assert "too early" not in seen.stdout and "모두 20분" in seen.stdout, f"count
 assert f"판정 기간 {at(T0 + 600)[:-2]}" in seen.stdout, "the period is missing"
 for start in 1805, 2000:
     assert "기록이 없습니다" in report(HOUR, start).stderr, "a window without the service has to say so"
+broken = report(HOUR, 600, live=True, code=1)
+assert broken.returncode == 1 and "읽지 못한 기록" in broken.stdout, "a log read only in part has to say so"
+broken = report([*HOUR, "no answer within 30 s"], 600)
+assert broken.returncode == 1 and "읽지 못한 기록" in broken.stdout, "a line it can't read has to say so"
+twice = [line(1801, "update", "stopped: file", "ERROR", **APP), line(1809, "update", "stopped: launch", "ERROR", **APP)]
+seen = report([*HOUR[:-1], *twice, HOUR[-1]], 600).stdout
+assert all(at(T0 + t) in next(row for row in seen.splitlines() if what in row)
+           for t, what in ((1801, "stopped: file"), (1809, "stopped: launch"))), seen
 assert "--since 7x" in report(HOUR, "7x").stderr, "a period it can't read has to say so"
 print(f"{len(CASES)} checks tell a failure from a success")
