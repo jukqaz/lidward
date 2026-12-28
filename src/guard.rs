@@ -3,7 +3,7 @@
 use crate::conditions::Conditions;
 use crate::daemon::{finish_release, yes_no};
 use crate::files::{self, Owner};
-use crate::logging;
+use crate::logging::{self, complain};
 use crate::macos;
 use crate::sense::{confirm_power, DISCHARGE_MA, TICK_MS};
 use crate::state::Power;
@@ -33,7 +33,7 @@ fn due(now: i64, last: i64, interval: i64) -> bool {
 /// dead daemon can never keep a Mac awake in a bag.
 pub fn run() -> i32 {
     if !nix::unistd::geteuid().is_root() {
-        eprintln!("lidward guard runs as root under launchd");
+        complain!("lidward guard runs as root under launchd");
         return 1;
     }
     let reporting = || {

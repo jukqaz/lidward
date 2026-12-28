@@ -221,7 +221,7 @@ fn cached_power(
 
 fn read_power() -> Power {
     match ffi::providing_power_source().as_deref() {
-        Some("AC Power") => Power::Ac,
+        Some("AC Power" | "UPS Power") => Power::Ac,
         Some("Battery Power") => Power::Battery,
         _ => Power::Unknown,
     }
@@ -489,7 +489,7 @@ pub fn lock_screen() -> Result<(), CmdError> {
     }
     run("/usr/bin/pmset", &["displaysleepnow"], CMD_TIMEOUT)?;
     let start = Instant::now();
-    while screen_locked() == Some(false) {
+    while screen_locked() != Some(true) {
         if start.elapsed() >= LOCK_WAIT {
             return Err(CmdError::NotLocked);
         }

@@ -351,6 +351,8 @@ pub fn save_owner(owner: &Owner) -> io::Result<()> {
 #[serde(default)]
 pub struct Protection {
     pub hot: bool,
+    /// The last temperature, to judge by until there is a new one.
+    pub celsius: Option<i64>,
     pub low: bool,
     pub heat_ms: u64,
     pub drain_ms: u64,

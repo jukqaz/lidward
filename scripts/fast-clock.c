@@ -40,7 +40,10 @@ static int event(int q, const struct kevent *in, int n, struct kevent *out, int 
 }
 
 static int look(const char *path, struct stat *s) {
-    while (!strncmp(path, "/gone-server/", 13)) pause();
+    if (!strncmp(path, "/gone-server/", 13)) {
+        write(STDERR_FILENO, "looking\n", 8);
+        for (;;) pause();
+    }
     return lstat(path, s);
 }
 

@@ -15,6 +15,8 @@ five times faster (fast-clock.c).
 
 import json
 import os
+import resource
+import signal
 import subprocess
 import sys
 import tempfile
@@ -32,7 +34,6 @@ if args and os.path.sep in args[0]:
 ONLY = set(args)
 BASE = Path(tempfile.mkdtemp(prefix="lidward-sim-"))
 SPEED = int(os.environ.get("SPEED", "1"))
-FAST = {}
 
 
 class time:
@@ -42,9 +43,8 @@ class time:
     sleep = staticmethod(lambda seconds: real.sleep(seconds / SPEED))
 
 
-if SPEED > 1:
-    FAST = dict(DYLD_INSERT_LIBRARIES=str(BASE / "clock"), SIM_SPEED=str(SPEED), SIM_START=str(time.start))
-    subprocess.run(["cc", "-dynamiclib", HERE / "fast-clock.c", "-o", BASE / "clock"], check=True)
+CLOCK = dict(DYLD_INSERT_LIBRARIES=str(BASE / "clock"), SIM_SPEED=str(SPEED), SIM_START=str(time.start))
+subprocess.run(["cc", "-dynamiclib", HERE / "fast-clock.c", "-o", BASE / "clock"], check=True)
 
 
 class Sim:
@@ -53,7 +53,7 @@ class Sim:
         self.run = self.root / "var/run/lidward"
         self.log = self.root / "var/log/lidward/lidward.jsonl"
         self.control = self.root / "Library/Application Support/lidward/control/conditions.json"
-        self.env = dict(os.environ, LIDWARD_ROOT=str(self.root), **FAST)
+        self.env = dict(os.environ, LIDWARD_ROOT=str(self.root), **CLOCK)
         self.checks = []
         self.t0 = time.monotonic()
         self.proc = None
@@ -204,6 +204,8 @@ def fresh_install(s):
     s.never("nothing on power", lambda: s.has("action") or s.has("display_hold"), 3)
     s.set("power=battery lid=open")
     s.never("nothing on battery", lambda: s.has("action") or s.has("display_hold"), 3)
+    s.set("power=battery lid=closed")
+    s.never("nor when the lid closes", lambda: s.has("action"), 3)
     s.set("power=ac lid=open")
     s.control.parent.mkdir(parents=True)
     s.choose("--on-power", "on")
@@ -361,10 +363,13 @@ def lock_on_open(s):
         m = reopen(power)
         s.wait(f"locks, power {power}", lambda: s.has("action", since=m, **lock), 4)
         s.never("only once", lambda: s.count("action", since=m, **lock) > 1, 3)
-    for end in (s.stop, lambda: (s.proc.kill(), s.proc.wait(5))):
+    def crash():
+        s.proc.kill()
+        s.proc.wait(5)
+
+    for end in (s.stop, crash):
         s.set("power=ac lid=closed")
         s.wait("closed", lambda: s.status()["lid_closed"] is True, 4)
-        time.sleep(1.5)
         end()
         m = s.mark()
         s.start("power=ac lid=open")
@@ -458,6 +463,34 @@ def restart_thermal(s):
     s.start(hot)
     s.never("no new actions while hot", lambda: s.phase() != "thermal" or s.status()["display_held"]
             or s.has("action", since=mark), 3)
+
+
+def restart_hot_battery(s):
+    """A temperature that can't be read right after a restart doesn't end the stop."""
+    s.start("power=ac lid=closed thermal=0 celsius=52")
+    s.wait("protected", lambda: s.phase() == "thermal" and released(s), 77)
+    s.proc.kill()
+    s.proc.wait(5)
+    mark = s.mark()
+    s.start("power=ac lid=closed thermal=0")
+    s.never("still protected", lambda: s.phase() != "thermal" or s.has("action", since=mark), 15)
+    s.set("power=ac lid=closed thermal=0 celsius=40")
+    s.wait("on again once it cooled down", lambda: holding(s, "ac"), 20)
+
+
+def full_disk(s):
+    """Nothing can be written, not even the error, and an older log still waits for its compression."""
+    def full():
+        signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
+
+    s.start("power=ac lid=closed")
+    s.wait("awake on AC", lambda: holding(s, "ac"), 5)
+    s.stop()
+    (s.log.parent / "lidward-20260101T000000Z-0000.jsonl").write_text("{}\n" * 9)
+    with (s.root / "daemon.out").open("a") as out:
+        s.proc = subprocess.Popen([BIN, "daemon", "--dry-run"], env=s.env, stdout=out, stderr=out, preexec_fn=full)
+    s.never("the service goes on", lambda: s.proc.poll() is not None, 10)
 
 
 def restart_drain(s):
@@ -812,6 +845,10 @@ def lower_floor(s):
     s.wait("on again at 47%", lambda: holding(s, "on"), 9)
     s.set("power=battery lid=closed battery=44")
     s.wait("stops below the new floor", lambda: s.phase() == "battery-low", 5)
+    s.set("power=ac lid=closed battery=40")
+    s.wait("no current reading", lambda: s.status()["power"] == "AC", 4)
+    s.choose("--floor", "42")
+    s.never("40% is below that, too", lambda: s.phase() != "battery-low", 9)
 
 
 def app_in_the_trash(s):
@@ -872,6 +909,7 @@ def app_on_a_dead_server(s):
     s.control.with_name("app").write_text("/gone-server/Applications/Lidward.app\n0")
     s.start("power=battery lid=closed battery=80")
     s.wait("holds on battery", lambda: holding(s, "on"), 5)
+    s.wait("looks at the app", lambda: "looking" in (s.root / "daemon.out").read_text(), 20)
     s.never("still answers", lambda: time.time() - s.status()["updated_at"] > 20, 40)
     s.set("power=battery lid=closed battery=4")
     s.wait("stops on a low battery", lambda: s.phase() == "battery-low" and released(s), 8)
@@ -889,7 +927,7 @@ def heat_in_a_bag(s):
 SCENARIOS = [fresh_install, manual_and_off, open_only, heat_choice, heat_below, heat_in_a_bag, heat_after_a_cut, lower_floor, app_in_the_trash, app_moved, app_put_back, app_on_a_dead_server, power_wait, always_on,
              timer_on_battery, timer_on_power, change_conditions, closed_limit, lid_close_unplug, power_cut, flickering_power, lock_on_open, unplug_then_close,
              battery_floor, thermal_ac, thermal_battery,
-             weak_reconnect, thermal_unknown_power, restart_thermal, restart_drain,
+             weak_reconnect, thermal_unknown_power, restart_thermal, restart_hot_battery, full_disk, restart_drain,
              bag_check, bag_after_sleep, conflict, release_retry, foreign_flag, close_during_release,
              restart_during_release, prior_boot_owner, missing_owner, stale_owner, stale_clear_record,
              rejected_commands]
