@@ -1,9 +1,3 @@
-//! The only module that calls macOS C APIs directly. The rest of the crate is
-//! compiled with `unsafe_code` denied and uses the safe functions here.
-//!
-//! These are the calls no maintained crate wraps safely: `IOKit` power and
-//! registry reads, power assertions, notify(3), sysctl and libproc. Each
-//! unsafe block makes one call and states why it is sound.
 #![allow(unsafe_code)]
 
 use core_foundation::array::CFArray;
@@ -45,9 +39,6 @@ extern "C" {
     fn notify_check(token: c_int, check: *mut c_int) -> u32;
 }
 
-// ---------- notify(3) ----------
-
-/// Registers for a Darwin notification. The token lasts as long as the process.
 pub fn notify_register(name: &str) -> Option<c_int> {
     let name = CString::new(name).ok()?;
     let mut token: c_int = 0;
@@ -56,7 +47,6 @@ pub fn notify_register(name: &str) -> Option<c_int> {
     (rc == 0).then_some(token)
 }
 
-/// True when the name was posted since the last check, or when the check fails.
 pub fn notify_changed(token: c_int) -> bool {
     let mut changed: c_int = 1;
     // SAFETY: `changed` is a live c_int for the call to fill. A bad token only returns an error.
@@ -71,9 +61,6 @@ pub fn notify_state(token: c_int) -> Option<u64> {
     (rc == 0).then_some(state)
 }
 
-// ---------- IOKit ----------
-
-/// The type of the source powering the Mac now, such as "AC Power".
 pub fn providing_power_source() -> Option<String> {
     // SAFETY: takes no arguments and returns a new snapshot or null.
     let raw = unsafe { IOPSCopyPowerSourcesInfo() };
@@ -92,11 +79,9 @@ pub fn providing_power_source() -> Option<String> {
     Some(source.to_string())
 }
 
-/// A reference to an `IOKit` service, released on drop.
 pub struct IoService(IoObject);
 
 impl IoService {
-    /// The first registered service of `class`.
     pub fn matching(class: &str) -> Option<Self> {
         let class = CString::new(class).ok()?;
         // SAFETY: `class` is NUL-terminated and outlives the call.
@@ -122,7 +107,6 @@ impl IoService {
     }
 }
 
-/// The value of `key`, if `holder` is a dictionary.
 pub fn dictionary_value(holder: &CFType, key: &CFString) -> Option<CFType> {
     let holder = holder.downcast::<CFDictionary>()?;
     let value = *holder.find(key.as_CFTypeRef())?;
@@ -137,7 +121,6 @@ impl Drop for IoService {
     }
 }
 
-/// IOPMLib.h specifies a `CFNumber` pid -> array of assertion dictionaries.
 pub type AssertionsByProcess = CFDictionary<CFNumber, CFArray<CFDictionary<CFString, CFType>>>;
 
 pub fn assertions_by_process() -> Option<AssertionsByProcess> {
@@ -153,7 +136,6 @@ pub fn assertions_by_process() -> Option<AssertionsByProcess> {
     (rc == 0).then_some(all)
 }
 
-/// Creates a power assertion and returns its ID, or the `IOReturn` code.
 pub fn assertion_create(kind: &CFString, name: &CFString) -> Result<u32, c_int> {
     let mut id = 0;
     // SAFETY: both strings are live CFStrings and `id` is a live u32 for the new ID.
@@ -176,9 +158,6 @@ pub fn assertion_release(id: u32) -> c_int {
     unsafe { IOPMAssertionRelease(id) }
 }
 
-// ---------- sysctl ----------
-
-/// A string sysctl such as `kern.osproductversion`.
 pub fn sysctl_string(name: &str) -> Option<String> {
     let name = CString::new(name).ok()?;
     let mut buf = [0u8; 256];
@@ -200,7 +179,6 @@ pub fn sysctl_string(name: &str) -> Option<String> {
     Some(String::from_utf8_lossy(text).into_owned())
 }
 
-/// The executable path of a process.
 pub fn process_path(pid: libc::pid_t) -> Option<String> {
     let mut buf = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
     let cap = u32::try_from(buf.len()).ok()?;
@@ -210,10 +188,6 @@ pub fn process_path(pid: libc::pid_t) -> Option<String> {
     Some(String::from_utf8_lossy(buf.get(..len)?).into_owned())
 }
 
-// ---------- signals ----------
-
-/// Restores the default SIGPIPE action that Rust's runtime replaced, so a CLI
-/// whose reader goes away exits quietly.
 pub fn restore_default_sigpipe() {
     use nix::sys::signal::{signal, SigHandler, Signal};
     // SAFETY: SIG_DFL installs no handler code, and this runs at startup before other threads.
@@ -235,7 +209,6 @@ mod tests {
         }
     }
 
-    /// The compiler denies unsafe code everywhere else; this keeps it that way.
     #[test]
     fn unsafe_code_is_allowed_only_here() {
         let mut files = Vec::new();

@@ -1,6 +1,3 @@
-//! The `LaunchDaemon` loop: read the machine, decide (state.rs), act, report,
-//! and log enough context to reconstruct any incident later.
-
 use crate::conditions::{Conditions, Heat, Reason, HEAT_SECS};
 use crate::files::{self, Owner, Protection, RunState, Status};
 use crate::install;
@@ -19,30 +16,22 @@ use std::time::Duration;
 use tracing::{error, info, warn};
 
 const VERIFY_WRITE_MS: u64 = 50;
-/// How often to look for an opening lid while the screen must lock then.
 const LID_WATCH_MS: u64 = 200;
 const STATUS_REFRESH_MS: u64 = 10_000;
 const RECENT_EVENTS: usize = 20;
 const SNAPSHOT_MS: u64 = 15 * 60_000;
 const WATCHDOG_STALL_MS: u64 = 30_000;
-/// Report sleeps and wall-clock steps larger than this.
 const GAP_REPORT_MS: u64 = 5_000;
-/// How long a sleep request waits for a just-cleared `SleepDisabled` to
-/// reach the kernel.
 const SLEEP_ALLOWED_WAIT: Duration = Duration::from_secs(3);
 const STDERR_MAX_BYTES: u64 = 1024 * 1024;
 
 static LAST_TICK: AtomicU64 = AtomicU64::new(0);
 static APP_GONE: AtomicBool = AtomicBool::new(false);
 
-/// One moment on the three clocks.
 #[derive(Clone, Copy)]
 struct Now {
-    /// Monotonic, also while the Mac sleeps.
     ms: u64,
-    /// Monotonic, only while it is awake.
     up: u64,
-    /// Seconds on the wall clock.
     wall: i64,
 }
 
@@ -56,7 +45,6 @@ impl Now {
     }
 }
 
-/// What one tick read from the machine.
 struct Reading {
     sim: Sim,
     slept: bool,
@@ -64,7 +52,6 @@ struct Reading {
     power: Power,
     lid: Option<bool>,
     clamshell: Option<bool>,
-    /// The live `SleepDisabled`.
     flag: Option<bool>,
     thermal: Option<u64>,
 }
@@ -75,14 +62,11 @@ impl Reading {
     }
 }
 
-/// A dry run keeps its own `SleepDisabled` and display hold, so scenarios
-/// don't depend on what the installed daemon holds.
 struct Dry {
     flag: Option<bool>,
     display: bool,
 }
 
-/// Failures since the start, for the status.
 #[derive(Default)]
 struct Failures {
     total: u64,
@@ -96,27 +80,20 @@ impl Failures {
     }
 }
 
-/// How long to rest until the next tick.
 enum Rest {
-    /// Until the flag just written can be read back.
     Verify,
-    /// A tick that ends early when the lid opens.
     UntilOpen,
     Tick,
 }
 
-/// What the loop remembers from tick to tick.
 struct Daemon {
-    /// Set in a dry run, which changes nothing on the Mac.
     dry: Option<Dry>,
-    /// Only isolated dry runs should inherit their own recovery history.
     record_run: bool,
     shutdown: Arc<AtomicBool>,
     wake: macos::Wake,
 
     runstate: RunState,
     record_dirty: bool,
-    /// Unreadable ownership stays distinct from "no file" until a valid read.
     owner: Option<Owner>,
     saw_clear: bool,
 
@@ -126,12 +103,10 @@ struct Daemon {
     supply: PowerProbe,
     discharge: Drain,
     heat: Debounce,
-    /// The battery's temperature and the uptime at which it was read.
     celsius: Option<(i64, u64)>,
     conditions: Result<Conditions, String>,
     last_good: LastGood,
     abandoned: Abandoned,
-    /// Turned off, and about to remove itself.
     leaving: bool,
     last_tick: Option<Now>,
 
@@ -141,7 +116,6 @@ struct Daemon {
     throttle: Throttle,
     failures: Failures,
     recent: VecDeque<String>,
-    /// When the last conflict was, on the wall clock.
     conflict_at: Option<i64>,
     readings: Readings,
     last_status: Option<Status>,
@@ -160,7 +134,6 @@ pub fn run(dry_run: bool) -> i32 {
         return 1;
     }
 
-    // One daemon at a time: two would fight over the same flag.
     let _lock = match files::daemon_lock() {
         Ok(lock) => lock,
         Err(e) => {
@@ -183,7 +156,6 @@ pub fn run(dry_run: bool) -> i32 {
         macos = %macos::os_version(),
         model = %macos::model(),
         dry_run = dry_run,
-        // Little after a reboot, much after a restart of the service alone.
         awake_s = macos::uptime_ms() / 1000,
         "started"
     );
@@ -227,7 +199,6 @@ impl Daemon {
             discharge: Drain::default(),
             heat: Debounce::default(),
             celsius: None,
-            // Differs from any choice, so the log starts with it.
             conditions: Err(String::new()),
             last_good: LastGood::default(),
             abandoned: Abandoned::default(),
@@ -247,7 +218,6 @@ impl Daemon {
         }
     }
 
-    /// Reads, decides, acts and reports once. `None` after a stop signal.
     fn tick(&mut self) -> Option<Rest> {
         let now = Now::read();
         LAST_TICK.store(now.up, Ordering::Relaxed);
@@ -303,14 +273,11 @@ impl Daemon {
         self.last_phase = step.phase;
         self.report(now, wanted, &inputs, &seen, &step);
         self.snapshot(now, &inputs, &seen, &ctx);
-        // An unreadable record may still name a hold of ours.
         let let_go = self.owner.is_some() && !self.mem.holding && !self.mem.owned;
         if self.leaving && let_go && self.leave(now) {
             return None;
         }
 
-        // A slow write can outlast the retry interval. The status above shows
-        // it as pending even when every single tick has a write.
         Some(if writes {
             Rest::Verify
         } else if seen.lid == Some(true) && wanted.lock_on_open && seen.sim.lid_closed.is_none() {
@@ -325,7 +292,6 @@ impl Daemon {
             Rest::Verify => self.wake.wait(VERIFY_WRITE_MS, &self.shutdown),
             Rest::Tick => self.wake.wait(TICK_MS, &self.shutdown),
             Rest::UntilOpen => {
-                // Until the lock, the desktop is open to whoever opened the lid.
                 for _ in 0..TICK_MS / LID_WATCH_MS {
                     self.wake.wait(LID_WATCH_MS, &self.shutdown);
                     if self.shutdown.load(Ordering::Relaxed) || macos::lid_closed() == Some(false) {
@@ -336,7 +302,6 @@ impl Daemon {
         }
     }
 
-    /// Why it holds, while it does.
     fn held(&self) -> Option<Reason> {
         self.mem.reason.filter(|_| self.mem.holding)
     }
@@ -348,9 +313,6 @@ impl Daemon {
         }
     }
 
-    // ---------- read ----------
-
-    /// Notes sleeps and clock steps. True if the Mac slept since the last tick.
     fn compare_clocks(&mut self, now: Now) -> bool {
         let Some(last) = self.last_tick.replace(now) else {
             return false;
@@ -372,13 +334,11 @@ impl Daemon {
                 delta_s = step / 1000,
                 "the wall clock changed"
             );
-            // The last report carries the old time and looks dead.
             self.last_status_write = 0;
         }
         slept
     }
 
-    /// What the user asked for.
     fn read_choice(&mut self, now: Now, percent: Option<u8>) -> Conditions {
         let loaded = self.last_good.or(Conditions::load(), now.ms);
         if loaded != self.conditions {
@@ -389,7 +349,6 @@ impl Daemon {
                 }
             }
         }
-        // The margin above the floor is there against flicker, not against the user.
         if let (Ok(old), Ok(new)) = (&self.conditions, &loaded) {
             if new.battery_floor < old.battery_floor
                 && percent.is_some_and(|p| p >= new.battery_floor)
@@ -399,21 +358,17 @@ impl Daemon {
         }
         self.conditions = loaded;
         self.conditions.clone().unwrap_or_else(|_| Conditions {
-            // Reading the file again later must not repeat an old request.
             off_at: self.mem.off_at.filter(|t| *t != 0),
             ..Conditions::unreadable()
         })
     }
 
-    /// Whether the app went to the Trash. Without it nothing here can be
-    /// turned off, and the screen of a closed Mac stays lit.
     fn is_abandoned(&mut self, now: Now, lid: Option<bool>) -> bool {
         let dry = self.dry.is_some();
         let gone = APP_GONE.load(Ordering::Relaxed);
         if !self.abandoned.update(gone, lid, now.up, dry) {
             return false;
         }
-        // The last look was up to 10 s ago, and the app may be back.
         if !files::app_gone() || (!self.leaving && !dry && macos::app_runs()) {
             self.abandoned = Abandoned::default();
             return false;
@@ -469,7 +424,6 @@ impl Daemon {
         }
     }
 
-    /// Goes on where the last daemon of this boot stopped.
     fn resume(&mut self, now: Now) {
         let boot = macos::boot_id();
         match files::load_runstate() {
@@ -501,7 +455,6 @@ impl Daemon {
     }
 
     fn read_owner(&mut self, now: Now, flag: Option<bool>) {
-        // A later 1 cannot belong to a daemon that already released it.
         self.saw_clear |= flag == Some(false);
         match files::load_owner() {
             Ok(mut saved) => {
@@ -521,7 +474,6 @@ impl Daemon {
         }
     }
 
-    /// An old temperature says nothing about now.
     fn warmth(&self, now: Now, seen: &Reading) -> Heat {
         Heat {
             pressure: seen.thermal,
@@ -532,9 +484,6 @@ impl Daemon {
         }
     }
 
-    // ---------- decide ----------
-
-    /// The facts for the policy, without what flickers.
     fn judge(&mut self, now: Now, wanted: &Conditions, seen: &Reading) -> Inputs {
         let discharging = discharging(
             &mut self.discharge,
@@ -576,7 +525,6 @@ impl Daemon {
         }
     }
 
-    /// Records what a restart must not forget.
     fn checkpoint(&mut self, now: Now, inputs: &Inputs, stopping: bool) {
         if !self.runstate.boot_id.is_empty() {
             let mem = &self.mem;
@@ -606,7 +554,6 @@ impl Daemon {
             self.record_dirty |= self.runstate.protection.checkpoint(next, stopping);
         }
         if self.record_dirty && !stopping {
-            // Retry a failed write without counting the same previous exit again.
             match files::save_runstate(&self.runstate) {
                 Ok(()) => self.record_dirty = false,
                 Err(e) if self.throttle.check("runstate", now.ms).is_some() => {
@@ -618,8 +565,6 @@ impl Daemon {
     }
 
     fn stop(&mut self, inputs: &Inputs) {
-        // Preserve a real hold across upgrades. An unconfirmed clear
-        // remains ours so the next daemon or guard can finish the job.
         let loaded = self.owner.is_some();
         let mut owner = self.owner.take().unwrap_or_default();
         owner.owned = self.mem.owned;
@@ -655,7 +600,6 @@ impl Daemon {
         );
     }
 
-    /// Takes the service off the Mac. False if that failed or is a dry run.
     fn leave(&mut self, now: Now) -> bool {
         if self.throttle.check("leave", now.ms).is_none() {
             return false;
@@ -669,7 +613,6 @@ impl Daemon {
             return false;
         }
         info!(event = "removed", "the service is removed");
-        // launchd would start it again if it left on its own.
         if let Err(e) = macos::unload(files::LABEL) {
             error!(event = "io", error = %e, "can't unload the service");
         }
@@ -677,9 +620,6 @@ impl Daemon {
         true
     }
 
-    // ---------- act ----------
-
-    /// Records the responsibility before the write that needs it.
     fn claim(&mut self, now: Now, step: &mut Step) {
         let Some(owner) = self.owner.as_mut().filter(|_| self.dry.is_none()) else {
             return;
@@ -712,8 +652,6 @@ impl Daemon {
         });
     }
 
-    /// Logs which facts moved since the last tick. A command only asks for
-    /// something; this line shows that it happened, and when.
     fn compare(&mut self, ctx: &Ctx) {
         let facts = ctx.facts();
         let before = self.last_facts.replace(facts).unwrap_or(facts);
@@ -740,7 +678,6 @@ impl Daemon {
         }
     }
 
-    /// Runs what was decided. `pending` and `flag` are from before the decision.
     fn act(
         &mut self,
         now: Now,
@@ -800,7 +737,6 @@ impl Daemon {
 
     fn succeeded(&mut self, action: Action) {
         match action {
-            // A command exit alone doesn't confirm the kernel value.
             Action::SetSleepDisabled(_) => return,
             Action::LockScreen => {
                 self.mem.lock_tries = 0;
@@ -812,18 +748,14 @@ impl Daemon {
         self.recovered(key, &format!("{key} works again"));
     }
 
-    /// Says once that a problem reported before is over.
     fn recovered(&mut self, action: &str, message: &str) {
         if let Some(suppressed) = self.throttle.clear(action) {
             info!(event = "recovered", action, suppressed, "{message}");
         }
     }
 
-    /// True if macOS certainly didn't take a new `SleepDisabled`.
     fn failed(&mut self, now: Now, action: Action, e: &macos::CmdError, ctx: &Ctx) -> bool {
         let rejected = match action {
-            // A timeout can still apply. Roll back only a failure
-            // to start or a rejected command with contrary readback.
             Action::SetSleepDisabled(on) => match e {
                 macos::CmdError::Spawn { .. } => true,
                 macos::CmdError::Failed { .. } => macos::sleep_disabled() == Some(!on),
@@ -847,7 +779,6 @@ impl Daemon {
         rejected
     }
 
-    /// Takes or releases the display assertion, and restores a lost one.
     fn hold_display(&mut self, now: Now, want: bool, slept: bool, ctx: &Ctx) {
         if let Some(dry) = &mut self.dry {
             if want != dry.display {
@@ -896,7 +827,6 @@ impl Daemon {
                     );
                 }
                 Err(e) => {
-                    // A failed release may already have taken effect.
                     self.next_display_check = 0;
                     self.failures.add(e.clone(), files::now_s());
                     if self.throttle.check("display_assertion", now.ms).is_some() {
@@ -910,9 +840,6 @@ impl Daemon {
         }
     }
 
-    // ---------- report ----------
-
-    /// Writes the status file when something changed, and as a heartbeat.
     fn report(
         &mut self,
         now: Now,
@@ -925,7 +852,6 @@ impl Daemon {
             self.conflict_at = Some(now.wall);
         }
         let due = now.ms.saturating_sub(self.last_status_write) >= STATUS_REFRESH_MS;
-        // On their own clock: a countdown rewrites the status every second.
         let supply = self.last_status.as_ref().map(|s| s.power.as_str());
         if supply != Some(seen.power.label())
             || now.ms.saturating_sub(self.last_readings) >= STATUS_REFRESH_MS
@@ -1023,7 +949,6 @@ impl Daemon {
     }
 }
 
-/// The command behind an action, as it is called in the log.
 fn command(action: Action) -> &'static str {
     match action {
         Action::SetSleepDisabled(_) => "pmset_disablesleep",
@@ -1042,8 +967,6 @@ fn perform(action: Action) -> Result<(), macos::CmdError> {
     }
 }
 
-// Record responsibility before the first write so a crash cannot strand a
-// new hold. A storage failure must never prevent releasing an existing one.
 fn sync_owner(
     owner: &mut Owner,
     mem: &mut Memory,
@@ -1072,8 +995,6 @@ fn sync_owner(
     Ok(())
 }
 
-/// Shutdown and guard only restore our own setting. A stale owner record
-/// never authorizes a fresh sleep request.
 pub(crate) fn finish_release(owner: &mut Owner, pending_on: bool) -> Result<(), String> {
     owner.releasing = true;
     if pending_on || macos::sleep_disabled() != Some(false) {
@@ -1089,7 +1010,6 @@ pub(crate) fn finish_release(owner: &mut Owner, pending_on: bool) -> Result<(), 
 
 type Facts = [(&'static str, &'static str); 7];
 
-/// Context attached to every event line.
 struct Ctx {
     phase: &'static str,
     power: &'static str,
@@ -1222,7 +1142,6 @@ fn describe(event: &Event, wanted: &Conditions) -> (Lv, &'static str, String) {
     }
 }
 
-/// Keep launchd's stderr file from growing without bound.
 fn trim_stderr_log() {
     let path = files::stderr_log_path();
     if std::fs::metadata(&path).is_ok_and(|m| m.len() > STDERR_MAX_BYTES) {
@@ -1230,8 +1149,6 @@ fn trim_stderr_log() {
     }
 }
 
-/// Admins can write the app's place. Below a dead network mount a look at it
-/// never returns, which must not stop the loop.
 fn start_app_check() {
     let _ = std::thread::Builder::new().spawn(|| loop {
         APP_GONE.store(files::app_gone(), Ordering::Relaxed);
@@ -1248,7 +1165,6 @@ fn start_watchdog(stop: Arc<AtomicBool>) {
                 return;
             }
             let last = LAST_TICK.load(Ordering::Relaxed);
-            // Normal system sleep must never look like a stalled daemon.
             let now = macos::uptime_ms();
             if last != 0 && now.saturating_sub(last) > WATCHDOG_STALL_MS {
                 let stalled = now - last;
@@ -1258,7 +1174,6 @@ fn start_watchdog(stop: Arc<AtomicBool>) {
                     "the daemon loop stalled; exiting so launchd restarts it"
                 );
                 complain!("lidward: loop stalled for {stalled} ms, exiting");
-                // SleepDisabled stays as it is; the display assertion goes with the process.
                 std::process::exit(70);
             }
         });

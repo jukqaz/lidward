@@ -20,7 +20,7 @@ sh app/tests/run.sh --panel <폴더> pictures
 
 - `cargo test --locked -- --ignored`는 실제 화면 유지 요청을 잠시 생성·해제한다. 로그인한 Mac에서 `sh app/tests/handoff.sh`는 시험 앱의 교체와 복원을 검사한다. 설치판 검증은 별도다.
 - 화면 문구는 `tr("한국어", "English")`로 두 언어를 함께 쓴다. [사용 안내](README.ko.md)를 바꾸면 [영어판](README.md)도 맞춘다.
-- 앱·시험·스크립트에는 주석을 두지 않는다. 코드만으로 알 수 없는 이유는 [설계](docs/DESIGN.md)에, 바꾼 까닭은 커밋에 적는다. `unsafe`가 안전한 근거와 실행 결과에 출력되는 설명은 남긴다. 서비스(`src/`, `Cargo.toml`)의 주석은 서비스를 새로 낼 때 지운다. 주석만 바뀌어도 업데이트에 관리자 암호가 필요해지기 때문이다.
+- 코드에는 주석을 두지 않는다. 코드만으로 알 수 없는 이유는 [설계](docs/DESIGN.md)에, 바꾼 까닭은 커밋에 적는다. `unsafe`가 안전한 근거와 실행 결과에 출력되는 설명은 남긴다.
 - 상태 필드를 바꾸면 [앱 파서](app/Lidward/Models/DaemonStatus.swift)와 [스냅샷](src/snapshots/)을 함께 검토한다. `app/tools/update-sign.swift`는 키체인 접근에 영향을 줄 수 있어 일괄 서식 변경에서 제외한다.
 
 ## 화면 확인

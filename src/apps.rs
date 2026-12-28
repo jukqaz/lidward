@@ -1,19 +1,14 @@
-//! Other apps and tools that keep the Mac awake.
-
 use crate::cli::EXIT_ERROR;
 use crate::macos;
 
-/// Assertions younger than this are usually a background task finishing.
 const ASSERTION_MIN_AGE_S: u64 = 10;
 
-/// One power assertion from `pmset -g assertions`.
 #[derive(Debug, PartialEq)]
 struct Assertion {
     pid: u32,
     owner: String,
     kind: String,
     age_s: u64,
-    /// runningboardd and coreaudiod hold assertions for an app: "Created for PID".
     for_pid: Option<u32>,
 }
 
@@ -28,7 +23,6 @@ fn keeps_awake(kind: &str) -> bool {
     )
 }
 
-/// `HH:MM:SS` (hours may exceed 99) to seconds.
 fn hms_seconds(s: &str) -> Option<u64> {
     let mut parts = s.split(':').map(|p| p.parse::<u64>().ok());
     let (Some(Some(h)), Some(Some(m)), Some(Some(sec)), None) =
@@ -39,7 +33,6 @@ fn hms_seconds(s: &str) -> Option<u64> {
     Some(h * 3600 + m * 60 + sec)
 }
 
-/// The assertions under "Listed by owning process:".
 fn parse_assertions(out: &str) -> Vec<Assertion> {
     let mut list: Vec<Assertion> = Vec::new();
     let mut inside = false;
@@ -52,7 +45,7 @@ fn parse_assertions(out: &str) -> Vec<Assertion> {
             continue;
         }
         if !line.starts_with([' ', '\t']) {
-            break; // "Kernel Assertions: ..."
+            break;
         }
         let t = line.trim();
         if let Some(rest) = t.strip_prefix("Created for PID:") {
@@ -88,8 +81,6 @@ fn parse_assertions(out: &str) -> Vec<Assertion> {
     list
 }
 
-/// Other apps and tools that keep the Mac or the display awake. `path` finds
-/// the one behind a pid.
 fn other_holds(list: &[Assertion], path: impl Fn(u32) -> Option<String>) -> Vec<String> {
     list.iter()
         .filter(|a| keeps_awake(&a.kind) && a.age_s >= ASSERTION_MIN_AGE_S && a.owner != "powerd")
@@ -98,7 +89,6 @@ fn other_holds(list: &[Assertion], path: impl Fn(u32) -> Option<String>) -> Vec<
         .collect()
 }
 
-/// The app shows these, so macOS's own services stay out.
 pub fn print(json: bool) -> i32 {
     let text = match macos::run("/usr/bin/pmset", &["-g", "assertions"], macos::CMD_TIMEOUT) {
         Ok(text) => text,

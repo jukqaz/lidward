@@ -1,15 +1,3 @@
-//! Structured event log: one JSON object per line, rotated at a size limit and
-//! compressed with zstd, with count, total-size and age caps, so the log can
-//! run for years in a few megabytes and still explain what happened.
-//!
-//! Layout under the log directory:
-//!   lidward.jsonl                            current segment, plain JSON lines
-//!   lidward-20261216T041530Z-0000.jsonl.zst  older segments, newest name sorts last
-//!   stderr.log                               launchd's stderr (panics before logging starts)
-//!
-//! The app keeps a log of its own in the same format (Support/AppLog.swift):
-//! `app.jsonl`, and `app.1.jsonl` before it, in the user's Library/Logs/Lidward.
-
 use jiff::tz::TimeZone;
 use jiff::Timestamp;
 use serde_json::{Map, Value};
@@ -26,7 +14,6 @@ use tracing_subscriber::fmt::time::FormatTime;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
-/// `eprintln!` ends the process if stderr can't be written, as on a full disk.
 macro_rules! complain {
     ($($text:tt)*) => {{
         use std::io::Write as _;
@@ -43,13 +30,9 @@ const RAW_SUFFIX: &str = ".jsonl";
 
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
-    /// Rotate the current segment past this size.
     pub segment_bytes: u64,
-    /// Keep at most this many archived segments...
     pub keep: usize,
-    /// ...taking at most this many bytes together...
     pub total_bytes: u64,
-    /// ...and none older than this.
     pub max_age_days: i64,
     pub zstd_level: i32,
 }
@@ -65,8 +48,6 @@ impl Default for Limits {
         }
     }
 }
-
-// ---------- rotating writer ----------
 
 pub struct Rotator {
     dir: PathBuf,
@@ -94,7 +75,6 @@ impl Rotator {
             size: 0,
         };
         r.reopen()?;
-        // Finish crash recovery before rotate starts a new compression job.
         compress_leftovers(&r.dir, limits);
         if r.size >= limits.segment_bytes {
             r.rotate();
@@ -113,12 +93,8 @@ impl Rotator {
         Ok(())
     }
 
-    /// Move the current segment aside and compress it on a background thread,
-    /// so a rotation never stalls the daemon loop.
     fn rotate(&mut self) {
         self.file = None;
-        // `<UTC second>-<4-digit sequence>` sorts in write order even when
-        // several rotations land in the same second.
         let stamp = Timestamp::now().strftime("%Y%m%dT%H%M%SZ").to_string();
         let name = |n: u32| format!("{ARCHIVE_PREFIX}{stamp}-{n:04}{RAW_SUFFIX}");
         let mut n = 0;
@@ -223,7 +199,6 @@ fn compress_leftovers(dir: &Path, limits: Limits) {
     prune(dir, limits);
 }
 
-/// Archived segments, oldest first (names embed a sortable UTC stamp).
 pub fn archives(dir: &Path) -> Vec<(PathBuf, u64)> {
     let mut out: Vec<(PathBuf, u64)> = fs::read_dir(dir).map_or_default(|d| {
         d.flatten()
@@ -259,7 +234,6 @@ fn archive_time(path: &Path) -> Option<Timestamp> {
         .map(|z| z.timestamp())
 }
 
-/// Drop the oldest archives past the count, size, or age caps.
 pub fn prune(dir: &Path, limits: Limits) {
     let list = archives(dir);
     let now = Timestamp::now();
@@ -277,8 +251,6 @@ pub fn prune(dir: &Path, limits: Limits) {
     }
 }
 
-// ---------- subscriber ----------
-
 struct LocalTime(TimeZone);
 
 impl FormatTime for LocalTime {
@@ -293,7 +265,6 @@ pub fn local_rfc3339(t: Timestamp, tz: &TimeZone) -> String {
         .to_string()
 }
 
-/// Send `tracing` events to the rotating JSON log (and to stderr when `echo`).
 pub fn init(dir: &Path, echo: bool) -> io::Result<()> {
     let writer = Mutex::new(Rotator::open(dir, Limits::default())?);
     let file = tracing_subscriber::fmt::layer()
@@ -319,7 +290,6 @@ pub fn init(dir: &Path, echo: bool) -> io::Result<()> {
         .map_err(io::Error::other)
 }
 
-/// Panics go to the log with a backtrace before the process ends.
 pub fn install_panic_hook() {
     std::panic::set_hook(Box::new(|info| {
         let payload = info
@@ -337,9 +307,6 @@ pub fn install_panic_hook() {
     }));
 }
 
-/// One self-contained line for short-lived processes (the guard job), written
-/// with a single `O_APPEND` write so it can't interleave with the daemon's lines.
-/// It never rotates; the daemon does that.
 pub fn append_line(
     dir: &Path,
     level: &str,
@@ -364,19 +331,14 @@ pub fn append_line(
     }
 }
 
-// ---------- error throttle ----------
-
 const ERROR_WINDOW_MS: u64 = 60_000;
 
-/// Log a repeating problem once, then at most once per window with a count of
-/// what was suppressed, so a failing command can't flood the log every second.
 #[derive(Default)]
 pub struct Throttle {
     seen: HashMap<String, (u64, u32)>,
 }
 
 impl Throttle {
-    /// `Some(suppressed)` when the caller should log now.
     pub fn check(&mut self, key: &str, now_ms: u64) -> Option<u32> {
         match self.seen.get_mut(key) {
             None => {
@@ -397,13 +359,10 @@ impl Throttle {
         }
     }
 
-    /// The problem went away: the next occurrence logs immediately.
     pub fn clear(&mut self, key: &str) -> Option<u32> {
         self.seen.remove(key).map(|(_, n)| n)
     }
 }
-
-// ---------- reading ----------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level {
@@ -441,7 +400,7 @@ impl Filter {
             return true;
         }
         let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(line) else {
-            return false; // A damaged line has neither a time nor a level.
+            return false;
         };
         if let Some(min) = self.min_level {
             let level = obj
@@ -484,7 +443,6 @@ pub fn read_lines(path: &Path) -> io::Result<(Vec<String>, bool)> {
     Ok((lines, complete))
 }
 
-/// Current segment, then newest archives first.
 pub fn files_newest_first(dir: &Path) -> Vec<PathBuf> {
     let mut files = vec![dir.join(CURRENT)];
     files.extend(archives(dir).into_iter().rev().map(|(p, _)| p));
@@ -496,14 +454,12 @@ pub fn app_files_newest_first(dir: &Path) -> Vec<PathBuf> {
 }
 
 fn existing(files: Vec<PathBuf>) -> Vec<PathBuf> {
-    // A permission error needs to reach the reader, not look like an empty log.
     files
         .into_iter()
         .filter(|p| p.try_exists().unwrap_or(true))
         .collect()
 }
 
-/// The last `n` matching lines across all segments, oldest first.
 pub fn tail(files_newest_first: &[PathBuf], n: usize, filter: &Filter) -> (Vec<String>, bool) {
     let mut out: Vec<String> = Vec::new();
     let mut complete = true;
@@ -533,8 +489,6 @@ pub fn tail(files_newest_first: &[PathBuf], n: usize, filter: &Filter) -> (Vec<S
     (out, complete)
 }
 
-/// The last `n` lines of two logs by time. Each keeps its own order, also
-/// where the clock was set back.
 pub fn merge(service: Vec<String>, app: Vec<String>, n: usize) -> Vec<String> {
     let at = |line: &str| time(serde_json::from_str::<Value>(line).ok()?.as_object()?);
     let mut out = Vec::with_capacity(service.len() + app.len());
@@ -551,7 +505,6 @@ pub fn merge(service: Vec<String>, app: Vec<String>, n: usize) -> Vec<String> {
     out
 }
 
-/// `2026-12-16 13:20:01 INFO  message  key=value ...` for people.
 pub fn render(line: &str) -> String {
     let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(line) else {
         return line.to_string();
@@ -667,7 +620,6 @@ mod tests {
         let files = files_newest_first(tmp.path());
         let (lines, complete) = tail(&files, 100, &Filter::default());
         assert!(complete);
-        // Newest lines survive; order is preserved.
         assert!(lines.last().unwrap().contains("line 11"));
         let nums: Vec<u32> = lines
             .iter()
@@ -703,7 +655,6 @@ mod tests {
     #[test]
     fn merges_two_logs_by_time() {
         let line = |s: u32, zone: &str| format!(r#"{{"timestamp":"2026-12-23T{zone}","n":{s}}}"#);
-        // The app may write another offset, and the service's clock went back.
         let service = vec![
             line(1, "10:00:01.000+09:00"),
             "damaged line".to_string(),
@@ -832,8 +783,6 @@ mod tests {
         assert_eq!(v["event"], "guard");
         assert_eq!(v["power"], "battery");
     }
-
-    // ---------- properties ----------
 
     use proptest::prelude::*;
 

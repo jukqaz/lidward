@@ -1,5 +1,3 @@
-//! The safety net: a job of its own that looks after a daemon that went silent.
-
 use crate::conditions::Conditions;
 use crate::daemon::{finish_release, yes_no};
 use crate::files::{self, Owner};
@@ -24,13 +22,9 @@ impl GuardState {
 }
 
 fn due(now: i64, last: i64, interval: i64) -> bool {
-    // A future timestamp after a clock correction must not suppress recovery.
     !(0..interval).contains(&now.saturating_sub(last))
 }
 
-/// A separate launchd job, run every minute. If the daemon stopped reporting,
-/// ask launchd to restart it, and on battery release the flag lidward set so a
-/// dead daemon can never keep a Mac awake in a bag.
 pub fn run() -> i32 {
     if !nix::unistd::geteuid().is_root() {
         complain!("lidward guard runs as root under launchd");
@@ -43,7 +37,6 @@ pub fn run() -> i32 {
     if reporting() || !files::plist_path().exists() {
         return 0;
     }
-    // launchd can run the guard before the daemon's first tick on wake.
     std::thread::sleep(Duration::from_millis(TICK_MS * 2));
     if reporting() {
         return 0;
@@ -57,9 +50,6 @@ pub fn run() -> i32 {
         .unwrap_or_default();
     let restart = |gs: &mut GuardState| {
         gs.last_kick = now;
-        // On a full disk a healthy daemon can't report either. Restarting it
-        // every minute would start its heat and time limits over. One that
-        // hangs ends itself.
         if gs.save().is_err() {
             return;
         }
@@ -82,9 +72,6 @@ pub fn run() -> i32 {
             f,
         );
     };
-    // A frozen daemon holds the lock even after its heartbeat expires.
-    // On battery, don't wait five minutes to restart it. Re-acquire or
-    // leave the write-ahead record to the replacement daemon.
     let mut lock = files::daemon_lock();
     if let Err(e) = &lock {
         if e.kind() != std::io::ErrorKind::WouldBlock {

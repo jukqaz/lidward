@@ -1,5 +1,3 @@
-//! Paths and the small files lidward keeps on disk.
-
 use crate::conditions::{Conditions, Reason};
 use crate::macos::Readings;
 use nix::fcntl::{fcntl, FcntlArg};
@@ -15,9 +13,6 @@ const LOCK_WAIT_MS: u64 = 3_000;
 pub const LABEL: &str = "io.github.jukqaz.lidward";
 pub const GUARD_LABEL: &str = "io.github.jukqaz.lidward.guard";
 
-// ---------- paths ----------
-
-/// `LIDWARD_ROOT` relocates every path, for dry runs and tests.
 fn root() -> PathBuf {
     std::env::var_os("LIDWARD_ROOT").map_or_else(|| PathBuf::from("/"), PathBuf::from)
 }
@@ -45,14 +40,12 @@ pub fn guard_plist_path() -> PathBuf {
 pub fn support_dir() -> PathBuf {
     under("Library/Application Support/lidward")
 }
-/// Administrators may write here without a password; the daemon only reads it.
 pub fn control_dir() -> PathBuf {
     support_dir().join("control")
 }
 pub fn conditions_path() -> PathBuf {
     control_dir().join("conditions.json")
 }
-/// Where the app says it is, and the number that finds it after a move.
 pub fn app_path() -> PathBuf {
     control_dir().join("app")
 }
@@ -74,10 +67,8 @@ pub fn status_path() -> PathBuf {
 pub fn lock_path() -> PathBuf {
     run_dir().join("daemon.lock")
 }
-/// One change at a time, so two writers can't drop each other's choice.
 pub fn control_lock() -> io::Result<File> {
     let dir = File::open(control_dir())?;
-    // Others may hold it for a moment, but not keep the user waiting.
     for _ in 0..LOCK_WAIT_MS / 25 {
         match dir.try_lock() {
             Ok(()) => return Ok(dir),
@@ -87,7 +78,6 @@ pub fn control_lock() -> io::Result<File> {
     }
     Err(io::Error::from(io::ErrorKind::TimedOut))
 }
-/// Guard and teardown must own the daemon's lifetime lock to change ownership.
 pub fn daemon_lock() -> io::Result<File> {
     fs::create_dir_all(run_dir())?;
     let file = OpenOptions::new()
@@ -97,8 +87,6 @@ pub fn daemon_lock() -> io::Result<File> {
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW)
         .open(lock_path())?;
-    // Whoever may read it may also lock it. The lock itself matters more than
-    // a mode that can't be changed, as on a full disk.
     let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
     file.try_lock()?;
     Ok(file)
@@ -106,7 +94,6 @@ pub fn daemon_lock() -> io::Result<File> {
 pub fn log_dir() -> PathBuf {
     under("var/log/lidward")
 }
-/// The app's own log, of the user who asks.
 pub fn app_log_dir() -> Option<PathBuf> {
     let home = PathBuf::from(std::env::var_os("HOME")?);
     Some(
@@ -118,7 +105,6 @@ pub fn app_log_dir() -> Option<PathBuf> {
 pub fn stderr_log_path() -> PathBuf {
     log_dir().join("stderr.log")
 }
-// ---------- time ----------
 
 pub fn now_s() -> i64 {
     SystemTime::now()
@@ -152,7 +138,6 @@ pub fn human_secs(secs: u64) -> String {
     }
 }
 
-/// Parses `90s`, `30m`, `2h`, `1d`, `1h30m`. A bare number means minutes.
 pub fn parse_duration(text: &str) -> Option<i64> {
     let text = text.trim();
     if text.is_empty() {
@@ -185,10 +170,6 @@ pub fn parse_duration(text: &str) -> Option<i64> {
     Some(total)
 }
 
-// ---------- reading and writing ----------
-
-/// Write via a temp file and rename, so readers never see half a file.
-/// `durable` adds an fsync for files that must survive a power cut.
 pub fn write_atomic(path: &Path, data: &[u8], mode: u32, durable: bool) -> io::Result<()> {
     let dir = path
         .parent()
@@ -210,7 +191,6 @@ pub fn write_atomic(path: &Path, data: &[u8], mode: u32, durable: bool) -> io::R
     result
 }
 
-/// Refuse pipes, devices and symlinks. Polling must never wait for a writer.
 pub fn open_regular(path: &Path) -> io::Result<File> {
     let f = OpenOptions::new()
         .read(true)
@@ -253,9 +233,6 @@ pub(crate) fn remove_if_present(path: &Path) -> io::Result<()> {
     }
 }
 
-/// Whether the app left the Applications folder it was in and isn't anywhere
-/// else on that volume. Other places say nothing: a download is about to move,
-/// and other volumes come and go.
 pub fn app_gone() -> bool {
     read_small(&app_path())
         .ok()
@@ -263,7 +240,6 @@ pub fn app_gone() -> bool {
         .is_some_and(|note| left_applications(&note))
 }
 
-/// The note is the app's path and the file number of its folder.
 fn left_applications(note: &str) -> bool {
     let Some((path, number)) = note.split_once('\n') else {
         return false;
@@ -276,12 +252,8 @@ fn left_applications(note: &str) -> bool {
         && !number.parse().is_ok_and(|n| moved(Path::new(path), n))
 }
 
-/// Whether the app only moved or got another name, which keeps its number. In
-/// the Trash it is gone, and so is one that can't be located: the daemon may
-/// not be allowed to look in there.
 fn moved(path: &Path, number: u64) -> bool {
     let locate = || {
-        // The volume's own number can change with a restart, so ask a folder.
         let volume = path
             .ancestors()
             .skip(1)
@@ -303,8 +275,6 @@ fn moved(path: &Path, number: u64) -> bool {
     })
 }
 
-// ---------- ownership (survives daemon restarts and reboots) ----------
-
 #[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
 pub struct Owner {
     pub owned: bool,
@@ -319,8 +289,6 @@ pub fn load_owner() -> io::Result<Owner> {
     }
 }
 
-/// If removing a marker failed before a crash, a newer live status can
-/// disprove ownership. Status alone can never grant it.
 pub fn reported_clear() -> bool {
     let (Some(marker), Some(report)) = (change_time(&owner_path()), change_time(&status_path()))
     else {
@@ -336,7 +304,6 @@ pub fn reported_clear() -> bool {
 }
 
 pub fn save_owner(owner: &Owner) -> io::Result<()> {
-    // A confirmed clear needs no new allocation, even on a full disk.
     if !owner.owned {
         return remove_if_present(&owner_path());
     }
@@ -344,30 +311,20 @@ pub fn save_owner(owner: &Owner) -> io::Result<()> {
     write_atomic(&owner_path(), &data, 0o644, true)
 }
 
-// ---------- run state (detects crashes and unclean stops) ----------
-
-/// Only measured time can be resumed. Recovery always needs fresh readings.
 #[derive(Serialize, Deserialize, Default, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(default)]
 pub struct Protection {
     pub hot: bool,
-    /// The last temperature, to judge by until there is a new one.
     pub celsius: Option<i64>,
     pub low: bool,
     pub heat_ms: u64,
     pub drain_ms: u64,
     pub drain_baseline: Option<u8>,
     pub sampled_ms: u64,
-    /// Time spent awake on battery with the lid closed.
     pub closed_ms: u64,
-    /// The lid closed on a Mac that stayed awake: lock it when it opens, even
-    /// if the service restarts in between.
     pub closed_awake: bool,
-    /// Turned off by the user on external power,
     pub power_muted: bool,
-    /// and when they last did, as in `Memory`.
     pub off_at: Option<i64>,
-    /// The hold to go on with, and how long it has outlasted the power.
     pub held: Option<Reason>,
     pub linger_ms: u64,
 }
@@ -393,7 +350,6 @@ impl RunState {
             self.protection = if prev.same_boot(&boot) {
                 prev.protection
             } else {
-                // The user's choice outlasts a reboot, measurements don't.
                 Protection {
                     power_muted: prev.protection.power_muted,
                     off_at: prev.protection.off_at,
@@ -424,8 +380,6 @@ pub fn save_runstate(state: &RunState) -> io::Result<()> {
     write_atomic(&runstate_path(), &data, 0o644, true)
 }
 
-// ---------- status (written by the daemon, read by the CLI and the app) ----------
-
 #[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct Status {
@@ -445,11 +399,8 @@ pub struct Status {
     pub phase: String,
     pub reason: Option<String>,
     pub grace_remaining_s: Option<u64>,
-    /// The user turned it off, so connected power doesn't count for now.
     pub power_muted: bool,
-    /// Minutes awake on battery with the lid closed, towards `closed_hours`.
     pub closed_min: u64,
-    /// What the user chose, with only a timer that is still running.
     pub conditions: Conditions,
     pub display_held: bool,
     pub display_requested: Option<bool>,
@@ -467,7 +418,6 @@ pub struct Status {
 
 pub fn write_status(status: &Status) -> io::Result<()> {
     let data = serde_json::to_vec_pretty(status).map_err(io::Error::other)?;
-    // Rewritten every few seconds and recreated at boot: no fsync needed.
     write_atomic(&status_path(), &data, 0o644, false)
 }
 
@@ -475,19 +425,16 @@ pub fn read_status() -> Option<Status> {
     serde_json::from_str(&read_bounded(&status_path(), 128 * 1024).ok()?).ok()
 }
 
-/// The daemon rewrites the status at least every 10 s.
 pub fn status_is_fresh(status: &Status, now_s: i64) -> bool {
     use nix::{errno::Errno, sys::signal::kill, unistd::Pid};
     let Ok(pid) = i32::try_from(status.pid) else {
         return false;
     };
-    // Signal zero only probes existence. A user querying a root daemon gets EPERM.
     pid > 1
         && now_s.abs_diff(status.updated_at) <= 30
         && matches!(kill(Pid::from_raw(pid), None), Ok(()) | Err(Errno::EPERM))
 }
 
-/// The report of a daemon that is running now.
 pub fn fresh_status() -> Option<Status> {
     read_status().filter(|s| status_is_fresh(s, now_s()))
 }
@@ -506,7 +453,6 @@ mod tests {
             off_at: Some(7),
             ..Protection::default()
         };
-        // What the user turned off stays off.
         let rebooted = Protection {
             hot: false,
             low: false,
@@ -607,7 +553,6 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let folder = tmp.path().join("Applications");
         let app = folder.join("Lidward.app");
-        // Nothing has this number.
         let gone = |path: &str| left_applications(&format!("{path}\n0"));
         let path = app.to_str().unwrap();
         fs::create_dir_all(&app).unwrap();
@@ -615,7 +560,6 @@ mod tests {
         fs::remove_dir(&app).unwrap();
         assert!(gone(path));
         assert!(!left_applications(path), "half a note says nothing");
-        // Unreadable is not missing.
         fs::remove_dir(&folder).unwrap();
         fs::write(&folder, "").unwrap();
         assert!(!gone(path));
@@ -666,7 +610,6 @@ mod tests {
         assert!(left_applications(&note), "deleted");
     }
 
-    /// Opening a pipe would wait for a writer, and a link leads elsewhere.
     #[test]
     fn only_a_folder_counts_as_the_app() {
         let tmp = tempfile::tempdir().unwrap();
@@ -724,10 +667,6 @@ mod tests {
         ));
     }
 
-    // ---------- snapshots ----------
-
-    /// The status file is the contract with the menu bar app, which reads
-    /// these names in app/Lidward/Models/DaemonStatus.swift.
     #[test]
     fn status_file_fields() {
         let s = Status {
@@ -769,8 +708,6 @@ mod tests {
         };
         insta::assert_snapshot!(serde_json::to_string_pretty(&s).unwrap());
     }
-
-    // ---------- properties ----------
 
     use proptest::prelude::*;
 
