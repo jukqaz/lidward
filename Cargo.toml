@@ -1,6 +1,6 @@
 [package]
 name = "lidward"
-version = "0.15.2"
+version = "0.15.3"
 edition = "2021"
 description = "Keep a MacBook awake, even with the lid closed."
 license = "MIT"

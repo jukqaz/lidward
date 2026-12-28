@@ -575,9 +575,28 @@ enum PanelTests {
                 && !window.styleMask.contains(.resizable) && !window.styleMask.contains(.miniaturizable),
             "설정 탭 \(SettingsPane.allCases.count)개 · 표준 설정 창 · 한글 자판에서도 ⌘Q")
 
+        window.alphaValue = 0
+        window.orderFrontRegardless()
+        let tabs = window.contentViewController as? NSTabViewController
+        let resizing = SettingsPane.allCases.indices.map { i in
+            tabs?.selectedTabViewItemIndex = i
+            let heights = [0, 5, 0, 5].map { minutes in
+                model.state = Samples.snapshot { state in
+                    state.options.idleMinutes = minutes
+                    state.others = minutes == 0 ? [] : ["/Applications/A.app", "/Applications/B.app"]
+                }
+                RunLoop.main.run(until: .now + 0.05)
+                return window.frame.height
+            }
+            return (heights[0] == heights[2] && heights[1] == heights[3], heights[0] != heights[1])
+        }
+        UserDefaults.standard.removePersistentDomain(forName: ProcessInfo.processInfo.processName)
+        check(
+            "resize", resizing.allSatisfy(\.0) && resizing.contains(where: \.1),
+            "열린 설정 창이 탭과 항목에 맞춰 커지고 줄어듦")
+
         let panel = PanelWindow(model: model)
         panel.setFrameOrigin(NSPoint(x: -4000, y: -4000))
-        window.alphaValue = 0
         let other = Stand { PanelView(model: $0) }
         for shown in [panel, window] { shown.orderFrontRegardless() }
         panel.watchClicks()
