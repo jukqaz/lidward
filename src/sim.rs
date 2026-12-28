@@ -1,14 +1,6 @@
-//! Inputs of a dry run.
-
 use crate::files;
 use crate::state::Power;
 
-/// Dry-run inputs that can change while the loop runs, so scenario tests can
-/// close the lid, pull the cable or drain the battery on a Mac nobody
-/// touches. `<run dir>/simulate` holds the lasting state, for example
-/// `power=battery lid=closed battery=15 thermal=3`;
-/// `<run dir>/simulate-once` is read once and deleted: `sd=0` (another tool
-/// clears the flag) or `slept` (the Mac just woke from sleep).
 #[derive(Default)]
 pub struct Sim {
     pub power: Option<Power>,
@@ -49,8 +41,6 @@ impl Sim {
                 _ => {}
             }
         }
-        // A field scenario supplies its own power source. Do not let the
-        // host's battery, display or heat decide its outcome.
         if sim.power.is_some() {
             sim.battery.get_or_insert(80);
             sim.thermal.get_or_insert(0);

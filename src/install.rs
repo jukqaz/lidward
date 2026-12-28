@@ -1,5 +1,3 @@
-//! Installs, updates and removes the service.
-
 use crate::cli::{phase_text, EXIT_ERROR};
 use crate::conditions::{Conditions, OVERHEATED};
 use crate::daemon;
@@ -17,7 +15,6 @@ use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// The `admin` group: people who could already run `sudo lidward`.
 const ADMIN_GID: u32 = 80;
 
 fn is_root() -> bool {
@@ -108,7 +105,6 @@ fn stable_for_handoff(thermal: Option<u64>, percent: Option<u8>) -> bool {
         && percent.is_some_and(|p| (BATTERY_FLOOR..=100).contains(&p))
 }
 
-/// The display assertion is held, unless the user lets the display sleep.
 fn display_as_wanted(s: &Status) -> bool {
     s.display_held || s.display_requested == Some(false)
 }
@@ -121,7 +117,7 @@ fn can_replace_service(
 ) -> bool {
     power == Power::Ac
         && match lid {
-            Some(false) => true, // Allow repair even if the old service stopped.
+            Some(false) => true,
             Some(true) => status.is_some_and(|s| {
                 s.power == "AC"
                     && s.lid_closed == lid
@@ -135,8 +131,6 @@ fn can_replace_service(
         }
 }
 
-/// launchd runs the executable as root, so nobody else may change it or the
-/// two folders above it. Creates a missing folder. The app shows the command.
 fn secure_folders(bin: &Path) -> io::Result<()> {
     let ours =
         |m: &fs::Metadata| m.uid() == nix::unistd::geteuid().as_raw() && m.mode() & 0o022 == 0;
@@ -157,7 +151,6 @@ fn secure_folders(bin: &Path) -> io::Result<()> {
             Err(e) => return Err(e),
         }
     }
-    // Whoever opened the folders with -R opened this one, too.
     if fs::symlink_metadata(bin).is_ok_and(|m| m.is_file() && !ours(&m)) {
         open.push(bin.display().to_string());
     }
@@ -198,13 +191,10 @@ pub fn install() -> i32 {
 }
 
 fn install_files() -> io::Result<Status> {
-    // Everyone reads the status, whatever umask the administrator has.
     nix::sys::stat::umask(Mode::S_IWGRP | Mode::S_IWOTH);
     let exe = fs::read(std::env::current_exe()?)?;
     let bin = files::bin_path();
     let link = files::link_path();
-    // The admin dialog may have been open for minutes. Check again before
-    // writing anything. Keep the display through both startup and rollback.
     let mut bridge = macos::DisplayAssertion::new();
     if bin.exists() || files::plist_path().exists() {
         let status = files::fresh_status();
@@ -230,8 +220,6 @@ fn install_files() -> io::Result<Status> {
             if s.display_held {
                 bridge.set(true).map_err(io::Error::other)?;
             }
-            // A service from 0.10 on may run on an older file, which this one
-            // can't read. Before that, its choice has other names and values.
             let known = s.version.starts_with("0.1") && s.settings_error.is_none();
             if known && Conditions::load().is_err() {
                 s.conditions.save()?;
@@ -259,8 +247,6 @@ fn install_files() -> io::Result<Status> {
         ),
     ];
     replace_and_start(&files, &link, restart_jobs, || {
-        // An install can time out even though the new daemon is holding
-        // the Mac awake. Keep its guard and recovery files in that case.
         if files::load_owner()?.owned && !files::reported_clear() {
             return Err(io::Error::other("active hold; service kept for recovery"));
         }
@@ -268,8 +254,6 @@ fn install_files() -> io::Result<Status> {
     })
 }
 
-/// The existing executable and two plists fit in memory. Keep them only
-/// until the replacement daemon has identified itself.
 fn replace_and_start(
     files: &[(PathBuf, Vec<u8>, u32); 3],
     link: &Path,
@@ -323,7 +307,6 @@ fn replace_and_start(
     let Err(error) = result else { return result };
     let can_restart = previous[0].is_some() && previous[1].is_some();
     let recover = || -> io::Result<()> {
-        // Never remove an executable underneath jobs we couldn't unload.
         let _lock = (attempted && !can_restart).then(stop).transpose()?;
         if attempted && create_link && fs::read_link(link).as_ref().ok() == Some(bin) {
             fs::remove_file(link)?;
@@ -351,8 +334,6 @@ fn restart_jobs(version: Option<&str>) -> io::Result<Status> {
     let previous_pid = files::read_status().map(|s| s.pid);
     let before = files::now_s();
     match stop_jobs() {
-        // Nobody else writes here now. What stays is the user's choice, where
-        // the app is, and what the next daemon goes on with.
         Ok(_lock) if version.is_some() => {
             for (dir, keep) in [
                 (files::support_dir(), ["owner.json", "runstate.json"]),
@@ -364,7 +345,6 @@ fn restart_jobs(version: Option<&str>) -> io::Result<Status> {
             }
         }
         Err(e) if version.is_some() => return Err(e),
-        // Going back, the previous service gets its chance even if this failed.
         _ => {}
     }
     start_jobs()?;
@@ -376,7 +356,6 @@ fn restart_jobs(version: Option<&str>) -> io::Result<Status> {
 }
 
 fn start_jobs() -> io::Result<()> {
-    // Register the safety job before a new daemon can take a hold.
     for (label, plist) in [
         (files::GUARD_LABEL, files::guard_plist_path()),
         (files::LABEL, files::plist_path()),
@@ -418,7 +397,7 @@ fn uninstall_release(
         return Ok(true);
     }
     if power == Power::Ac && lid == Some(true) && flag == Some(true) {
-        return Ok(false); // preserve remote access on confirmed closed AC
+        return Ok(false);
     }
     Err(io::Error::other(
         "cannot verify power, lid or SleepDisabled. Turn Lidward off first or add --release",
@@ -441,7 +420,6 @@ pub fn uninstall(release: bool) -> i32 {
     if let Err(code) = need_root("uninstall") {
         return code;
     }
-    // Check before stopping either service and re-read under the lock.
     let plan = || -> io::Result<_> {
         let owner = files::load_owner()?;
         let flag = macos::sleep_disabled();
@@ -456,7 +434,6 @@ pub fn uninstall(release: bool) -> i32 {
         eprintln!("lidward: {e}. Installation unchanged.");
         return EXIT_ERROR;
     }
-    // Without a service nothing would let the Mac sleep again.
     let undo = |e: String, lock: fs::File| {
         drop(lock);
         let state = start_jobs().map_or_else(
@@ -477,7 +454,6 @@ pub fn uninstall(release: bool) -> i32 {
     match plan() {
         Err(e) => return undo(e.to_string(), lock),
         Ok(Some((mut owner, true))) => {
-            // A 1 requested just before the stop may still arrive.
             if let Err(e) = daemon::finish_release(&mut owner, true) {
                 return undo(e, lock);
             }
@@ -498,16 +474,11 @@ pub fn uninstall(release: bool) -> i32 {
     0
 }
 
-/// For the daemon, once the app is gone: it runs, holds the lock and has let go.
 pub(crate) fn remove_service() -> io::Result<()> {
     let _ = launchctl(&["bootout", &format!("system/{}", files::GUARD_LABEL)]);
     remove_installation()
 }
 
-/// Removes every file but `keep` from one of our own folders. Admins may write
-/// to `control`, so root deletes only in the folder it opened: never through a
-/// link, and never a folder, because none is ours. What can't go stays,
-/// without holding up the rest.
 fn clear(dir: &Path, keep: &[&str]) -> io::Result<()> {
     let flags = OFlag::O_DIRECTORY | OFlag::from_bits_retain(libc::O_NOFOLLOW_ANY);
     let folder = match open(dir, flags, Mode::empty()) {
@@ -536,7 +507,6 @@ fn remove_installation() -> io::Result<()> {
     ] {
         files::remove_if_present(&path)?;
     }
-    // Last, because a daemon whose app is gone reads here whether to try again.
     let control = files::control_dir();
     clear(&files::support_dir(), &[])?;
     clear(&control, &[])?;
@@ -699,7 +669,6 @@ mod tests {
         left.sort();
         assert_eq!(left, ["conditions.json", "folder"]);
         assert!(control.join("folder/x").exists());
-        // Neither the folder itself nor one above it may be a link.
         symlink(&root, root.join("alias")).unwrap();
         symlink(&outside, root.join("swapped")).unwrap();
         for path in ["alias/outside", "swapped"] {
@@ -707,7 +676,6 @@ mod tests {
         }
         assert!(outside.join("theirs").exists());
         clear(&root.join("missing"), &[]).unwrap();
-        // One that can't go stays, and the others still go.
         let chflags = |flag: &str, name: &str| {
             let done = std::process::Command::new("/usr/bin/chflags")
                 .arg(flag)
@@ -761,7 +729,6 @@ mod tests {
         refused(&second);
         set(&local, 0o775);
         refused(&format!("{first} {second}"));
-        // One command has to repair everything that chmod -R opened.
         fs::write(&bin, b"old").unwrap();
         set(&bin, 0o775);
         refused(&format!("{first} {second} {third}"));
@@ -770,7 +737,6 @@ mod tests {
         }
         secure_folders(&bin).unwrap();
         fs::remove_file(&bin).unwrap();
-        // Its target could be swapped.
         fs::remove_dir(&libexec).unwrap();
         symlink(dir.path(), &libexec).unwrap();
         assert!(secure_folders(&bin).is_err());
@@ -778,7 +744,6 @@ mod tests {
         fs::remove_dir(&local).unwrap();
         secure_folders(&bin).unwrap();
         assert_eq!((mode(&local), mode(&libexec)), (0o755, 0o755));
-        // Someone else's folders, without any extra rights.
         if !is_root() {
             let error = secure_folders(Path::new("/usr/libexec/lidward")).unwrap_err();
             assert!(error.to_string().starts_with("/usr /usr/libexec can"));
@@ -899,7 +864,6 @@ mod tests {
         assert_eq!(fs::read(&files[0].0).unwrap(), b"old");
     }
 
-    /// The launchd jobs the installer writes as root.
     #[test]
     fn launchd_job_files() {
         insta::assert_snapshot!("daemon_plist", plist_text(files::LABEL, "daemon", true));

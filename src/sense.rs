@@ -1,25 +1,16 @@
-//! Turns readings that flicker into facts the policy can rely on, and carries
-//! them over a restart.
-
 use crate::conditions::{Conditions, Heat, HEAT_SECS};
 use crate::files::Protection;
 use crate::macos;
 use crate::state::{Memory, Power};
 
-/// How often the daemon reads the machine.
 pub const TICK_MS: u64 = 1_000;
 const RECOVERY_MS: u64 = 5 * TICK_MS;
 const CHECKPOINT_MS: u64 = 5 * TICK_MS;
-/// Losing this much of the closed-lid total in a crash is acceptable.
 const CLOSED_CHECKPOINT_MS: u64 = 60_000;
-/// At normal charge levels, ignore small fluctuations in current.
 pub const DISCHARGE_MA: i64 = -150;
 const DISCHARGE_SUSTAIN_MS: u64 = 30_000;
-/// How long the last readable choice stands in for a file that can't be read.
 const UNREADABLE_MS: u64 = 3_000;
 
-/// Pause entry across brief dropouts or an isolated contrary reading.
-/// Recovery requires continuous positive evidence, even across a restart.
 #[derive(Default)]
 pub struct Debounce {
     since: Option<u64>,
@@ -81,12 +72,9 @@ impl Debounce {
     }
 }
 
-/// An update or a move to another folder takes far less.
 const GONE_MS: u64 = 10 * 60_000;
-/// Nobody depends on a closed Mac any more, and the screen had time to lock.
 const OPEN_MS: u64 = 60_000;
 
-/// Whether the app went to the Trash and its service has to go, too.
 #[derive(Default)]
 pub struct Abandoned {
     gone: Option<u64>,
@@ -94,7 +82,6 @@ pub struct Abandoned {
 }
 
 impl Abandoned {
-    /// A dry run doesn't wait for the app to come back.
     pub fn update(&mut self, gone: bool, lid: Option<bool>, now: u64, dry: bool) -> bool {
         let lasts = |since: &mut Option<u64>, so: bool, need: u64| {
             *since = so.then(|| since.unwrap_or(now));
@@ -105,11 +92,8 @@ impl Abandoned {
     }
 }
 
-/// A temperature nobody could read again counts for this long.
 pub const CELSIUS_MS: u64 = 5 * 60_000;
 
-/// Whether heat with the lid closed has lasted long enough. With the lid open
-/// macOS looks after it alone.
 pub fn overheated(
     signal: &mut Debounce,
     heat: Heat,
@@ -132,8 +116,6 @@ pub struct Drain {
     pub baseline: Option<u8>,
 }
 
-/// At low charge, persistent negative current outranks a stale charging
-/// bit. Without current, require a measured drop before starting the timer.
 pub fn discharging(
     drain: &mut Drain,
     power: Power,
@@ -180,8 +162,6 @@ impl Protection {
         now: u64,
         up: u64,
     ) {
-        // Use continuous time for freshness, awake time for sampling. Neither
-        // the service outage nor a system sleep contributes to entry.
         let fresh = now
             .checked_sub(self.sampled_ms)
             .is_some_and(|age| age <= 2 * CHECKPOINT_MS);
@@ -193,10 +173,8 @@ impl Protection {
         mem.closed_ms = mem.closed_ms.max(self.closed_ms);
         mem.closed_awake |= self.closed_awake;
         mem.power_muted |= self.power_muted;
-        // A change since then happened while nobody was looking.
         mem.off_at = self.off_at.or(mem.off_at);
         if let Some(reason) = self.held {
-            // Also so that the end of this hold lets a closed Mac sleep.
             mem.holding = true;
             mem.reason = Some(reason);
             mem.linger_ms = self.linger_ms;
@@ -235,8 +213,6 @@ impl Protection {
     }
 }
 
-/// A read that fails once is no new choice. Letting go for a moment would put
-/// a closed Mac to sleep.
 #[derive(Default)]
 pub struct LastGood(Option<(Conditions, u64)>);
 
@@ -253,8 +229,6 @@ impl LastGood {
     }
 }
 
-/// An adapter edge can precede powerd's answer. Retry a disagreement on
-/// the next tick without treating the adapter alone as a power source.
 #[derive(Default)]
 pub struct PowerProbe {
     last_external: Option<bool>,
@@ -278,7 +252,6 @@ impl PowerProbe {
     }
 }
 
-/// Only substitute battery power when two independent battery properties agree.
 pub fn confirm_power(source: Power, bat: macos::BatteryInfo) -> Power {
     if source == Power::Unknown
         && bat.external == Some(false)
@@ -306,13 +279,10 @@ mod tests {
         let open = Some(false);
         assert!(!a.update(true, open, 0, false));
         assert!(!a.update(true, open, GONE_MS - 1, false));
-        // An update puts it back in between.
         assert!(!a.update(false, open, GONE_MS, false));
         assert!(!a.update(true, open, GONE_MS + 1, false));
         assert!(!a.update(true, open, 2 * GONE_MS, false));
         assert!(a.update(true, open, 2 * GONE_MS + 1, false));
-        // Someone may be connected to a closed Mac, and a lid that just
-        // opened still has to lock the screen.
         let later = 9 * GONE_MS;
         assert!(!a.update(true, Some(true), later, false));
         assert!(!a.update(true, None, later, false));
@@ -377,7 +347,6 @@ mod tests {
         }
         assert!(t.reaches(true, 41, 201));
         assert!(!t.reaches(true, 41, 206));
-        // With the lid open macOS looks after the heat itself.
         for sec in 207..=300 {
             assert!(!t.reaches(false, 55, sec));
         }
@@ -532,8 +501,6 @@ mod tests {
                     assert!(!force);
                     old
                 });
-                // The first forced read still sees the old supply. It is not
-                // safe to act on just the adapter, in either direction.
                 let stale = probe.read(external, false, |force| {
                     assert!(force);
                     old

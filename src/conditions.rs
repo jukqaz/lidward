@@ -1,7 +1,3 @@
-//! What the user chose. The app and `lidward set` write one small file; the
-//! daemon only reads it. Nothing stays awake unless asked to, and no value
-//! can turn off the stop on overheating or an almost empty battery.
-
 use crate::files;
 use crate::state::{Power, BATTERY_FLOOR, CLOSED_HOURS};
 use serde::{Deserialize, Serialize};
@@ -10,62 +6,37 @@ use std::io;
 use std::ops::RangeInclusive;
 
 pub const FLOORS: RangeInclusive<i64> = 10..=50;
-/// 0 is no limit.
 pub const CLOSED_LIMITS: RangeInclusive<i64> = 0..=12;
-/// Battery temperature in °C.
 pub const HEAT_STOPS: RangeInclusive<i64> = 40..=55;
-/// How long the heat has to last.
 pub const HEAT_SECS: u64 = 60;
-/// How long a hold outlasts the power, in seconds.
 pub const POWER_WAITS: RangeInclusive<i64> = 0..=600;
-/// The thermal pressure at which macOS itself calls the Mac overheated. It
-/// ends a hold whatever the battery's temperature is.
 pub const OVERHEATED: u64 = 3;
-/// How much sooner a closed Mac stops on battery, in °C.
 pub const SOONER: i64 = 5;
-/// How far it has to cool down again, so a reading at the limit can't flap.
 const COOLED: i64 = 3;
-/// Also bounds a timer after the wall clock is set back.
 pub const TIMER_MAX_S: i64 = 24 * 3600;
 
-/// How hot the Mac is, as far as it can be read.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Heat {
-    /// What macOS reports, 0 to 4.
     pub pressure: Option<u64>,
-    /// Of the battery.
     pub celsius: Option<i64>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(default)]
 pub struct Conditions {
-    /// Stay awake until this wall-clock second.
     pub until: Option<i64>,
-    /// Stay awake until told otherwise.
     pub unlimited: bool,
-    /// When the user last turned it off. Power that was connected then has to
-    /// come back before it counts again.
     pub off_at: Option<i64>,
-    /// Turn on by itself while external power is connected.
     pub on_power: bool,
-    /// Stay awake with the lid closed, too.
     pub awake_closed: bool,
-    /// Keep the display on, too.
     pub display: bool,
-    /// Lock the screen when the lid opens on a Mac that stayed awake.
     pub lock_on_open: bool,
-    /// The battery temperature in °C that ends a hold with the lid closed. On
-    /// battery it is `SOONER` less.
     pub heat_stop: u8,
-    /// How long to stay awake after the power is gone, in seconds.
     pub power_wait: u16,
     pub battery_floor: u8,
-    /// How long a closed Mac may stay awake on battery.
     pub closed_hours: u8,
 }
 
-/// Nothing is on until the user turns it on.
 impl Default for Conditions {
     fn default() -> Self {
         Conditions {
@@ -85,7 +56,6 @@ impl Default for Conditions {
 }
 
 impl Conditions {
-    /// On by itself while external power is connected.
     pub fn plugged_in() -> Self {
         Conditions {
             on_power: true,
@@ -93,9 +63,6 @@ impl Conditions {
         }
     }
 
-    /// In place of a file nobody can read: someone may depend on reaching a
-    /// closed Mac on power, but nothing extends a hold on battery and the
-    /// screen doesn't stay open.
     pub fn unreadable() -> Self {
         Conditions {
             lock_on_open: true,
@@ -138,7 +105,6 @@ impl Conditions {
         files::write_atomic(&files::conditions_path(), &data, 0o644, true)
     }
 
-    /// The end of a running timer.
     pub fn timer(&self, now_s: i64) -> Option<i64> {
         self.until
             .filter(|t| (1..=TIMER_MAX_S).contains(&t.saturating_sub(now_s)))
@@ -155,8 +121,6 @@ impl Conditions {
         }
     }
 
-    /// Whether a closed Mac is too hot, or still is after a stop. On battery,
-    /// where it may be in a bag, both signals count sooner.
     pub fn too_hot(&self, heat: Heat, power: Power, stopped: bool) -> Option<bool> {
         let sooner = power == Power::Battery;
         let limit = i64::from(self.heat_stop)
@@ -169,12 +133,10 @@ impl Conditions {
     }
 }
 
-/// Why the Mac stays awake.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Reason {
     Timer,
-    /// Without an end.
     On,
     Ac,
 }
@@ -189,11 +151,9 @@ impl Reason {
     }
 }
 
-/// What the user asked for, as of now.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Reasons {
     pub until: Option<i64>,
-    /// That time is still to come.
     pub timer: bool,
     pub unlimited: bool,
     pub off_at: Option<i64>,
@@ -202,7 +162,6 @@ pub struct Reasons {
 }
 
 impl Reasons {
-    /// Why to hold on this supply. Unknown power never starts or ends a hold.
     pub fn on(self, power: Power) -> Option<Reason> {
         match power {
             Power::Unknown => None,
@@ -212,12 +171,10 @@ impl Reasons {
         }
     }
 
-    /// Whether the user ever asked for anything.
     pub fn used(self) -> bool {
         self.on_power || self.unlimited || self.until.is_some() || self.off_at.is_some()
     }
 
-    /// Turned on by hand: it holds on any supply, even an unknown one.
     pub fn by_hand(self) -> bool {
         self.timer || self.unlimited
     }
@@ -328,10 +285,8 @@ mod tests {
         ] {
             assert!(!at(&c, power, Some(limit - 1), 0, false));
             assert!(at(&c, power, Some(limit), 0, false));
-            // It has to cool down by three degrees.
             assert!(at(&c, power, Some(limit - 3), 0, true));
             assert!(!at(&c, power, Some(limit - 4), 0, true));
-            // macOS outranks the temperature, also without one.
             for celsius in [None, Some(20)] {
                 assert!(!at(&c, power, celsius, pressure - 1, false));
                 assert!(at(&c, power, celsius, pressure, false));

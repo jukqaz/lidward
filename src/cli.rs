@@ -1,5 +1,3 @@
-//! Command-line interface.
-
 use crate::apps;
 use crate::conditions::{self, Conditions, HEAT_SECS, OVERHEATED, SOONER, TIMER_MAX_S};
 use crate::daemon;
@@ -16,7 +14,6 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// Exit codes: 0 ok, 1 error, 2 usage, 3 not installed or not running.
 pub const EXIT_ERROR: i32 = 1;
 const EXIT_USAGE: i32 = 2;
 const EXIT_NOT_RUNNING: i32 = 3;
@@ -104,7 +101,6 @@ fn awake(text: &str) -> Result<Awake, String> {
     }
 }
 
-/// Anything left out stays as it is.
 #[derive(Args, Clone, Copy, Default, PartialEq)]
 struct Choices {
     /// Stay awake for 1m to 24h, e.g. 90m or 3h, or "forever", on power or battery.
@@ -169,7 +165,6 @@ impl Choices {
 
 pub fn run() -> i32 {
     let cli = Cli::parse();
-    // The daemon and guard keep ignoring SIGPIPE so a broken child pipe can't kill them.
     if !matches!(cli.command, Cmd::Daemon { .. } | Cmd::Guard) {
         crate::ffi::restore_default_sigpipe();
     }
@@ -192,8 +187,6 @@ pub fn run() -> i32 {
     }
 }
 
-// ---------- helpers ----------
-
 fn flag(v: Option<bool>) -> &'static str {
     match v {
         Some(true) => "1",
@@ -202,7 +195,6 @@ fn flag(v: Option<bool>) -> &'static str {
     }
 }
 
-/// A policy decision is not evidence that powerd applied it.
 fn flag_issue(s: &Status) -> Option<&'static str> {
     match (s.phase.as_str(), s.sleep_disabled) {
         ("unknown-power", _) => None,
@@ -315,7 +307,6 @@ fn wait_text(c: &Conditions) -> String {
     }
 }
 
-/// Everything the user chose, as `status` and `set` show it.
 fn choice_rows(c: &Conditions, muted: bool) -> String {
     [
         ("stay awake", choice_text(c, muted)),
@@ -329,13 +320,10 @@ fn choice_rows(c: &Conditions, muted: bool) -> String {
     .concat()
 }
 
-// ---------- set ----------
-
 fn set(choices: &Choices) -> i32 {
     let now = files::now_s();
     let change = || -> io::Result<Conditions> {
         let _lock = files::control_lock()?;
-        // Start over from the safe choices if the previous file is unreadable.
         let previous = Conditions::load().unwrap_or_else(|_| Conditions::unreadable());
         let c = choices.apply(previous, now);
         c.save()?;
@@ -360,8 +348,6 @@ fn set(choices: &Choices) -> i32 {
         }
     }
 }
-
-// ---------- status ----------
 
 fn status(json: bool) -> i32 {
     let now = files::now_s();
@@ -479,7 +465,6 @@ fn status(json: bool) -> i32 {
     }
 }
 
-/// What the service can't tell about itself.
 fn print_repairs() {
     if files::plist_path().exists() && !files::guard_plist_path().exists() {
         println!("  REPAIR         guard job missing: rerun `sudo lidward install`");
@@ -492,8 +477,6 @@ fn print_repairs() {
         println!("  unclean stops  {n} (see `lidward logs --grep unclean`)");
     }
 }
-
-// ---------- logs ----------
 
 fn logs(
     lines: Option<usize>,
@@ -559,7 +542,6 @@ fn logs(
     }
 }
 
-/// Reads what is added to a log, across rotations.
 struct Follow {
     path: PathBuf,
     file: Option<(u64, File)>,
@@ -588,7 +570,6 @@ impl Follow {
         let current = fs::metadata(&self.path).map(|m| m.ino()).ok();
         self.rest(&mut line);
         if current.is_some() && current != self.file.as_ref().map(|(ino, _)| *ino) {
-            // Rotated: the old segment is read to its end by now.
             self.partial.clear();
             self.file = Self::open(&self.path);
             self.rest(&mut line);
@@ -666,7 +647,6 @@ mod tests {
         assert!(forever.unlimited && forever.on_power && forever.until.is_none());
         let hour = choose(forever, &["--for", "1h"]);
         assert_eq!((hour.until, hour.unlimited), (Some(3_700), false));
-        // Off lets the Mac sleep now. Any later choice counts again.
         let off = choose(hour, &["--for", "off"]);
         let expected = Conditions {
             off_at: Some(100),
@@ -688,7 +668,6 @@ mod tests {
             ..start
         };
         assert_eq!(choose(old, &["--floor", "30"]).until, None);
-        // What the app sends survives the file.
         let c = choose(start, &["--awake-closed", "off", "--heat-stop", "45"]);
         let text = serde_json::to_string(&c).unwrap();
         assert_eq!(Conditions::parse(&text).unwrap(), c);
@@ -758,8 +737,6 @@ mod tests {
         assert_eq!(seen, ["one", "two", "last", "first", "second"]);
     }
 
-    /// Every phase line `lidward status` prints, including the ones that flag
-    /// a mismatch between the decision and what powerd reports.
     #[test]
     fn status_lines() {
         use std::fmt::Write as _;

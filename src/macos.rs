@@ -1,7 +1,3 @@
-//! Everything that touches macOS. Reads go through public `IOKit`, libproc and
-//! notify(3) calls; writes are fixed system commands with a timeout
-//! (`pmset`, `caffeinate`) and one public power assertion.
-
 use crate::ffi;
 use crate::state::Power;
 use core_foundation::base::CFType;
@@ -23,8 +19,6 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use wait_timeout::ChildExt;
 
-/// Cache only a successful registration. During early startup notify(3) may
-/// be unavailable, so the next power or thermal sample must be able to retry.
 fn notify_token(
     cell: &Mutex<Option<c_int>>,
     register: impl FnOnce() -> Option<c_int>,
@@ -39,10 +33,7 @@ fn notify_token(
 }
 
 pub const CMD_TIMEOUT: Duration = Duration::from_secs(5);
-/// macOS locks a moment after the display turned off.
 const LOCK_WAIT: Duration = Duration::from_secs(2);
-
-// ---------- errors ----------
 
 #[derive(Debug, thiserror::Error)]
 pub enum CmdError {
@@ -69,8 +60,6 @@ pub enum CmdError {
     },
 }
 
-/// Run a fixed command with a timeout. A hung command is killed, so it can
-/// never freeze the daemon loop.
 pub fn run(program: &str, args: &[&str], timeout: Duration) -> Result<String, CmdError> {
     let start = Instant::now();
     let mut child = Command::new(program)
@@ -110,8 +99,6 @@ pub fn run(program: &str, args: &[&str], timeout: Duration) -> Result<String, Cm
     }
 }
 
-/// Drain both streams concurrently. A descendant may inherit a pipe: keep
-/// output already read and close our end at the same deadline as the command.
 fn drain(
     pipe: Option<impl Read + AsFd + Send + 'static>,
     deadline: Instant,
@@ -143,21 +130,16 @@ fn drain(
     })
 }
 
-/// Whether the menu bar app runs, wherever it is. True if nobody can tell.
 pub fn app_runs() -> bool {
     let found = run("/usr/bin/pgrep", &["-x", "Lidward"], Duration::from_secs(5));
-    // 1 means that nothing matched.
     !matches!(found, Err(CmdError::Failed { code: Some(1), .. }))
 }
 
-/// Has launchd stop the job this process runs in, and forget it.
 pub fn unload(label: &str) -> Result<(), CmdError> {
     let job = format!("system/{label}");
     spawn_detached("/bin/launchctl", &["bootout", &job])
 }
 
-/// Start a short-lived helper and reap it on a thread. Used for `caffeinate`
-/// holds that must outlive the call but never the given number of seconds.
 fn spawn_detached(program: &str, args: &[&str]) -> Result<(), CmdError> {
     let mut child = Command::new(program)
         .args(args)
@@ -175,14 +157,8 @@ fn spawn_detached(program: &str, args: &[&str]) -> Result<(), CmdError> {
     Ok(())
 }
 
-// ---------- reads ----------
-
-/// How long a cached power source is trusted without a change notification.
 const POWER_RECHECK_MS: u64 = 30_000;
 
-/// Which source is powering the Mac right now. Asking powerd costs an IPC
-/// round trip, so the answer is kept until macOS posts a power source change
-/// (or for `POWER_RECHECK_MS`, in case a notification is missed).
 pub fn power() -> Power {
     power_source(false)
 }
@@ -193,7 +169,6 @@ pub(crate) fn power_source(refresh: bool) -> Power {
     let token = notify_token(&TOKEN, || {
         ffi::notify_register("com.apple.system.powersources.source")
     });
-    // The first check after registering always reports a change.
     let changed = token.is_none_or(ffi::notify_changed);
     let now = monotonic_ms();
     let mut last = LAST
@@ -214,7 +189,6 @@ fn cached_power(
         }
     }
     let p = read();
-    // Retry an unavailable source on the next tick, even without a notification.
     *last = (p != Power::Unknown).then_some((p, now));
     p
 }
@@ -227,10 +201,6 @@ fn read_power() -> Power {
     }
 }
 
-/// Reads one property of the first service of `class`. The service lookup is
-/// the expensive part and these services live as long as the Mac is up, so
-/// each one is looked up once. A missing value looks the service up again in
-/// case it was replaced.
 fn registry_property(class: &'static str, key: &str) -> Option<CFType> {
     static SERVICES: Mutex<Vec<(&str, ffi::IoService)>> = Mutex::new(Vec::new());
     let key = CFString::new(key);
@@ -242,7 +212,6 @@ fn registry_property(class: &'static str, key: &str) -> Option<CFType> {
         if let Some(v) = services[i].1.property(&key) {
             return Some(v);
         }
-        // Dropping the stale service releases it.
         services.swap_remove(i);
     }
     let service = ffi::IoService::matching(class)?;
@@ -262,8 +231,6 @@ fn as_i64(value: &CFType) -> Option<i64> {
     value.downcast::<CFNumber>()?.to_i64()
 }
 
-/// The live kernel value of `SleepDisabled` (not the saved preference that
-/// `pmset -g` prints, which powerd applies a moment later).
 pub fn sleep_disabled() -> Option<bool> {
     as_bool(&registry_property("IOPMrootDomain", "SleepDisabled")?)
 }
@@ -272,7 +239,6 @@ pub fn lid_closed() -> Option<bool> {
     as_bool(&registry_property("IOPMrootDomain", "AppleClamshellState")?)
 }
 
-/// The kernel's current lid-close policy, not proof of a physical monitor.
 pub fn clamshell_causes_sleep() -> Option<bool> {
     as_bool(&registry_property(
         "IOPMrootDomain",
@@ -283,7 +249,6 @@ pub fn clamshell_causes_sleep() -> Option<bool> {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BatteryInfo {
     pub percent: Option<u8>,
-    /// Negative while discharging, in mA.
     pub amperage_ma: Option<i64>,
     pub external: Option<bool>,
     pub charging: Option<bool>,
@@ -301,16 +266,12 @@ pub fn battery() -> BatteryInfo {
     }
 }
 
-/// What the app shows about the Mac. Decisions depend only on `celsius`.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(default)]
 pub struct Readings {
     pub charging: Option<bool>,
-    /// Until the battery is empty, or full while charging.
     pub minutes: Option<i64>,
-    /// Of the battery.
     pub celsius: Option<i64>,
-    /// The highest the battery has recorded in its life.
     pub celsius_max: Option<i64>,
 }
 
@@ -320,7 +281,6 @@ pub fn readings() -> Readings {
         |value: Option<CFType>, limit: i64| as_i64(&value?).filter(|n| (1..limit).contains(n));
     let inside =
         |holder: Option<CFType>, key: &str| ffi::dictionary_value(&holder?, &CFString::new(key));
-    // macOS 27 keeps the temperature in the pack.
     let pack = |key: &str| {
         let data = registry_property("AppleSmartBatteryPack", "BatteryData");
         inside(data.or_else(|| get("BatteryData")), key)
@@ -328,14 +288,12 @@ pub fn readings() -> Readings {
     let celsius = get("Temperature").or_else(|| pack("Temperature"));
     Readings {
         charging: get("IsCharging").and_then(|v| as_bool(&v)),
-        // 65535 is unknown.
         minutes: number(get("TimeRemaining"), 65_535),
         celsius: number(celsius, 10_000).map(|n| (n + 50) / 100),
         celsius_max: number(inside(pack("LifetimeData"), "MaximumTemperature"), 100),
     }
 }
 
-/// Darwin thermal pressure: 0 nominal, 1 moderate, 2 heavy, 3 trapping, 4 sleeping.
 pub fn thermal_pressure() -> Option<u64> {
     static TOKEN: Mutex<Option<c_int>> = Mutex::new(None);
     let token = notify_token(&TOKEN, || {
@@ -344,8 +302,6 @@ pub fn thermal_pressure() -> Option<u64> {
     ffi::notify_state(token)
 }
 
-/// The outermost app bundle for anything inside a `.app`, otherwise the
-/// executable itself.
 pub fn process_app(pid: u32) -> Option<String> {
     let path = ffi::process_path(c_int::try_from(pid).ok()?)?;
     Some(app_path(&path).to_string())
@@ -357,20 +313,17 @@ pub fn app_path(path: &str) -> &str {
         .unwrap_or(path)
 }
 
-/// What people call it: the name without its folder or `.app`.
 pub fn app_label(path: &str) -> &str {
     let name = path.rsplit('/').next().unwrap_or(path);
     name.strip_suffix(".app").unwrap_or(name)
 }
 
-/// Part of macOS, except its command-line tools and the apps people open.
 pub fn system_service(path: &str) -> bool {
     ["/System/Library/", "/usr/libexec/", "/usr/sbin/", "/sbin/"]
         .iter()
         .any(|dir| path.starts_with(dir))
 }
 
-/// Identifies the current boot.
 pub fn boot_id() -> String {
     ffi::sysctl_string("kern.bootsessionuuid").unwrap_or_default()
 }
@@ -390,20 +343,14 @@ fn clock_ms(clock: ClockId) -> u64 {
     ts.tv_sec().cast_unsigned() * 1000 + ts.tv_nsec().cast_unsigned() / 1_000_000
 }
 
-/// Monotonic, keeps counting while the Mac sleeps, immune to clock changes.
 pub fn monotonic_ms() -> u64 {
     clock_ms(ClockId::CLOCK_MONOTONIC)
 }
 
-/// Monotonic, stops while the Mac sleeps. The gap to `monotonic_ms` is sleep time.
 pub fn uptime_ms() -> u64 {
     clock_ms(ClockId::from_raw(libc::CLOCK_UPTIME_RAW))
 }
 
-// ---------- waiting ----------
-
-/// Stop signals interrupt the tick without waking the daemon for file changes.
-/// EVFILT_SIGNAL also records delivery just before the wait begins.
 pub struct Wake(Option<Kqueue>);
 
 impl Wake {
@@ -465,8 +412,6 @@ fn sleep_slices(ms: u64, stop: &AtomicBool) {
     }
 }
 
-// ---------- writes ----------
-
 pub fn set_sleep_disabled(on: bool) -> Result<(), CmdError> {
     run(
         "/usr/bin/pmset",
@@ -480,9 +425,6 @@ pub fn sleep_now() -> Result<(), CmdError> {
     run("/usr/bin/pmset", &["sleepnow"], CMD_TIMEOUT).map(|_| ())
 }
 
-/// Lock the session on the display. macOS has no public call for it; turning
-/// the display off locks as soon as the Lock Screen settings ask for the
-/// password "immediately". No private API and no input is sent.
 pub fn lock_screen() -> Result<(), CmdError> {
     if screen_locked() == Some(true) {
         return Ok(());
@@ -498,7 +440,6 @@ pub fn lock_screen() -> Result<(), CmdError> {
     Ok(())
 }
 
-/// What macOS reports, or `None` if it doesn't.
 fn screen_locked() -> Option<bool> {
     let root = run("/usr/sbin/ioreg", &["-n", "Root", "-d1"], CMD_TIMEOUT).ok()?;
     console_locked(&root)
@@ -517,9 +458,6 @@ fn console_locked(root: &str) -> Option<bool> {
     }
 }
 
-/// macOS refuses `pmset sleepnow` while the kernel still has
-/// `SleepDisabled=1`, and powerd applies a just-written 0 a moment later.
-/// An unreadable flag does not confirm release.
 pub fn wait_sleep_allowed(limit: Duration) -> bool {
     let start = Instant::now();
     loop {
@@ -533,15 +471,12 @@ pub fn wait_sleep_allowed(limit: Duration) -> bool {
     }
 }
 
-/// Declare user activity so a dark wake becomes a full wake.
 pub fn promote_wake(seconds: u64) -> Result<(), CmdError> {
     spawn_detached("/usr/bin/caffeinate", &["-u", "-t", &seconds.to_string()])
 }
 
 const DISPLAY_NAME: &str = "lidward: keep the display awake so the screen doesn't lock";
 
-/// A local ID can outlive powerd's record. Only an affirmative snapshot
-/// for this process can tell us the assertion has disappeared.
 pub fn display_active(pid: u32) -> Option<bool> {
     let all = ffi::assertions_by_process()?;
     if all.is_empty() {
@@ -563,7 +498,6 @@ pub fn display_active(pid: u32) -> Option<bool> {
     Some(false)
 }
 
-/// Released on drop or when the daemon or installer exits.
 pub struct DisplayAssertion {
     id: Option<u32>,
 }
@@ -577,7 +511,6 @@ impl DisplayAssertion {
         self.id.is_some()
     }
 
-    /// Never forget a potentially live ID on a failed read or release.
     pub fn forget_if_lost(&mut self, active: Option<bool>) -> bool {
         active == Some(false) && self.id.take().is_some()
     }
@@ -639,7 +572,6 @@ mod tests {
 
     #[test]
     fn display_release_failure_retries_the_same_id_and_never_duplicates_it() {
-        // Never pass synthetic IDs to IOKit, including on panic.
         let mut a = std::mem::ManuallyDrop::new(DisplayAssertion::new());
         let no_create = || panic!("unexpected create");
         let no_release = |_| panic!("unexpected release");
@@ -700,7 +632,6 @@ mod tests {
     #[test]
     fn run_does_not_wait_for_a_grandchild_holding_the_pipe() {
         let t = Instant::now();
-        // The shell exits at once, but its background `sleep` keeps stdout open.
         let r = run(
             "/bin/sh",
             &["-c", "sleep 4 & echo started"],
@@ -714,7 +645,6 @@ mod tests {
         );
     }
 
-    /// Holds a real display assertion for a moment on this Mac.
     #[test]
     #[ignore = "creates a real power assertion on this Mac"]
     fn display_assertion_round_trip() {
@@ -754,8 +684,6 @@ mod tests {
         let t = Instant::now();
         wake.wait(5_000, &flag);
         sender.join().unwrap();
-        // kqueue can wake this thread before a different thread runs the
-        // signal handler. Both must finish within the original one second.
         while !flag.load(Ordering::Relaxed) && t.elapsed() < Duration::from_secs(1) {
             std::thread::sleep(Duration::from_millis(1));
         }
@@ -788,7 +716,6 @@ mod tests {
 
     #[test]
     fn cached_reads_stay_consistent() {
-        // Repeated reads go through the cached service and power source.
         let first = (
             power(),
             lid_closed(),
