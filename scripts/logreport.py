@@ -152,7 +152,7 @@ def slept(log):
             continue
         for later in log.events[i:]:
             fell = later["t"] - later.get("slept_s", 0) - e["t"]
-            if later["event"] == "system_sleep" and fell <= 150:
+            if later["event"] in ("system_sleep", "Sleep") and fell <= 150:
                 yield e["t"], True, f"{max(fell, 0):.0f}초 뒤 잠듦"
             elif later["t"] - e["t"] > 150 and "by" not in later:
                 yield e["t"], False, "요청했지만 150초 안에 잠들지 않음"
