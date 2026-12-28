@@ -393,20 +393,26 @@ mod tests {
 
     #[test]
     fn negative_current_and_falling_capacity_protect_only_after_sustained_drain() {
-        for power in [Power::Ac] {
-            let mut drain = Drain::default();
-            for sec in 0..=90 {
-                let bat = macos::BatteryInfo {
-                    percent: Some(10),
-                    charging: Some(true),
-                    amperage_ma: Some(if sec % 19 == 0 { -120 } else { -800 }),
-                    ..Default::default()
-                };
-                assert_eq!(
-                    discharging(&mut drain, power, bat, FLOOR, false, sec * TICK_MS, false),
-                    sec >= 30
-                );
-            }
+        let mut drain = Drain::default();
+        for sec in 0..=90 {
+            let bat = macos::BatteryInfo {
+                percent: Some(10),
+                charging: Some(true),
+                amperage_ma: Some(if sec % 19 == 0 { -120 } else { -800 }),
+                ..Default::default()
+            };
+            assert_eq!(
+                discharging(
+                    &mut drain,
+                    Power::Ac,
+                    bat,
+                    FLOOR,
+                    false,
+                    sec * TICK_MS,
+                    false
+                ),
+                sec >= 30
+            );
         }
         let mut drain = Drain::default();
         for sec in 0..=90 {
