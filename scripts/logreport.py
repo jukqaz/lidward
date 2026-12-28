@@ -23,6 +23,7 @@ FACTS = ("phase", "reason", "power", "lid", "sd")
 HOLDS = ("holding", "unknown-power")
 GAP = 20 * 60
 LIT = 2
+SAME = 10
 
 
 def text(e):
@@ -80,6 +81,8 @@ class Log:
         elif name == "brightness":
             level = re.match(r"dimmed to (\S+)", text(e))
             now["dimmed"] = level[1] if level else "released" not in text(e) and now.get("dimmed", False)
+            if level:
+                now["meant"] = round(100 * float(re.search(r"restore ([\d.]+)", text(e))[1]))
             if "released" in text(e):
                 now["returned"] = e["t"]
 
@@ -212,7 +215,9 @@ def dimmed(log):
         if lid == "closed":
             yield e["t"], level <= (0 if was.get("dimmed") else LIT), f"닫고 {after}초 뒤 실제 밝기 {level}%"
         elif lid == "open" and e["t"] - was.get("returned", 0) <= 12:
-            yield e["t"], level > 0, f"열고 {after}초 뒤 실제 밝기 {level}%"
+            meant = was.get("meant", level) if after == 3 else level
+            same = level > 0 and abs(level - meant) <= SAME
+            yield e["t"], same, f"열고 {after}초 뒤 실제 밝기 {level}%" + ("" if same else f", 닫기 전 {meant}%. 직접 바꿨다면 정상")
 
 
 def idle_dimmed(log):

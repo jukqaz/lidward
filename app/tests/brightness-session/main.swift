@@ -83,7 +83,7 @@ func test(_ name: String, _ run: (Rig) -> Bool) {
     print("\(ok ? "PASS" : "FAIL")  \(name)")
 }
 
-test("update hands off a closed panel without a flash and keeps the remote adjustment") { r in
+test("update hands off a closed panel without a flash and opens at the first level") { r in
     r.close()
     r.adjust()
     guard r.session.canHandOff(lidClosed: true), !r.session.canHandOff(lidClosed: false),
@@ -94,7 +94,7 @@ test("update hands off a closed panel without a flash and keeps the remote adjus
     r.tick(16)
     guard r.panel.writes == [0, 0], r.session.canHandOff(lidClosed: true) else { return false }
     r.tick(17, false)
-    return r.panel.writes == [0, 0, 0.42] && !r.session.ownsPanel
+    return r.panel.writes == [0, 0, 0.64] && !r.session.ownsPanel
 }
 test("a stable idle dim can update and still restores on input") { r in
     r.tick(0, false)
@@ -127,12 +127,23 @@ test("service replacement tolerates a short gap but never leaves the display dar
     }
     return r.panel.writes == [0, 0.64] && !r.session.ownsPanel
 }
-test("two remote adjustments stay dark and reopen with the latest") { r in
+for (at, idle) in [(2, 500.0), (14, 0), (17, 142)] {
+    test("macOS lighting the closed display to 6% at +\(at)s, last input \(Int(idle))s ago, is not a new choice") { r in
+        r.tick(0, false)
+        for t in 1..<at { r.tick(t) }
+        r.adjust(0.0625, at: at, idle: idle)
+        guard r.panel.value == 0 else { return false }
+        for t in (at + 1)...(at + 50) { r.tick(t, idle: idle + Double(t - at)) }
+        r.tick(at + 51, false)
+        return r.panel.writes == [0, 0, 0.64] && !r.session.ownsPanel
+    }
+}
+test("two changes while closed stay dark and open at the first level") { r in
     r.close()
     r.adjust(0.16)
     r.adjust(0.42, at: 25)
     r.tick(36, false)
-    return r.panel.writes == [0, 0, 0, 0.42] && !r.session.ownsPanel
+    return r.panel.writes == [0, 0, 0, 0.64] && !r.session.ownsPanel
 }
 test("a missing lid reading keeps the dim of a display that may sleep") { r in
     r.close()
@@ -141,7 +152,7 @@ test("a missing lid reading keeps the dim of a display that may sleep") { r in
     r.tick(15, nil)
     guard r.panel.value == 0 else { return false }
     r.tick(16, false)
-    return r.panel.value == 0.42 && !r.session.ownsPanel
+    return r.panel.value == 0.64 && !r.session.ownsPanel
 }
 test("unknown lid preserves an idle dim until the idle timer is disabled") { r in
     r.tick(0, false)
@@ -193,46 +204,6 @@ test("input, partial restore and restart during one continuous lid outage") { r 
     r.tick(303, nil, idle: 1.1)
     return r.panel.writes == [0, 0.64, 0.64] && !r.start().ownsPanel
 }
-test("a pre-close event cannot give a passive change priority over later adjustments") { r in
-    r.close()
-    r.adjust(0.50, at: 10, idle: 11)
-    r.tick(11)
-    r.adjust(0.42, at: 65, idle: 66)
-    r.tick(66, false)
-    return r.panel.value == 0.42 && !r.session.ownsPanel
-}
-for delay in [9, 10] {
-    test("stable darkness preserves a remote change without input at +\(delay)s") { r in
-        r.close()
-        r.adjust(at: 1 + delay, idle: 500)
-        r.tick(15, false)
-        return r.panel.writes == [0, 0, 0.42]
-    }
-}
-test("a relight right after the first zero is not evidence of a remote change") { r in
-    r.tick(0, false)
-    r.tick(1)
-    r.adjust(at: 2, idle: 500)
-    r.tick(3, false)
-    return r.panel.writes == [0, 0, 0.64]
-}
-test("old level arrives a tick before the lid signal") { r in
-    r.close()
-    r.adjust()
-    r.adjust(0.64, at: 17, idle: 3)
-    guard r.panel.value == 0 else { return false }
-    r.tick(18, false)
-    return r.panel.value == 0.42
-}
-test("return to original brightness while the lid really stays closed") { r in
-    r.close()
-    r.adjust()
-    r.adjust(0.64, at: 17)
-    r.tick(18)
-    r.tick(19)
-    r.tick(20, false)
-    return r.panel.value == 0.64
-}
 test("a different choice on opening wins") { r in
     r.close()
     r.adjust()
@@ -249,7 +220,7 @@ test("rejected re-dim reports retry and clears it when dark") { r in
     r.tick(15)
     guard r.session.state == .dark, r.panel.value == 0 else { return false }
     r.tick(16, false)
-    return r.panel.value == 0.42 && r.session.state == .normal
+    return r.panel.value == 0.64 && r.session.state == .normal
 }
 for initial in [true, false] {
     test("partial change with a reported write failure and restart, initial: \(initial)") { r in
@@ -273,7 +244,7 @@ test("a visible but wrong read-back is retried") { r in
     guard r.session.ownsPanel, r.session.state == .retrying else { return false }
     r.panel.echo = nil
     r.tick(18, false)
-    return r.panel.value == 0.42 && !r.session.ownsPanel
+    return r.panel.value == 0.64 && !r.session.ownsPanel
 }
 for userChoice in [nil, Float(0.82)] {
     test("restart after a partial restore, manual change: \(userChoice != nil)") { r in
@@ -332,9 +303,9 @@ test("a partial re-dim cannot become the new target after a restart") { r in
     r.panel.echo = nil
     r.session = r.start()
     r.tick(16, false)
-    return r.panel.value == 0.42 && !r.session.ownsPanel
+    return r.panel.value == 0.64 && !r.session.ownsPanel
 }
-test("a re-dim that can’t be read doesn’t replace the choice") { r in
+test("a re-dim that can’t be read doesn’t replace the first level") { r in
     r.close()
     (r.panel.echo, r.panel.missAfterWrite) = (0.08, 2)
     r.adjust()
@@ -342,16 +313,16 @@ test("a re-dim that can’t be read doesn’t replace the choice") { r in
     for second in 15...20 { r.tick(second) }
     guard r.panel.value == 0 else { return false }
     r.tick(21, false)
-    return r.panel.value == 0.42 && !r.session.ownsPanel
+    return r.panel.value == 0.64 && !r.session.ownsPanel
 }
-test("opening after a partial re-dim restores the choice, not the failed write") { r in
+test("opening after a partial re-dim restores the first level, not the failed write") { r in
     r.close()
     r.panel.echo = 0.08
     r.adjust()
     guard r.session.state == .retrying, r.panel.value == 0.08 else { return false }
     r.panel.echo = nil
     r.tick(15, false)
-    return r.panel.value == 0.42 && !r.session.ownsPanel
+    return r.panel.value == 0.64 && !r.session.ownsPanel
 }
 test("a local choice after a partial re-dim survives opening") { r in
     r.close()
@@ -373,27 +344,6 @@ test("a fresh local change during a retry is left alone") { r in
     return r.panel.value == 0.82 && !r.session.ownsPanel
 }
 
-test("unreported changes still work after restarting") { r in
-    r.close()
-    r.adjust(0.16, idle: 90)
-    r.session = r.start()
-    r.tick(16)
-    r.tick(19)
-    r.adjust(at: 50, idle: 120)
-    r.tick(52, false)
-    return r.panel.value == 0.42 && !r.start().ownsPanel
-}
-test("a change arriving just after a dark restart is not lost during settling") { r in
-    r.close()
-    r.adjust(0.16, idle: 90)
-    r.session = r.start()
-    r.tick(16)
-    r.adjust(0.42, at: 17, idle: 100)
-    guard r.panel.value == 0, r.session.state == .dark else { return false }
-    r.tick(19, idle: 102)
-    r.tick(20, false)
-    return r.panel.value == 0.42
-}
 test("a restart resumes a dark hold of a display that may sleep") { r in
     r.close()
     r.adjust()
@@ -402,17 +352,7 @@ test("a restart resumes a dark hold of a display that may sleep") { r in
     r.tick(16)
     guard r.panel.value == 0, r.session.ownsPanel else { return false }
     r.tick(17, false)
-    return r.panel.value == 0.42 && !r.session.ownsPanel
-}
-test("post-close input in the first second changes the restore level") { r in
-    r.tick(0, false)
-    r.tick(1)
-    r.panel.value = 0.39
-    r.session.tick(status: r.status, idleMinutes: r.idleMinutes, now: r.epoch.advanced(by: .milliseconds(1250))) {
-        0.05
-    }
-    r.tick(2, false)
-    return r.panel.writes == [0, 0, 0.39] && !r.session.ownsPanel
+    return r.panel.value == 0.64 && !r.session.ownsPanel
 }
 test("a user change less than one second after the last open sample survives closing") { r in
     r.tick(0, false)
@@ -439,28 +379,6 @@ test("restart with a relit panel reasserts darkness and retains the saved level"
     r.tick(17, false)
     return r.panel.writes == [0, 0, 0.64] && !r.session.ownsPanel
 }
-test("a change with input stays protected from passive relighting after restart") { r in
-    r.close()
-    r.adjust()
-    r.session = r.start()
-    r.tick(16)
-    r.tick(19)
-    r.adjust(0.73, at: 50, idle: 36)
-    r.tick(52, false)
-    return r.panel.value == 0.42
-}
-test("handoff keeps a remote choice when macOS restores the pre-close level") { r in
-    r.close()
-    r.adjust()
-    guard let prior = BrightnessSession.pending(in: store) else { return false }
-    r.session = r.start()
-    r.session.inherit(prior, status: r.status)
-    r.tick(17)
-    guard r.panel.value == 0, BrightnessSession.pending(in: store) == prior else { return false }
-    r.panel.value = 0.64
-    r.tick(18, false)
-    return r.panel.value == 0.42 && !r.session.ownsPanel
-}
 test("back off repeated denied writes, log once, then recover") { r in
     r.panel.acceptsWrites = false
     r.tick(1)
@@ -481,7 +399,7 @@ test("opening does not wait for dim retry") { r in
     r.panel.value = 0
     r.panel.acceptsWrites = true
     r.tick(16, false)
-    return r.panel.value == 0.42 && !r.session.ownsPanel
+    return r.panel.value == 0.64 && !r.session.ownsPanel
 }
 test("recovery after read failure does not lose the level or spam the log") { r in
     r.close()
@@ -565,17 +483,6 @@ test("opening bypasses a pending restore retry from the closed state") { r in
     r.panel.readable = true
     r.tick(12, false)
     return r.panel.value == 0.64 && !r.session.ownsPanel
-}
-test("restored input source protects the next choice when the original was unreported") { r in
-    r.close()
-    r.adjust(0.16, at: 15, idle: 110)
-    r.session = r.start()
-    r.tick(16)
-    r.tick(19)
-    r.adjust(0.42, at: 26)
-    r.adjust(0.75, at: 57, idle: 31)
-    r.tick(59, false)
-    return r.panel.value == 0.42
 }
 test("expired sample is not used") { r in
     r.tick(0, false)

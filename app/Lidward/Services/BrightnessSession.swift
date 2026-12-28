@@ -14,10 +14,8 @@ final class BrightnessSession {
     }
 
     struct Saved: Codable, Equatable {
-        var level: Float
-        let original: Float
+        let level: Float
         var forLid: Bool
-        var withInput = false
         var idleLevel: Float?
         struct Unconfirmed: Codable, Equatable {
             let restoring: Bool
@@ -54,9 +52,8 @@ final class BrightnessSession {
     private var lidChangedAt: Instant?
     private var idleDimmedAt: Instant?
     private var missingSince: Instant?
-    private var stableZero = false
+    private var relit: Float?
     private var openSample: (at: Instant, value: Float?)?
-    private var possibleOpen: (at: Instant, withInput: Bool)?
     private var failure: (restoring: Bool, count: Int, retryAt: Instant)?
 
     private func store(_ record: Saved?, _ key: String) {
@@ -77,7 +74,7 @@ final class BrightnessSession {
 
     func canHandOff(lidClosed: Bool?) -> Bool {
         guard let saved else { return true }
-        return state == .dark && saved.forLid == lidClosed && possibleOpen == nil && Self.pending(in: defaults) == saved
+        return state == .dark && saved.forLid == lidClosed && Self.pending(in: defaults) == saved
     }
 
     func inherit(_ prior: Saved, status: DaemonStatus) {
@@ -117,17 +114,9 @@ final class BrightnessSession {
         let idleDelay = status.choice.display ? idleMinutes : 0
         if lid == nil && !ownsPanel { lastLid = nil }
         if let lid, lastLid != lid {
-            let rejoining = lastLid == nil && lid && saved?.forLid == true
             lastLid = lid
-            possibleOpen = nil
-            if rejoining && holding && settled && panel.read() == 0 {
-                lidChangedAt = nil
-                stableZero = true
-                recovered(.dark)
-                return
-            }
             lidChangedAt = now
-            stableZero = false
+            relit = nil
             if !lid {
                 openSample = nil
                 failure?.retryAt = now
@@ -142,11 +131,8 @@ final class BrightnessSession {
         }
         var input = Policy.Inputs(
             holding: holding, displayHeld: settled, lidClosed: lid, idleDimMinutes: idleDelay, idleFloor: idleFloor,
-            idleLevel: saved?.idleLevel,
             lidAge: lidChangedAt.map { $0.duration(to: now) / .seconds(1) } ?? .infinity,
-            inputIdle: .infinity, dimmedByUs: ownsPanel, dimmedForLid: saved?.forLid ?? true,
-            closedPanel: saved?.withInput == true ? .adjustedWithInput : (stableZero ? .dark : .settling),
-            brightness: nil)
+            inputIdle: .infinity, dimmedByUs: ownsPanel, dimmedForLid: saved?.forLid ?? true, brightness: nil)
         if holding && settled && idleDelay > 0 {
             if lid == false {
                 input.inputIdle = sessionIdle()
@@ -160,7 +146,6 @@ final class BrightnessSession {
         }
         if !holding || lid == nil { openSample = nil }
         if !Policy.wants(input) {
-            possibleOpen = nil
             if case .restore(let reason) = Policy.decide(input) {
                 restore(reason: reason, now: now, force: false, sessionIdle: sessionIdle)
                 if status.running, lid == false { givenBack = nil }
@@ -179,19 +164,16 @@ final class BrightnessSession {
         }
 
         if failure?.restoring == true { failure = nil }
-        let observed = saved?.unconfirmed?.observed
-        if observed == nil && !ready(now) { return }
+        guard ready(now) else { return }
         guard let current = panel.read(), (0...1).contains(current) else {
             openSample = nil
-            if ready(now) { failed(now, restoring: false) }
+            failed(now, restoring: false)
             return
         }
         input.brightness = current
-        if lid == true, ownsPanel, current > Policy.lit { input.inputIdle = sessionIdle() }
 
         switch Policy.decide(input) {
         case .dim(let reason):
-            guard ready(now) else { return }
             var target = current
             if lid == true, let sample = openSample, let previous = sample.value,
                 previous > current, previous <= 1, !Policy.matches(previous, current),
@@ -203,47 +185,24 @@ final class BrightnessSession {
             idleDimmedAt = lid == false ? now : nil
             let ended = lid == true ? givenBack : nil
             if let ended, ended.showsIdleLevel(current) { target = ended.level }
-            saved = Saved(level: target, original: target, forLid: lid == true, idleLevel: ended?.idleLevel)
+            saved = Saved(level: target, forLid: lid == true, idleLevel: ended?.idleLevel)
             let level = lid == true ? 0 : idleFloor
             if dim(now, from: current, to: level, initial: true) {
                 log("dimmed to \(level) (\(reason); restore \(target))")
             }
-        case .redim(let next):
-            let midway = saved.flatMap { $0.unconfirmed?.interruptedRange(target: $0.level, idle: sessionIdle) }
-            if let next, midway?.contains(next) != true, observed.map({ !Policy.matches($0, next) }) ?? true {
-                remember(next, withInput: Policy.inputAfterClose(input), now: now)
-            }
-            guard ready(now) else { break }
-            let closing = lid == true && saved?.showsIdleLevel(current) == true
+        case .redim:
+            let closing = saved?.showsIdleLevel(current) == true
             let level = lid == true ? 0 : idleFloor
-            if dim(now, from: current, to: level), closing, let saved {
-                log("dimmed to \(level) (lid closed; restore \(saved.original))")
+            if dim(now, from: current, to: level), lid == true, relit != current, let saved {
+                relit = current
+                log("dimmed to \(level) (\(closing ? "lid closed" : "it was \(current)"); restore \(saved.level))")
             }
         case .none:
             openSample = nil
-            if let candidate = possibleOpen, now >= candidate.at.advanced(by: .seconds(2)),
-                let original = saved?.original
-            {
-                remember(original, withInput: candidate.withInput, now: now)
-            }
-            stableZero = current == 0 && input.lidAge >= 2
             recovered(ownsPanel && (current == 0 || lid == false) ? .dark : .normal)
         case .restore:
             break
         }
-    }
-
-    private func remember(_ value: Float, withInput: Bool, now: Instant) {
-        guard var record = saved else { return }
-        if Policy.matches(value, record.original), !Policy.matches(record.level, record.original) {
-            if possibleOpen == nil { possibleOpen = (now, withInput) }
-            guard let candidate = possibleOpen, now >= candidate.at.advanced(by: .seconds(2)) else { return }
-        }
-        possibleOpen = nil
-        if value != record.level { log("brightness changed while closed; restore \(value) on release") }
-        record.level = value
-        record.withInput = record.withInput || withInput
-        saved = record
     }
 
     private func recordWrite(from: Float, restoring: Bool) {
@@ -271,14 +230,12 @@ final class BrightnessSession {
         reason: String, now: Instant = .now, force: Bool = true,
         sessionIdle: () -> TimeInterval = { 0 }
     ) {
-        possibleOpen = nil
         openSample = nil
         guard var record = saved else { return }
         if failure?.restoring == false { failure = nil }
         guard force || ready(now) else { return }
         switch Policy.finishRestore(
             read: panel.read, saved: record.level, idle: !record.forLid && !leftover, idleLevel: record.idleLevel,
-            beforeAdjustment: record.original,
             retrying: record.unconfirmed?.observed,
             interrupted: record.unconfirmed?.interruptedRange(target: record.level, idle: sessionIdle),
             willWrite: { self.recordWrite(from: $0, restoring: true) }, write: panel.write)
@@ -290,7 +247,6 @@ final class BrightnessSession {
             }
             saved = nil
             idleDimmedAt = nil
-            stableZero = false
             recovered(.normal)
             log("released panel (\(reason))")
         case .retry(let observed):
