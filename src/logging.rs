@@ -26,6 +26,15 @@ use tracing_subscriber::fmt::time::FormatTime;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
+/// `eprintln!` ends the process if stderr can't be written, as on a full disk.
+macro_rules! complain {
+    ($($text:tt)*) => {{
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stderr(), $($text)*);
+    }};
+}
+pub(crate) use complain;
+
 pub const CURRENT: &str = "lidward.jsonl";
 pub const APP_CURRENT: &str = "app.jsonl";
 const ARCHIVE_PREFIX: &str = "lidward-";
@@ -119,7 +128,7 @@ impl Rotator {
             raw = self.dir.join(name(n));
         }
         if let Err(e) = fs::rename(self.current(), &raw) {
-            eprintln!("lidward: log rotation failed: {e}");
+            complain!("lidward: log rotation failed: {e}");
         } else {
             let dir = self.dir.clone();
             let limits = self.limits;
@@ -136,7 +145,7 @@ impl Rotator {
             }
         }
         if let Err(e) = self.reopen() {
-            eprintln!("lidward: can't reopen the log: {e}");
+            complain!("lidward: can't reopen the log: {e}");
         }
     }
 }
@@ -176,7 +185,7 @@ fn compress_one(raw: &Path, level: i32) {
     let out = match File::create_new(&tmp) {
         Ok(file) => file,
         Err(e) => {
-            eprintln!("lidward: cannot start compression of {name}: {e}");
+            complain!("lidward: cannot start compression of {name}: {e}");
             return;
         }
     };
@@ -191,7 +200,7 @@ fn compress_one(raw: &Path, level: i32) {
     })();
     if let Err(e) = result {
         let _ = fs::remove_file(&tmp);
-        eprintln!("lidward: compressing {name} failed, kept it uncompressed: {e}");
+        complain!("lidward: compressing {name} failed, kept it uncompressed: {e}");
     }
 }
 
@@ -323,7 +332,7 @@ pub fn install_panic_hook() {
             .location()
             .map_or_default(|l| format!("{}:{}", l.file(), l.line()));
         let backtrace = std::backtrace::Backtrace::force_capture().to_string();
-        eprintln!("lidward panic at {location}: {payload}\n{backtrace}");
+        complain!("lidward panic at {location}: {payload}\n{backtrace}");
         tracing::error!(event = "panic", %location, %backtrace, "panic: {payload}");
     }));
 }
@@ -508,7 +517,7 @@ pub fn tail(files_newest_first: &[PathBuf], n: usize, filter: &Filter) -> (Vec<S
                 lines
             }
             Err(e) => {
-                eprintln!("lidward: can't read {}: {e}", path.display());
+                complain!("lidward: can't read {}: {e}", path.display());
                 complete = false;
                 continue;
             }
@@ -593,7 +602,7 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        archives(dir)
+        panic!("not {n} compressed archives: {:?}", archives(dir));
     }
 
     #[test]
@@ -654,8 +663,7 @@ mod tests {
             .unwrap();
         }
         let a = wait_for_archives(tmp.path(), 3);
-        assert_ne!(a, []);
-        assert!(a.len() <= 3, "kept {} archives", a.len());
+        assert_eq!(a.len(), 3);
         let files = files_newest_first(tmp.path());
         let (lines, complete) = tail(&files, 100, &Filter::default());
         assert!(complete);
@@ -720,13 +728,12 @@ mod tests {
     #[test]
     fn total_size_cap_drops_oldest() {
         let tmp = tempfile::tempdir().unwrap();
-        for i in 0..5 {
-            fs::write(
-                tmp.path()
-                    .join(format!("lidward-2026121{i}T000000Z-0000.jsonl.zst")),
-                vec![0u8; 400],
-            )
-            .unwrap();
+        let day = |ago: i64| {
+            let day = Timestamp::from_second(Timestamp::now().as_second() - ago * 86_400).unwrap();
+            format!("lidward-{}T000000Z-0000.jsonl.zst", day.strftime("%Y%m%d"))
+        };
+        for ago in 1..=5 {
+            fs::write(tmp.path().join(day(ago)), vec![0u8; 400]).unwrap();
         }
         prune(
             tmp.path(),
@@ -740,13 +747,7 @@ mod tests {
             .iter()
             .map(|(p, _)| p.file_name().unwrap().to_string_lossy().to_string())
             .collect();
-        assert_eq!(
-            names,
-            vec![
-                "lidward-20261213T000000Z-0000.jsonl.zst",
-                "lidward-20261214T000000Z-0000.jsonl.zst"
-            ]
-        );
+        assert_eq!(names, [day(2), day(1)]);
     }
 
     #[test]

@@ -33,6 +33,7 @@ final class AppModel {
         didSet { monitor.replacing = work == .installing }
     }
     private var pending = PendingChoice()
+    private var saving = 0
     private var loginEnabled = false
     private var noticesAllowed = true
     private var screenLock: ScreenLock.Answer?
@@ -66,7 +67,7 @@ final class AppModel {
         wifi.start()
         updates.changed = { [weak self] in self?.publish() }
         updates.start { [weak self] recheck in
-            guard let self, self.screen.onConsole, !self.busy, NSApp.modalWindow == nil,
+            guard let self, self.screen.onConsole, !self.busy, self.saving == 0, NSApp.modalWindow == nil,
                 !NSApp.windows.contains(where: { $0.attachedSheet != nil })
             else { return tr("진행 중인 작업을 기다리는 중", "Waiting for another action") }
             return self.waitReason(recheck ? DaemonStatus.load() : self.status, \.updateWaitReason)
@@ -77,6 +78,7 @@ final class AppModel {
             guard let self else { return }
             AppLog.note("app_quit", self.updates.handedOff ? "handed over to the new version" : "the app quit")
             self.wifi.stop()
+            if self.saving > 0 { self.cli.sync {} }
             guard !self.updates.handedOff else { return }
             self.screen.restore(reason: "quit")
         }
@@ -149,9 +151,9 @@ final class AppModel {
 
     private func end(_ ending: Ending) {
         guard ending != .nothing else { return }
-        run {
-            LidwardCLI.exec("/usr/bin/pmset", [ending == .sleep ? "sleepnow" : "displaysleepnow"], timeout: 10)
-        } then: { result in
+        DispatchQueue.global(qos: .userInitiated).async {
+            let action = ending == .sleep ? "sleepnow" : "displaysleepnow"
+            let result = LidwardCLI.exec("/usr/bin/pmset", [action], timeout: 10)
             if !result.ok { AppLog.note("time_up", "\(ending.rawValue) failed: \(result.output)", .error) }
         }
     }
@@ -201,7 +203,7 @@ final class AppModel {
         activityDue = nil
         cli.async {
             let others = OtherApps.read()
-            let logs = LidwardCLI.logs()
+            let logs = LidwardCLI.logs(latest: 20_000)
             let recent = LogEvent.read(logs.output, commandOK: logs.ok)
             DispatchQueue.main.async {
                 self.activity = (others, recent)
@@ -269,9 +271,11 @@ final class AppModel {
     }
 
     private func save(_ arguments: [String], older: Bool = false, then done: @escaping (LidwardCLI.Result) -> Void) {
+        saving += 1
         run {
             LidwardCLI.set(arguments, older: older)
         } then: { result in
+            self.saving -= 1
             let choice = arguments.joined(separator: " ")
             AppLog.note("choice", result.ok ? choice : "\(choice): \(result.output)", result.ok ? .info : .error)
             done(result)
@@ -298,8 +302,14 @@ final class AppModel {
         }
         guard !arguments.isEmpty else { return true }
         pending.set(choice, muted: after.powerMuted)
+        let dimming = choice.display == current.choice.display ? nil : options.idleMinutes
         save(arguments) { result in
-            if !result.ok { self.pending.clear() }
+            if !result.ok {
+                self.pending.clear()
+                var before = self.options
+                before.idleMinutes = dimming ?? before.idleMinutes
+                self.apply(before)
+            }
             self.refresh()
             if !result.ok { Dialogs.notSaved() }
         }
@@ -330,14 +340,15 @@ final class AppModel {
         let (external, seen) = (screen.externalDisplays, screen.seen)
         DispatchQueue.global(qos: .userInitiated).async { [seen] in
             let status = try? JSONSerialization.jsonObject(with: Data(LidwardCLI.status().output.utf8))
+            let slept = LidwardCLI.exec("/usr/bin/pmset", ["-g", "log"])
             AppLog.note(
-                "export", "the log was exported", .info,
+                "export", "the log was exported" + (slept.ok ? "" : " without what macOS noted about sleep"),
+                slept.ok ? .info : .warn,
                 [
                     "version": appVersion, "macos": ProcessInfo.processInfo.operatingSystemVersionString,
                     "external": external, "seen": seen, "watts": LidwardCLI.adapterWatts() ?? 0,
                     "status": status ?? "unknown", "sleep_settings": LidwardCLI.sleepSettings(),
                 ])
-            let slept = LidwardCLI.exec("/usr/bin/pmset", ["-g", "log"])
             let since = Date(timeIntervalSinceNow: -Double(LidwardCLI.logDays) * 86_400)
             let text = LogExport.text(LidwardCLI.logs().output, macOS: slept.output, since: since)
             let saved = (try? Data(text.utf8).write(to: file)) != nil

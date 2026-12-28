@@ -209,7 +209,8 @@ final class BrightnessSession {
                 log("dimmed to \(level) (\(reason); restore \(target))")
             }
         case .redim(let next):
-            if let next, observed.map({ !Policy.matches($0, next) }) ?? true {
+            let midway = saved.flatMap { $0.unconfirmed?.interruptedRange(target: $0.level, idle: sessionIdle) }
+            if let next, midway?.contains(next) != true, observed.map({ !Policy.matches($0, next) }) ?? true {
                 remember(next, withInput: Policy.inputAfterClose(input), now: now)
             }
             guard ready(now) else { break }

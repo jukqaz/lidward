@@ -212,6 +212,11 @@ impl Reasons {
         }
     }
 
+    /// Whether the user ever asked for anything.
+    pub fn used(self) -> bool {
+        self.on_power || self.unlimited || self.until.is_some() || self.off_at.is_some()
+    }
+
     /// Turned on by hand: it holds on any supply, even an unknown one.
     pub fn by_hand(self) -> bool {
         self.timer || self.unlimited

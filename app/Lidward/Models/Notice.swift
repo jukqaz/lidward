@@ -62,14 +62,15 @@ struct Notices {
 
 struct TimeUp {
     private var until: Date?
+    private var offAt: Int?
 
     mutating func happened(_ s: DaemonStatus, now: Date = Date()) -> Bool {
         guard s.running else { return false }
         if s.choice.until != nil {
-            until = s.holding ? s.choice.until : nil
+            (until, offAt) = (s.holding ? s.choice.until : nil, s.offAt)
             return false
         }
-        guard let until, now.timeIntervalSince(until) < 60, !s.wanted else {
+        guard let until, now.timeIntervalSince(until) < 60, !s.wanted, s.offAt == offAt else {
             self.until = nil
             return false
         }

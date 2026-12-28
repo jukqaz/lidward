@@ -9,10 +9,11 @@ of docs/FIELD-TESTS.ko.md. It only reads: nothing changes and nothing is sent.
 """
 
 import json
+import math
 import re
 import subprocess
 import sys
-from collections import Counter
+from collections import defaultdict
 from datetime import datetime
 from itertools import takewhile
 from pathlib import Path
@@ -36,13 +37,15 @@ def parse_duration(length):
 
 class Log:
     def __init__(self, lines, since=0):
-        self.events, self.since, now = [], since, {}
+        self.events, self.since, self.unread, now = [], since, 0, {}
         for line in lines:
             try:
                 e = json.loads(line)
                 e["t"] = datetime.fromisoformat(e["timestamp"].replace("Z", "+00:00")).timestamp()
-                e["event"]
             except (ValueError, KeyError, TypeError):
+                self.unread += bool(line.strip())
+                continue
+            if "event" not in e:
                 continue
             now = dict(now)
             self.follow(e, now)
@@ -56,7 +59,7 @@ class Log:
         if name in ("start", "snapshot"):
             now["version"] = tuple(map(int, e.get("version", "0").split(".")))
         if name == "start":
-            now.update(dry=e.get("dry_run"), booted=e.get("awake_s", 1e9) < 300)
+            now.update(dry=e.get("dry_run"), booted=e.get("awake_s", 1e9) < 300, display=False)
             if now["booted"]:
                 now["screen"] = None
         if not app:
@@ -65,6 +68,7 @@ class Log:
             now.update((k, new) for k, new in re.findall(r"(\w+) \S+ -> ([^\s,]+)", text(e)))
         elif name == "snapshot":
             now["owned"] = "yes" if e.get("owned") else "no"
+            now["display"] = e.get("display_held", now.get("display"))
         elif name == "conditions":
             now["chosen"] = dict(re.findall(r"(\w+): (?:Some\()?([^,)\s]+)", e.get("chosen", "")))
         elif name == "display_hold":
@@ -115,8 +119,12 @@ def closed_on(now):
 
 
 def lasted(log, state):
-    pairs = [(a["t"], b["t"] - b.get("slept_s", 0)) for a, b in zip(log.events, log.events[1:]) if state(a["now"])]
-    minutes = sum(max(0, min(end, start + GAP) - max(start, log.since)) for start, end in pairs) / 60
+    seconds, fell = 0, math.inf
+    for a, b in reversed(list(zip(log.events, log.events[1:]))):
+        fell = b["t"] - b["slept_s"] if "slept_s" in b else fell
+        if state(a["now"]):
+            seconds += max(0, min(b["t"], fell, a["t"] + GAP) - max(a["t"], log.since))
+    minutes = seconds / 60
     if minutes:
         yield log.events[-1]["t"], True, f"모두 {minutes / 60:.1f}시간" if minutes >= 60 else f"모두 {minutes:.0f}분"
 
@@ -164,7 +172,8 @@ def time_ended(log):
 
 def power_cut(log):
     for i, e, now in log.all("linger"):
-        wait = int(now.get("chosen", {}).get("power_wait", 20))
+        told = re.search("for (.+) more", text(e))
+        wait = parse_duration(told[1].replace(" ", "")) if told else int(now.get("chosen", {}).get("power_wait", 20))
         yield log.expect(i, wait + 15, lambda e: e["now"]["power"] == "AC" or e["now"]["phase"] not in HOLDS,
                          lambda e: e["event"] == "conditions", f"유예 {wait}초 ·")
 
@@ -187,8 +196,8 @@ def locked(log):
 def dimmed(log):
     for i, e, was in log.all("changed"):
         if was.get("lid") == "open" and e["now"]["lid"] == "closed" and was.get("app"):
-            done = log.expect(i, 10, lambda e: e["now"].get("dimmed") == "0.0", lambda e: e["now"]["lid"] != "closed",
-                              "어둡게")
+            done = log.expect(i, 10, lambda e: e["now"].get("dimmed") == "0.0",
+                              lambda e: e["now"]["lid"] != "closed" or e["now"]["phase"] not in HOLDS, "어둡게")
             yield done if done and (done[1] or was.get("dimmed")) else None
         if was.get("lid") == "closed" and e["now"]["lid"] == "open" and was.get("app") and was.get("dimmed"):
             yield log.expect(i, 10, lambda e: not e["now"].get("dimmed"), lambda e: e["now"]["lid"] != "open", "복원")
@@ -217,13 +226,14 @@ def time_up(log):
         if e.get("then") == "nothing" or not e.get("away") or (e["then"] == "screen" and was.get("screen") == "off"):
             yield e["t"], True, f"{e.get('then')}, 입력 없이 {e.get('idle_s')}초"
         else:
-            yield log.expect(i, 30, lambda e: e["event"] == "mac" and re.search("off|to sleep", text(e)),
-                             note=e["then"])
+            ends = "to sleep" if e["then"] == "sleep" else "off"
+            yield log.expect(i, 30, lambda e: e["event"] == "mac" and ends in text(e), note=e["then"])
 
 
 def wifi(log):
     for i, e, _ in log.all("wifi", "turning it off and on"):
-        yield log.expect(i, 60, lambda e: text(e) == "the restart is over")
+        end = next((text(e) for e in log.events[i + 1:] if e["event"] == "wifi"), "")
+        yield (e["t"], False, end) if "failed" in end else log.expect(i, 60, lambda e: text(e) == "the restart is over")
 
 
 def notices(log):
@@ -234,7 +244,11 @@ def notices(log):
 def updated(log):
     for i, e, _ in log.all("update", "installing"):
         version = text(e).split()[-1]
-        yield log.expect(i, 300, lambda e: e["event"] == "app_start" and e.get("version") == version, note=version)
+        end = next((text(e) for e in log.events[i + 1:] if e["event"] in ("update", "app_start")), "")
+        if end.startswith("stopped"):
+            yield e["t"], False, f"{version} {end}"
+        elif not end.startswith("postponed"):
+            yield log.expect(i, 300, lambda e: e["event"] == "app_start" and e.get("version") == version, note=version)
 
 
 def removed(log):
@@ -301,10 +315,11 @@ def main():
     source = next((a for a in args if a != "--since"), "lidward")
     if Path(source).suffix:
         with open(source, encoding="utf-8") as f:
-            lines = f.readlines()
+            lines, partly = f.readlines(), False
     else:
         command = [source, "logs", "-n", "1000000", "--json"]
-        lines = subprocess.run(command, capture_output=True, text=True).stdout.splitlines()
+        read = subprocess.run(command, capture_output=True, text=True)
+        lines, partly = read.stdout.splitlines(), read.returncode != 0
     log = Log(lines, since)
     events = [e for e in log.events if e["t"] >= since]
     if all("by" in e for e in events):
@@ -320,12 +335,15 @@ def main():
         for t, _, note in bad[-5:]:
             print(f"          {at(t)}  {note}")
     trouble = [e for e in events if e.get("level") in ("WARN", "ERROR")]
-    kinds = Counter((e["level"], e["event"], re.sub(r"\d+", "N", e.get("error") or text(e))) for e in trouble)
+    kinds = defaultdict(list)
+    for e in trouble:
+        kinds[e["level"], e["event"], re.sub(r"\d+", "N", e.get("error") or text(e))].append(e["t"])
     print(f"\n경고와 오류 {len(trouble)}줄")
-    for (level, event, what), n in kinds.most_common():
-        last = max(e["t"] for e in trouble if (e["level"], e["event"]) == (level, event))
-        print(f"  {n:>3}번  {level:<5} {event}: {what[:140]}  (최근 {at(last)})")
-    sys.exit(1 if failed else 0)
+    for (level, event, what), times in sorted(kinds.items(), key=lambda kind: -len(kind[1])):
+        print(f"  {len(times):>3}번  {level:<5} {event}: {what[:140]}  (최근 {at(max(times))})")
+    if partly or log.unread:
+        print(f"\n읽지 못한 기록이 있음 ({log.unread}줄). 위 판정에서 빠졌습니다.")
+    sys.exit(1 if failed or partly or log.unread else 0)
 
 
 if __name__ == "__main__":

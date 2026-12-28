@@ -10,7 +10,7 @@ use crate::logging::{self, Filter, Level};
 use crate::macos;
 use clap::builder::BoolishValueParser;
 use clap::{Args, Parser, Subcommand};
-use std::fs;
+use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -246,16 +246,19 @@ pub fn phase_text(s: &Status) -> String {
             "awake on battery with the lid closed for {} h: released so the Mac can sleep",
             s.conditions.closed_hours
         ),
-        "unknown-power" => "power source unreadable: changing nothing".into(),
+        "unknown-power" if s.pending_sleep_disabled == Some(false) => {
+            "power source unreadable: release pending".into()
+        }
+        "unknown-power" => "power source unreadable: starting nothing new".into(),
         other => other.into(),
     }
 }
 
-fn choice_text(c: &Conditions) -> String {
-    let otherwise = if c.on_power {
-        "while external power is connected"
-    } else {
-        "off"
+fn choice_text(c: &Conditions, muted: bool) -> String {
+    let otherwise = match (c.on_power, muted) {
+        (true, false) => "while external power is connected",
+        (true, true) => "off until external power is connected again",
+        (false, _) => "off",
     };
     let lid = if c.awake_closed {
         ""
@@ -313,9 +316,9 @@ fn wait_text(c: &Conditions) -> String {
 }
 
 /// Everything the user chose, as `status` and `set` show it.
-fn choice_rows(c: &Conditions) -> String {
+fn choice_rows(c: &Conditions, muted: bool) -> String {
     [
-        ("stay awake", choice_text(c)),
+        ("stay awake", choice_text(c, muted)),
         ("stops", limits_text(c)),
         ("when opened", lock_text(c).into()),
         ("when closed", heat_text(c)),
@@ -340,7 +343,7 @@ fn set(choices: &Choices) -> i32 {
     };
     match change() {
         Ok(c) => {
-            print!("Saved:\n{}", choice_rows(&c));
+            print!("Saved:\n{}", choice_rows(&c, c.off_at.is_some()));
             0
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
@@ -390,7 +393,7 @@ fn status(json: bool) -> i32 {
             if s.dry_run { " [dry-run]" } else { "" }
         );
         println!("  state          {}", phase_text(s));
-        print!("{}", choice_rows(&s.conditions));
+        print!("{}", choice_rows(&s.conditions, s.power_muted));
         let battery = s.battery_percent.map_or_default(|b| {
             format!(
                 " (battery {b}%{})",
@@ -559,44 +562,43 @@ fn logs(
 /// Reads what is added to a log, across rotations.
 struct Follow {
     path: PathBuf,
-    ino: u64,
-    pos: u64,
+    file: Option<(u64, File)>,
     partial: String,
 }
 
 impl Follow {
     fn new(path: PathBuf) -> Self {
-        let (ino, pos) = Self::ident(&path).unwrap_or((0, 0));
+        let file = Self::open(&path).and_then(|(ino, mut file)| {
+            file.seek(SeekFrom::End(0)).ok()?;
+            Some((ino, file))
+        });
         Follow {
             path,
-            ino,
-            pos,
+            file,
             partial: String::new(),
         }
     }
 
-    fn ident(path: &Path) -> Option<(u64, u64)> {
-        fs::metadata(path).map(|m| (m.ino(), m.len())).ok()
+    fn open(path: &Path) -> Option<(u64, File)> {
+        let file = files::open_regular(path).ok()?;
+        Some((file.metadata().ok()?.ino(), file))
     }
 
     fn read(&mut self, mut line: impl FnMut(&str)) {
-        let Some((ino, len)) = Self::ident(&self.path) else {
-            return;
-        };
-        if ino != self.ino || len < self.pos {
-            // Rotated: start the new segment from the top.
-            (self.ino, self.pos) = (ino, 0);
+        let current = fs::metadata(&self.path).map(|m| m.ino()).ok();
+        self.rest(&mut line);
+        if current.is_some() && current != self.file.as_ref().map(|(ino, _)| *ino) {
+            // Rotated: the old segment is read to its end by now.
             self.partial.clear();
+            self.file = Self::open(&self.path);
+            self.rest(&mut line);
         }
-        if len == self.pos {
-            return;
+    }
+
+    fn rest(&mut self, line: &mut impl FnMut(&str)) {
+        if let Some((_, file)) = &mut self.file {
+            let _ = file.read_to_string(&mut self.partial);
         }
-        let Ok(mut file) = files::open_regular(&self.path) else {
-            return;
-        };
-        let _ = file.seek(SeekFrom::Start(self.pos));
-        let _ = file.take(len - self.pos).read_to_string(&mut self.partial);
-        self.pos = len;
         while let Some(end) = self.partial.find('\n') {
             let whole: String = self.partial.drain(..=end).collect();
             line(whole.trim_end());
@@ -697,6 +699,7 @@ mod tests {
     fn set_confirms_every_option() {
         for args in [
             ["--for", "1h"],
+            ["--for", "off"],
             ["--on-power", "off"],
             ["--awake-closed", "off"],
             ["--display", "off"],
@@ -713,7 +716,8 @@ mod tests {
             };
             let before = Conditions::plugged_in();
             let after = choices.apply(before, 100);
-            assert_ne!(choice_rows(&before), choice_rows(&after), "{args:?}");
+            let rows = |c: &Conditions| choice_rows(c, c.off_at.is_some());
+            assert_ne!(rows(&before), rows(&after), "{args:?}");
         }
     }
 
@@ -724,6 +728,34 @@ mod tests {
         let help = set.render_long_help().to_string();
         assert_eq!(help.matches("<on|off>").count(), 4);
         assert!(!help.contains("possible values"), "{help}");
+    }
+
+    #[test]
+    fn following_a_log_misses_nothing_when_it_rotates() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("log");
+        let add = |text: &str| {
+            let mut file = fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&path)
+                .unwrap();
+            io::Write::write_all(&mut file, text.as_bytes()).unwrap();
+        };
+        add("before\n");
+        let mut log = Follow::new(path.clone());
+        let mut seen = Vec::new();
+        let mut read = |log: &mut Follow| log.read(|line| seen.push(line.to_owned()));
+        add("one\ntw");
+        read(&mut log);
+        add("o\nlast\n");
+        fs::rename(&path, dir.path().join("old")).unwrap();
+        read(&mut log);
+        add("first\n");
+        read(&mut log);
+        add("second\n");
+        read(&mut log);
+        assert_eq!(seen, ["one", "two", "last", "first", "second"]);
     }
 
     /// Every phase line `lidward status` prints, including the ones that flag
@@ -774,6 +806,11 @@ mod tests {
             ..Status::default()
         };
         let _ = writeln!(out, "lingering: {}", phase_text(&lingering));
+        let blind = Status {
+            phase: "unknown-power".into(),
+            ..clearing.clone()
+        };
+        let _ = writeln!(out, "no power reading, clearing: {}", phase_text(&blind));
         let plugged = Conditions::plugged_in();
         for c in [
             Conditions::default(),
@@ -797,8 +834,9 @@ mod tests {
                 ..plugged
             },
         ] {
-            let _ = write!(out, "chosen:\n{}", choice_rows(&c));
+            let _ = write!(out, "chosen:\n{}", choice_rows(&c, false));
         }
+        let _ = write!(out, "turned off:\n{}", choice_rows(&plugged, true));
         insta::assert_snapshot!(out);
     }
 }

@@ -10,6 +10,8 @@ case "$#:${1-}" in
       echo "This version is already packaged or tagged. Preserve the existing release." >&2
       exit 1
     fi
+    [ "$(cat app/build/commit)" = "$(git rev-parse HEAD)" ] ||
+      { echo "The app wasn't built from a clean checkout of this commit. Run app/build.sh again." >&2; exit 1; }
     python3 -B app/tools/check-service.py
     set -- package "$version"
     ;;

@@ -4,7 +4,7 @@
 use crate::conditions::{Conditions, Heat, Reason, HEAT_SECS};
 use crate::files::{self, Owner, Protection, RunState, Status};
 use crate::install;
-use crate::logging::{self, Throttle};
+use crate::logging::{self, complain, Throttle};
 use crate::macos::{self, DisplayAssertion, Readings};
 use crate::sense::{
     confirm_power, discharging, overheated, Abandoned, Debounce, Drain, LastGood, PowerProbe,
@@ -156,7 +156,7 @@ pub fn run(dry_run: bool) -> i32 {
         std::env::set_var("LIDWARD_ROOT", "/tmp/lidward-dry-run");
     }
     if !dry_run && !nix::unistd::geteuid().is_root() {
-        eprintln!("lidward: the daemon runs as root under launchd. Install it with `sudo lidward install`.");
+        complain!("lidward: the daemon runs as root under launchd. Install it with `sudo lidward install`.");
         return 1;
     }
 
@@ -164,14 +164,14 @@ pub fn run(dry_run: bool) -> i32 {
     let _lock = match files::daemon_lock() {
         Ok(lock) => lock,
         Err(e) => {
-            eprintln!("lidward: another daemon or guard holds the lock, or lock failed: {e}");
+            complain!("lidward: another daemon or guard holds the lock, or lock failed: {e}");
             return 1;
         }
     };
 
     trim_stderr_log();
     if let Err(e) = logging::init(&files::log_dir(), dry_run) {
-        eprintln!("lidward: logging unavailable, continuing without it: {e}");
+        complain!("lidward: logging unavailable, continuing without it: {e}");
     }
     logging::install_panic_hook();
 
@@ -252,8 +252,8 @@ impl Daemon {
         let now = Now::read();
         LAST_TICK.store(now.up, Ordering::Relaxed);
         let slept = self.compare_clocks(now);
-        let mut wanted = self.read_choice(now);
         let seen = self.read_machine(slept);
+        let mut wanted = self.read_choice(now, seen.percent());
         self.leaving = self.is_abandoned(now, seen.lid);
         if self.leaving {
             wanted = Conditions::default();
@@ -379,7 +379,7 @@ impl Daemon {
     }
 
     /// What the user asked for.
-    fn read_choice(&mut self, now: Now) -> Conditions {
+    fn read_choice(&mut self, now: Now, percent: Option<u8>) -> Conditions {
         let loaded = self.last_good.or(Conditions::load(), now.ms);
         if loaded != self.conditions {
             match &loaded {
@@ -391,7 +391,9 @@ impl Daemon {
         }
         // The margin above the floor is there against flicker, not against the user.
         if let (Ok(old), Ok(new)) = (&self.conditions, &loaded) {
-            if new.battery_floor < old.battery_floor {
+            if new.battery_floor < old.battery_floor
+                && percent.is_some_and(|p| p >= new.battery_floor)
+            {
                 self.mem.low = false;
             }
         }
@@ -485,6 +487,7 @@ impl Daemon {
                     now.ms,
                     now.up,
                 );
+                self.celsius = self.runstate.protection.celsius.map(|c| (c, now.up));
                 self.record_dirty = true;
             }
             _ if self.throttle.check("runstate", now.ms).is_some() => {
@@ -579,6 +582,7 @@ impl Daemon {
             let mem = &self.mem;
             let next = Protection {
                 hot: inputs.hot,
+                celsius: self.celsius.map(|(c, _)| c),
                 low: mem.battery_stop(inputs),
                 heat_ms: self.heat.elapsed(now.up),
                 drain_ms: if inputs
@@ -593,7 +597,7 @@ impl Daemon {
                 drain_baseline: self.discharge.baseline,
                 sampled_ms: now.ms,
                 closed_ms: mem.closed_ms,
-                closed_awake: mem.closed_awake,
+                closed_awake: mem.exposed(inputs),
                 power_muted: mem.power_muted,
                 off_at: mem.off_at,
                 held: self.held(),
@@ -1253,7 +1257,7 @@ fn start_watchdog(stop: Arc<AtomicBool>) {
                     stalled_ms = stalled,
                     "the daemon loop stalled; exiting so launchd restarts it"
                 );
-                eprintln!("lidward: loop stalled for {stalled} ms, exiting");
+                complain!("lidward: loop stalled for {stalled} ms, exiting");
                 // SleepDisabled stays as it is; the display assertion goes with the process.
                 std::process::exit(70);
             }

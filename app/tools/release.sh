@@ -23,6 +23,8 @@ if [ "$1" = check ] && [ -f "$source_dir/$archive" ]; then
   cmp "$source_dir/$archive" "$work/$archive"
   cmp "$source_dir/$archive.sig" "$work/$archive.sig"
   echo "Downloaded files match the local signed pair."
+  [ "$(git ls-remote "https://github.com/$repo" "refs/tags/$tag" | cut -f1)" = "$(cat "$source_dir/commit")" ] ||
+    { echo "$tag is not the packaged commit, or GitHub did not answer." >&2; exit 1; }
 fi
 [ "$1" = publish ] || exit 0
 
@@ -56,8 +58,6 @@ digest() { shasum -a 256 "$1" | awk '{print $1}'; }
 run=$(github workflow run publish.yml --repo "$repo" --ref main -f draft="$draft" \
   -f archive="$(digest "$work/$archive")" -f signature="$(digest "$work/$archive.sig")")
 finish "${run##*/}"
-[ "$(github api "repos/$repo/git/ref/tags/$tag" --jq .object.sha)" = "$sha" ] ||
-  { echo "$tag is not this commit, or GitHub did not answer." >&2; exit 1; }
 for wait in 0 30 30 30; do
   sleep "$wait"
   ! sh "$0" check || exit 0

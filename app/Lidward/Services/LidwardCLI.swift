@@ -29,8 +29,8 @@ enum LidwardCLI {
 
     static let logDays = 7
 
-    static func logs() -> Result {
-        exec(newest, ["logs", "--since", "\(logDays)d", "-n", "20000", "--json"])
+    static func logs(latest: Int? = nil) -> Result {
+        exec(newest, ["logs", "--since", "\(logDays)d", "--json"] + (latest.map { ["-n", String($0)] } ?? []))
     }
 
     static func status() -> Result { exec(newest, ["status", "--json"], timeout: 10) }

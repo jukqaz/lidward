@@ -159,12 +159,16 @@ try zip.write(to: archive)
 var downloads = 0
 var served: [String: Data] = [:]
 for file in [archive, signature] { served[file.lastPathComponent] = try Data(contentsOf: file) }
+var downloading: () -> Void = {}
 let source = Update.GitHub { url, limit in
     let base = "https://github.com/jukqaz/lidward/releases/download/v0.5.0/"
     guard url.absoluteString.hasPrefix(base), let body = served[url.lastPathComponent], body.count <= limit else {
         return .init(status: 404)
     }
-    if url.lastPathComponent == Update.archive { downloads += 1 }
+    if url.lastPathComponent == Update.archive {
+        downloads += 1
+        downloading()
+    }
     return .init(status: 200, body: body)
 }
 let probe = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: old, create: true)
@@ -211,11 +215,16 @@ check(true, "atomic rollback")
 try Data("unexpected".utf8).write(to: candidate.appendingPathComponent("Contents/MacOS/Lidward"))
 rejects("tampered app seal") { try Update.validate(candidate, version: "0.5.0", key: publicKey) }
 let finderInfo = "0000000000000000000C00000000000000000000000000000000000000000000"
-guard LidwardCLI.exec("/usr/bin/xattr", ["-wx", "com.apple.FinderInfo", finderInfo, old.path]).ok else {
-    fatalError("tag")
+func tag() {
+    guard LidwardCLI.exec("/usr/bin/xattr", ["-wx", "com.apple.FinderInfo", finderInfo, old.path]).ok else {
+        fatalError("tag")
+    }
 }
+downloading = tag
+fails(.installed, "an app that changed during the download stays") { _ = try prepare(onAC) }
+check(downloads == 3, "the download had started")
 fails(.installed, "a tag on the installed app isn't the release's fault") { _ = try prepare(onAC) }
-check(downloads == 2, "and nothing is downloaded for it")
+check(downloads == 3, "and nothing is downloaded for it")
 let staging = candidate.deletingLastPathComponent()
 guard try staged().subtracting(stagedBefore) == [staging.lastPathComponent] else {
     fatalError("unexpected staging directory")

@@ -299,8 +299,12 @@ impl Memory {
     /// Count only time lidward itself kept a closed Mac awake on battery.
     /// Returns true when the limit is reached.
     fn closed_limit(&mut self, i: &Inputs) -> bool {
+        let known = i.power != Power::Unknown && !i.slept;
+        if let Some(last) = self.closed_at.take().filter(|_| known) {
+            let spent = i.now_ms.saturating_sub(last).min(SAMPLE_MAX_MS);
+            self.closed_ms = self.closed_ms.saturating_add(spent);
+        }
         if i.power == Power::Ac || i.lid_closed == Some(false) {
-            self.closed_at = None;
             let since = *self.relief_at.get_or_insert(i.now_ms);
             if i.now_ms.saturating_sub(since) >= CLOSED_RESET_MS {
                 self.closed_ms = 0;
@@ -310,14 +314,19 @@ impl Memory {
         }
         self.relief_at = None;
         let counting = self.holding && i.power == Power::Battery && !i.slept;
-        let last = std::mem::replace(&mut self.closed_at, counting.then_some(i.now_ms));
-        if let Some(last) = last.filter(|_| counting) {
-            let spent = i.now_ms.saturating_sub(last).min(SAMPLE_MAX_MS);
-            self.closed_ms = self.closed_ms.saturating_add(spent);
-        }
+        self.closed_at = counting.then_some(i.now_ms);
         let limit = u64::from(i.closed_hours) * 3_600_000;
         let over = limit > 0 && self.closed_ms >= limit;
         !std::mem::replace(&mut self.limit, over) && over
+    }
+
+    /// Whether nobody locked this Mac when its lid closed. Sleep locks it.
+    /// Someone may unlock it again remotely.
+    pub fn exposed(&self, i: &Inputs) -> bool {
+        !i.slept
+            && (self.closed_awake
+                || (i.lid_closed == Some(true)
+                    && (self.holding || i.clamshell_sleeps != Some(false))))
     }
 
     /// macOS locks a Mac that sleeps with the lid closed. One that was kept
@@ -327,9 +336,7 @@ impl Memory {
     fn lock_due(&mut self, i: &Inputs) -> bool {
         match i.lid_closed {
             Some(true) => {
-                // Sleep locks it. Someone may unlock it again remotely.
-                self.closed_awake = !i.slept
-                    && (self.closed_awake || self.holding || i.clamshell_sleeps != Some(false));
+                self.closed_awake = self.exposed(i);
                 self.lock_tries = 0;
                 false
             }
@@ -372,6 +379,10 @@ impl Memory {
     /// reading neither starts nor ends the wait, and its time counts.
     fn lingers(&mut self, i: &Inputs) -> bool {
         let last = self.linger_at.take();
+        if let Some(last) = last.filter(|_| !i.slept) {
+            let spent = i.now_ms.saturating_sub(last);
+            self.linger_ms = self.linger_ms.saturating_add(spent);
+        }
         if i.power == Power::Ac && i.reasons.on_power {
             let since = *self.met_at.get_or_insert(i.now_ms);
             if i.now_ms.saturating_sub(since) >= MET_STABLE_MS {
@@ -391,8 +402,6 @@ impl Memory {
             return false;
         }
         self.linger_at = Some(i.now_ms);
-        let spent = i.now_ms.saturating_sub(last.unwrap_or(i.now_ms));
-        self.linger_ms = self.linger_ms.saturating_add(spent);
         self.linger_ms < i.reasons.linger_ms
     }
 
@@ -469,7 +478,7 @@ pub fn step(m: &mut Memory, i: &Inputs) -> Step {
         m.clear_bag();
         m.last_promotion_at = None;
         m.promotion_pending = true;
-    } else if closed && m.last_power == Some(Power::Battery) {
+    } else if closed && m.last_power == Some(Power::Battery) && i.reasons.used() {
         // A close can coincide with a missing power sample. Remember the
         // edge on battery, but require live confirmation before acting.
         m.bag_due = Some(i.now_ms);
@@ -535,8 +544,10 @@ pub fn step(m: &mut Memory, i: &Inputs) -> Step {
     let waited = m.linger_at.is_some();
     let lingers = m.lingers(i);
     // The user wants a closed Mac to sleep as usual. With an external display
-    // macOS keeps it in use, so the hold goes on.
-    let shut = !i.awake_closed && i.lid_closed == Some(true) && i.clamshell_sleeps == Some(true);
+    // macOS keeps it in use, so the hold goes on. Without an answer from macOS
+    // everything stays as it is.
+    let shut =
+        !i.awake_closed && i.lid_closed == Some(true) && i.clamshell_sleeps.unwrap_or(!m.holding);
     if i.power == Power::Unknown && !m.hot && !m.low {
         // Cooling before a clear succeeds must not strand our flag. Power
         // that was last seen gone stays gone. A hold that power can't
@@ -1393,6 +1404,29 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn closing_a_mac_that_was_never_turned_on_asks_for_nothing() {
+        let at = |t, closed| Inputs {
+            reasons: NONE,
+            ..inp(t, Power::Battery, closed, false)
+        };
+        let mut m = Memory::default();
+        for t in 0..4 {
+            let s = step(&mut m, &at(t, t > 0));
+            assert_eq!((s.actions, s.events), (vec![], vec![]));
+        }
+        let off = |t, closed| Inputs {
+            reasons: Reasons {
+                off_at: Some(1),
+                ..NONE
+            },
+            ..at(t, closed)
+        };
+        let mut m = Memory::default();
+        step(&mut m, &off(0, false));
+        assert_eq!(step(&mut m, &off(1, true)).actions, [Action::SleepNow]);
+    }
+
+    #[test]
     fn battery_close_survives_missing_power_but_not_a_veto_or_wake() {
         let mut m = Memory::default();
         step(&mut m, &inp(0, Power::Battery, false, false));
@@ -1718,7 +1752,15 @@ pub(crate) mod tests {
             }
         }
         assert!((OUT..=OUT + 3).contains(&out), "{out}");
-        assert_eq!(told, [OUT, 2]);
+        assert_eq!(told, [OUT, 1]);
+        let mut m = owned();
+        let lets_go = |t: &u64| {
+            let power = [Power::Ac, Power::Battery][usize::from(t % 2 == 1)];
+            step(&mut m, &waits(*t, power, true, true))
+                .actions
+                .contains(&Action::SetSleepDisabled(false))
+        };
+        assert_eq!((0..200).find(lets_go), Some(2 * OUT + 1));
     }
 
     #[test]
@@ -1822,6 +1864,11 @@ pub(crate) mod tests {
                 assert_eq!(s.actions, [Action::SetSleepDisabled(true)]);
             }
         }
+        let mut m = owned();
+        let mut nap = inp(0, Power::Ac, true, false);
+        (nap.awake_closed, nap.clamshell_sleeps, nap.slept) = (false, None, true);
+        let s = step(&mut m, &nap);
+        assert_eq!((s.phase, s.actions), (Phase::Released, vec![]));
         // Only the lid can say so, and not while an external display is used.
         for (lid, clamshell) in [
             (None, Some(true)),
@@ -2276,6 +2323,18 @@ pub(crate) mod tests {
                 assert_eq!(m.holding, !limit);
             }
         }
+    }
+
+    #[test]
+    fn a_flickering_supply_uses_up_the_closed_time() {
+        let mut m = owned();
+        for t in 0..100 {
+            let power = [Power::Ac, Power::Battery][usize::from(t % 2 == 1)];
+            let mut i = inp(t, power, true, true);
+            i.reasons = ALWAYS;
+            step(&mut m, &i);
+        }
+        assert_eq!(m.closed_ms, 49_000);
     }
 
     #[test]

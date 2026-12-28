@@ -5,6 +5,8 @@ out="$here/build/Lidward.app"
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$here/../Cargo.toml" | head -1)
 
 mkdir -p "$out/Contents/MacOS" "$out/Contents/Resources"
+rm -f "$here/build/commit"
+commit=$(cd "$here/.." && [ -z "$(git status --porcelain 2>&1)" ] && git rev-parse HEAD || :)
 
 (
   if [ -z "${RUSTFLAGS:-}${CARGO_ENCODED_RUSTFLAGS:-}" ]; then
@@ -25,7 +27,7 @@ strip -x "$out/Contents/MacOS/Lidward"
 
 cp "$here/Lidward/Resources/AppIcon.icns" "$here/Lidward/Resources/Assets.car" "$out/Contents/Resources/"
 
-cp "$here/../target/release/lidward" "$out/Contents/MacOS/lidward-cli"
+cp "${CARGO_TARGET_DIR:-$here/../target}/release/lidward" "$out/Contents/MacOS/lidward-cli"
 codesign --force --sign - --identifier io.github.jukqaz.lidward "$out/Contents/MacOS/lidward-cli"
 
 cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" "$out/Contents/Resources/Licenses-Rust.html"
@@ -72,4 +74,5 @@ if [ -f "$keyfile" ]; then
 fi
 codesign --force --sign - "$out"
 codesign --verify --deep --strict "$out"
+echo "$commit" > "$here/build/commit"
 echo "$out"

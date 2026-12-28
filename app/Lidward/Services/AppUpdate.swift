@@ -256,7 +256,10 @@ extension AppUpdate {
     ) throws -> URL? {
         guard try release.available(after: current) else { throw Failure.format }
         guard liveAllowsReplacement(status()) else { return nil }
-        do { try validate(installed, version: current, key: key) } catch { throw Failure.installed }
+        func checkInstalled() throws {
+            do { try validate(installed, version: current, key: key) } catch { throw Failure.installed }
+        }
+        try checkInstalled()
         let folder = try FileManager.default.url(
             for: .itemReplacementDirectory, in: .userDomainMask,
             appropriateFor: installed, create: true)
@@ -266,6 +269,7 @@ extension AppUpdate {
         }
         try github.download(release, into: folder)
         let app = try unpack(in: folder, release: release, current: current, key: key)
+        try checkInstalled()
         ready = liveAllowsReplacement(status())
         return ready ? app : nil
     }

@@ -334,6 +334,16 @@ test("a partial re-dim cannot become the new target after a restart") { r in
     r.tick(16, false)
     return r.panel.value == 0.42 && !r.session.ownsPanel
 }
+test("a re-dim that can’t be read doesn’t replace the choice") { r in
+    r.close()
+    (r.panel.echo, r.panel.missAfterWrite) = (0.08, 2)
+    r.adjust()
+    (r.panel.echo, r.panel.missAfterWrite) = (nil, 0)
+    for second in 15...20 { r.tick(second) }
+    guard r.panel.value == 0 else { return false }
+    r.tick(21, false)
+    return r.panel.value == 0.42 && !r.session.ownsPanel
+}
 test("opening after a partial re-dim restores the choice, not the failed write") { r in
     r.close()
     r.panel.echo = 0.08

@@ -198,6 +198,8 @@ pub fn install() -> i32 {
 }
 
 fn install_files() -> io::Result<Status> {
+    // Everyone reads the status, whatever umask the administrator has.
+    nix::sys::stat::umask(Mode::S_IWGRP | Mode::S_IWOTH);
     let exe = fs::read(std::env::current_exe()?)?;
     let bin = files::bin_path();
     let link = files::link_path();
@@ -365,6 +367,15 @@ fn restart_jobs(version: Option<&str>) -> io::Result<Status> {
         // Going back, the previous service gets its chance even if this failed.
         _ => {}
     }
+    start_jobs()?;
+    wait_for_status(
+        |s| new_daemon(s, previous_pid, before, version),
+        Duration::from_secs(10),
+    )
+    .ok_or_else(|| io::Error::other("expected daemon did not report within 10 s"))
+}
+
+fn start_jobs() -> io::Result<()> {
     // Register the safety job before a new daemon can take a hold.
     for (label, plist) in [
         (files::GUARD_LABEL, files::guard_plist_path()),
@@ -380,11 +391,7 @@ fn restart_jobs(version: Option<&str>) -> io::Result<Status> {
             )));
         }
     }
-    wait_for_status(
-        |s| new_daemon(s, previous_pid, before, version),
-        Duration::from_secs(10),
-    )
-    .ok_or_else(|| io::Error::other("expected daemon did not report within 10 s"))
+    Ok(())
 }
 
 fn new_daemon(s: &Status, previous_pid: Option<u32>, since: i64, version: Option<&str>) -> bool {
@@ -394,8 +401,11 @@ fn new_daemon(s: &Status, previous_pid: Option<u32>, since: i64, version: Option
         && !s.dry_run
         && version.is_none_or(|v| s.version == v)
         && (s.lid_closed != Some(true)
-            || s.phase != "holding"
-            || (s.sleep_disabled == Some(true) && display_as_wanted(s)))
+            || match s.phase.as_str() {
+                "unknown-power" => false,
+                "holding" => s.sleep_disabled == Some(true) && display_as_wanted(s),
+                _ => true,
+            })
 }
 
 fn uninstall_release(
@@ -404,7 +414,7 @@ fn uninstall_release(
     power: Power,
     lid: Option<bool>,
 ) -> io::Result<bool> {
-    if force || power == Power::Battery || lid == Some(false) {
+    if force || power == Power::Battery || lid == Some(false) || flag == Some(false) {
         return Ok(true);
     }
     if power == Power::Ac && lid == Some(true) && flag == Some(true) {
@@ -435,7 +445,7 @@ pub fn uninstall(release: bool) -> i32 {
     let plan = || -> io::Result<_> {
         let owner = files::load_owner()?;
         let flag = macos::sleep_disabled();
-        if !owner.owned || flag == Some(false) || files::reported_clear() {
+        if !owner.owned || files::reported_clear() {
             return Ok(None);
         }
         let power = sense::confirm_power(macos::power_source(true), macos::battery());
@@ -446,22 +456,30 @@ pub fn uninstall(release: bool) -> i32 {
         eprintln!("lidward: {e}. Installation unchanged.");
         return EXIT_ERROR;
     }
-    let _lock = match stop_jobs() {
+    // Without a service nothing would let the Mac sleep again.
+    let undo = |e: String, lock: fs::File| {
+        drop(lock);
+        let state = start_jobs().map_or_else(
+            |again| format!("The service didn't start again: {again}"),
+            |()| "The service runs again".into(),
+        );
+        eprintln!("lidward: {e}. {state}. Nothing was removed.");
+        EXIT_ERROR
+    };
+    let lock = match stop_jobs() {
         Ok(lock) => lock,
         Err(e) => {
-            eprintln!("lidward: {e}. Files kept for recovery.");
+            let _ = start_jobs();
+            eprintln!("lidward: {e}. Nothing was removed.");
             return EXIT_ERROR;
         }
     };
     match plan() {
-        Err(e) => {
-            eprintln!("lidward: {e}. Files kept for recovery.");
-            return EXIT_ERROR;
-        }
+        Err(e) => return undo(e.to_string(), lock),
         Ok(Some((mut owner, true))) => {
-            if let Err(e) = daemon::finish_release(&mut owner, false) {
-                eprintln!("lidward: {e}. Files kept. Retry uninstall or reinstall the service.");
-                return EXIT_ERROR;
+            // A 1 requested just before the stop may still arrive.
+            if let Err(e) = daemon::finish_release(&mut owner, true) {
+                return undo(e, lock);
             }
             println!("Confirmed SleepDisabled=0.");
         }
@@ -546,6 +564,7 @@ mod tests {
         assert!(uninstall_release(false, yes, Power::Ac, None).is_err());
         assert!(uninstall_release(false, None, Power::Ac, yes).is_err());
         assert!(!uninstall_release(false, yes, Power::Ac, yes).unwrap());
+        assert!(uninstall_release(false, Some(false), Power::Ac, yes).unwrap());
         assert!(uninstall_release(false, yes, Power::Battery, None).unwrap());
         assert!(uninstall_release(false, yes, Power::Unknown, Some(false)).unwrap());
         assert!(uninstall_release(true, None, Power::Unknown, None).unwrap());
@@ -649,6 +668,10 @@ mod tests {
         s.display_held = true;
         assert!(!new_daemon(&s, Some(54), 101, Some("new")));
         s.sleep_disabled = Some(true);
+        assert!(new_daemon(&s, Some(54), 101, Some("new")));
+        s.phase = "unknown-power".into();
+        assert!(!new_daemon(&s, Some(54), 101, Some("new")));
+        s.phase = "thermal".into();
         assert!(new_daemon(&s, Some(54), 101, Some("new")));
         s.sleep_disabled = Some(false);
         s.dry_run = true;

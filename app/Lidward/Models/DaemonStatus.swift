@@ -22,6 +22,7 @@ struct DaemonStatus: Equatable {
     var version: String?
     var thermalPressure: Int?
     var choice = Choice()
+    var offAt: Int?
     var powerMuted = false
     var closedMinutes = 0
     var graceSeconds: Int?
@@ -57,6 +58,7 @@ struct DaemonStatus: Equatable {
         s.fresh =
             abs(Date().timeIntervalSince1970 - updated) <= 30
             && processExists(o["pid"] as? Int) && o["dry_run"] as? Bool == false && o["discharging"] is Bool
+        s.installed = s.installed || s.fresh
         s.sleepDisabled = o["sleep_disabled"] as? Bool
         s.pendingSleepDisabled = o["pending_sleep_disabled"] as? Bool
         if let error = o["last_error"] as? String, let at = o["last_error_at"] as? NSNumber {
@@ -78,7 +80,9 @@ struct DaemonStatus: Equatable {
         s.displayHeld = o["display_held"] as? Bool ?? false
         s.displayRequested = o["display_requested"] as? Bool
         s.settingsError = o["settings_error"] as? String
-        s.choice = Choice.read(o["conditions"] as? [String: Any] ?? [:])
+        let conditions = o["conditions"] as? [String: Any] ?? [:]
+        s.choice = Choice.read(conditions)
+        s.offAt = conditions["off_at"] as? Int
         s.powerMuted = o["power_muted"] as? Bool ?? false
         s.closedMinutes = o["closed_min"] as? Int ?? 0
         s.graceSeconds = o["grace_remaining_s"] as? Int
@@ -104,7 +108,7 @@ struct DaemonStatus: Equatable {
         if lidClosed == true, power == "battery", choice.closedHours > 0, closedMinutes >= choice.closedHours * 60 {
             return false
         }
-        return wanted && !(sleepsAtOnce && !choice.awakeClosed)
+        return wanted && (choice.awakeClosed || !shut)
     }
     func after(_ new: Choice, now: [String] = []) -> DaemonStatus {
         let off = now == ["--for", "off"]
@@ -118,14 +122,15 @@ struct DaemonStatus: Equatable {
     }
     var overheated: Bool { (thermalPressure ?? 0) >= 3 }
     var heatLimit: Int { choice.heat - (power == "battery" ? Choice.sooner : 0) }
-    var sleepsAtOnce: Bool { lidClosed == true && clamshellSleeps != false }
+    private var shut: Bool { lidClosed == true && clamshellSleeps != false }
+    var sleepsAtOnce: Bool { shut && !externalHold }
     func secondsLeft(at now: Date = Date()) -> Int? {
         guard let until = choice.until, until > now else { return nil }
         return Int(until.timeIntervalSince(now).rounded(.up))
     }
     var externalHold: Bool { running && sleepDisabled == true && pendingSleepDisabled == nil && owned == false }
 
-    static let minimumServiceVersion = "0.13.1"
+    static let minimumServiceVersion = "0.15.0"
 
     private var olderService: Bool? {
         version.flatMap { LidwardVersion.isOlder($0, than: Self.minimumServiceVersion) }
