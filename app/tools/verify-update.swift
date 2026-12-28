@@ -2,6 +2,8 @@ import Foundation
 
 @main
 enum VerifyUpdate {
+    private static let publishedKey = "yGcy5PM2UuNcUK7ZkF8QX1uTgS/0DGSVF6NVgvdQQeI="
+
     static func main() {
         do {
             try verify()
@@ -19,6 +21,10 @@ enum VerifyUpdate {
         let publicFile = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/Lidward/UpdateKey.pub")
         let key = try String(contentsOf: publicFile, encoding: .utf8)
+        guard key == publishedKey else {
+            print("This Mac’s signing key is not the one published versions trust.")
+            throw AppUpdate.Failure.untrusted
+        }
         let github = AppUpdate.GitHub()
         let latest = try github.latest()
         let release: AppUpdate.Release
