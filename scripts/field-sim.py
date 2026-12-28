@@ -125,6 +125,9 @@ class Sim:
         except (OSError, ValueError):
             return None
 
+    def saved(self):
+        return json.loads((self.root / "Library/Application Support/lidward/runstate.json").read_text())
+
     def events(self):
         try:
             lines = self.log.read_text().splitlines()
@@ -467,8 +470,10 @@ def restart_thermal(s):
 
 def restart_hot_battery(s):
     """A temperature that can't be read right after a restart doesn't end the stop."""
-    s.start("power=ac lid=closed thermal=0 celsius=52")
+    s.start("power=ac lid=closed thermal=4 celsius=40")
     s.wait("protected", lambda: s.phase() == "thermal" and released(s), 77)
+    s.set("power=ac lid=closed thermal=4 celsius=52")
+    s.wait("notes the higher temperature", lambda: s.saved()["protection"]["celsius"] == 52, 15)
     s.proc.kill()
     s.proc.wait(5)
     mark = s.mark()

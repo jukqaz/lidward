@@ -214,6 +214,7 @@ impl Protection {
             a == b || (!stopping && a != 0 && b != 0 && a.abs_diff(b) < CLOSED_CHECKPOINT_MS)
         };
         if self.hot == next.hot
+            && (!next.hot || self.celsius == next.celsius)
             && self.low == next.low
             && self.closed_awake == next.closed_awake
             && self.power_muted == next.power_muted
@@ -835,5 +836,20 @@ mod tests {
         saved.restore(&mut mem, &mut heat, &mut drain, 0, 0);
         assert!(mem.closed_awake && mem.power_muted);
         assert!(saved.checkpoint(Protection::default(), false));
+    }
+
+    #[test]
+    fn a_stop_remembers_the_latest_temperature() {
+        let at = |hot, celsius| Protection {
+            hot,
+            celsius: Some(celsius),
+            ..Protection::default()
+        };
+        let mut saved = Protection::default();
+        assert!(saved.checkpoint(at(true, 40), false));
+        assert!(!saved.checkpoint(at(true, 40), false));
+        assert!(saved.checkpoint(at(true, 52), false));
+        assert!(saved.checkpoint(at(false, 40), false));
+        assert!(!saved.checkpoint(at(false, 41), false));
     }
 }
