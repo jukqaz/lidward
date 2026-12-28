@@ -28,6 +28,10 @@ def snapshot(t, state, owned=True):
     return line(t, "snapshot", version="0.10.0", owned=owned, **state)
 
 
+def seen(after, lid, brightness, phase="holding"):
+    return line(9, "trace", after_s=after, seen=dict(lid=lid, brightness=brightness, phase=phase), **APP)
+
+
 START = [line(0, "start", version="0.10.0", awake_s=9999), line(0, "app_start", version="0.10.0", **APP),
          snapshot(0, ON), line(0, "display_hold", held=True)]
 LATER = [snapshot(400, ON)]
@@ -106,6 +110,10 @@ for name, lines, expected, *since in [
     # Closing an already dimmed screen has to take it the rest of the way to 0.
     ("덮개에 맞춘 밝기", [*IDLE, DIM], [True]),
     ("덮개에 맞춘 밝기", IDLE + LATER, [False]),
+    # What the app said counts less than the brightness it read.
+    ("덮개에 맞춘 밝기", [seen(5, "closed", 0), seen(5, "closed", 12), seen(5, "open", 60), seen(5, "open", 0)],
+     [True, False, True, False]),
+    ("덮개에 맞춘 밝기", [seen(1, "open", 0), seen(5, "closed", "unknown"), seen(5, "open", 60, phase="released")], []),
     # The app may log the wake before the service logs the sleep.
     ("닫힌 채 끝나면 절전", [*SLEEP, WOKE, line(4000, "system_sleep", slept_s=3970)], [True]),
     ("닫힌 채 끝나면 절전", [*SLEEP, WOKE, snapshot(4000, OFF)], [False]),
@@ -142,7 +150,7 @@ def report(lines, since, live=False):
     The period is a text, or starts at this second of the log."""
     since = since if isinstance(since, str) else f"{time.time() - T0 - since:.0f}s"
     with tempfile.TemporaryDirectory() as folder:
-        saved, lidward = Path(folder, "saved.jsonl"), Path(folder, "lidward")
+        saved, lidward = Path(folder, "saved.log"), Path(folder, "lidward")
         saved.write_text("\n".join(lines))
         lidward.write_text(f'#!/bin/sh\ncase "$*" in *--since*) exit 1;; esac\ncat "{saved}"\n')
         lidward.chmod(0o755)

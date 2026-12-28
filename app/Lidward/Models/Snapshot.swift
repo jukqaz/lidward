@@ -10,6 +10,8 @@ enum MenuCommand: Equatable {
     case set(Options)
     case login(Bool)
     case update, quit
+    /// Saves the log where the user wants it.
+    case export
     case open(SystemPane)
     case settings(SettingsPane?)
 }

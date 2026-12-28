@@ -5,7 +5,7 @@ Compares every request in `lidward logs` with what followed from it, and lists
 each warning and error; --since leaves out the older ones. The numbers are those
 of docs/FIELD-TESTS.ko.md. It only reads: nothing changes and nothing is sent.
 
-    python3 scripts/logreport.py [--since 7d] [path/to/lidward | saved.jsonl]
+    python3 scripts/logreport.py [--since 7d] [path/to/lidward | saved.log]
 """
 
 import json
@@ -15,6 +15,7 @@ import sys
 from collections import Counter
 from datetime import datetime
 from itertools import takewhile
+from pathlib import Path
 
 FIRST = (0, 10, 0)  # The first service that logs what followed.
 FACTS = ("phase", "reason", "power", "lid", "sd")
@@ -150,7 +151,7 @@ def slept(log):
             fell = later["t"] - later.get("slept_s", 0) - e["t"]
             if later["event"] == "system_sleep" and fell <= 150:
                 yield e["t"], True, f"{max(fell, 0):.0f}초 뒤 잠듦"
-            elif later["t"] - e["t"] > 150 and later.get("by") != "app":  # It may log the wake first.
+            elif later["t"] - e["t"] > 150 and "by" not in later:  # It may log the wake first.
                 yield e["t"], False, "요청했지만 150초 안에 잠들지 않음"
             elif later["now"].get("lid") == "closed" and later["now"].get("phase") not in HOLDS:
                 continue
@@ -200,6 +201,14 @@ def dimmed(log):
     for i, e, _ in log.all("brightness"):
         if "unconfirmed" in text(e):
             yield log.expect(i, 60, lambda e: "recovered" in text(e), note=text(e))
+    # What the app claims, against the brightness it read a few seconds later.
+    for i, e, was in log.all("trace"):
+        seen, dark = e["seen"], was.get("dimmed")
+        level = seen.get("brightness")
+        if 3 <= e["after_s"] <= 10 and isinstance(level, int) and seen.get("phase") in HOLDS and "lid" in seen:
+            closed = seen["lid"] == "closed"
+            yield e["t"], level == 0 if closed else level > 0 or bool(dark), (
+                f"{'닫고' if closed else '열고'} {e['after_s']}초 뒤 실제 밝기 {level}%")
 
 
 def idle_dimmed(log):
@@ -246,7 +255,7 @@ def running(log):
     for i, e, was in log.all("app_start"):
         if was.get("app") and not was.get("booted"):
             yield e["t"], False, "앱이 종료 기록 없이 다시 시작됨"
-    service = [e for e in log.events if e.get("by") != "app"]
+    service = [e for e in log.events if "by" not in e]
     for a, b in zip(service, service[1:]):
         if b["t"] - a["t"] > GAP and a["event"] != "stop" and b["event"] not in ("system_sleep", "start"):
             yield b["t"], False, f"서비스 기록이 {(b['t'] - a['t']) / 60:.0f}분 동안 없음"
@@ -296,7 +305,7 @@ def main():
     args = sys.argv[1:]
     since = datetime.now().timestamp() - parse_duration(args.pop(args.index("--since") + 1)) if "--since" in args else 0
     source = next((a for a in args if a != "--since"), "lidward")
-    if source.endswith(".jsonl"):
+    if Path(source).suffix:
         with open(source, encoding="utf-8") as f:
             lines = f.readlines()
     else:
@@ -304,7 +313,7 @@ def main():
         lines = subprocess.run(command, capture_output=True, text=True).stdout.splitlines()
     log = Log(lines, since)
     events = [e for e in log.events if e["t"] >= since]
-    if all(e.get("by") == "app" for e in events):
+    if all("by" in e for e in events):
         sys.exit(f"{at(since) + '부터 ' if since else ''}{'.'.join(map(str, FIRST))} 이후 서비스의 기록이 없습니다. (전체 {len(lines)}줄)")
     print(f"판정 기간 {at(max(since, log.events[0]['t']))} ~ {at(events[-1]['t'])} · {len(events)}줄\n")
     failed = 0

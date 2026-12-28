@@ -7,6 +7,12 @@ let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionS
 /// and each command goes to whoever carries it out.
 final class AppModel {
     private enum Work { case installing, quitting }
+    /// What is traced once it changes.
+    private struct Around: Equatable {
+        let lidClosed: Bool?
+        let power: String
+        let externalDisplays, wakes: Int
+    }
 
     private let monitor = StatusMonitor()
     private let screen = ScreenController()
@@ -15,6 +21,7 @@ final class AppModel {
     private lazy var wifi = WiFiKeeper(preferences)
     private var notices = Notices()
     private var timeUp = TimeUp()
+    private var trace = Trace<Around>()
     private var options = Options() {
         didSet {
             preferences.options = options
@@ -54,7 +61,10 @@ final class AppModel {
         options = preferences.options
         AppLog.note(
             "app_start", "the app started", .info,
-            ["version": appVersion, "pid": Int(getpid()), "options": String(describing: options)])
+            [
+                "version": appVersion, "pid": Int(getpid()), "options": String(describing: options),
+                "external": screen.externalDisplays,
+            ])
         screen.returned = { [weak self] in self?.refresh() }
         if let saved { screen.inherit(saved, status: status) }
         if !status.running || (status.lidClosed == false && saved == nil) {
@@ -99,6 +109,7 @@ final class AppModel {
             let counting = options.countdown && status.choice.until != nil
             if adjusted || panelVisible || settingsPane != nil || counting { publish() }
         }
+        followChange()
         wifi.tick(after: options.wifiMinutes, needed: screen.onConsole && status.holding && status.lidClosed == true)
         if screen.onConsole { updates.tick() }
         if let activityDue, .now >= activityDue { loadActivity() }
@@ -106,8 +117,32 @@ final class AppModel {
 
     private func statusChanged() {
         _ = adjustScreen()
+        followChange()
         announce()
         publish()
+    }
+
+    /// The service logs what changed. This adds how the Mac is right after it.
+    private func followChange() {
+        let around = Around(
+            lidClosed: status.lidClosed, power: status.power, externalDisplays: screen.externalDisplays,
+            wakes: screen.wakes)
+        guard status.running, screen.onConsole, let seconds = trace.due(around) else { return }
+        var seen = screen.seen
+        seen["lid"] = status.lidClosed.map { $0 ? "closed" : "open" }
+        seen["power"] = status.power
+        seen["phase"] = status.phase
+        seen["sleep_disabled"] = status.sleepDisabled
+        seen["display_held"] = status.displayHeld
+        seen["clamshell_sleeps"] = status.clamshellSleeps
+        seen["pct"] = status.battery
+        seen["charging"] = status.charging
+        seen["celsius"] = status.celsius
+        DispatchQueue.global(qos: .utility).async { [seen] in
+            var seen = seen
+            seen["watts"] = LidwardCLI.adapterWatts()
+            AppLog.note("trace", "\(seconds) s after a change", .info, ["after_s": seconds, "seen": seen])
+        }
     }
 
     private func announce() {
@@ -234,6 +269,7 @@ final class AppModel {
         case .login(let on): setLogin(on)
         case .update: updates.action()
         case .service: installService()
+        case .export: exportLog()
         case .quit: quit()
         case .settings: break  // The app delegate owns the windows.
         }
@@ -315,6 +351,31 @@ final class AppModel {
         options = next
         AppLog.note("options", String(describing: next))
         if next.alerts != previous.alerts { askForNotices() }
+    }
+
+    private func exportLog() {
+        guard let file = Dialogs.askWhere(LogExport.fileName) else { return }
+        let (external, seen) = (screen.externalDisplays, screen.seen)
+        // It takes seconds and only reads, so no choice waits for it.
+        DispatchQueue.global(qos: .userInitiated).async { [seen] in
+            let status = try? JSONSerialization.jsonObject(with: Data(LidwardCLI.status().output.utf8))
+            // The last line of what is exported.
+            AppLog.note(
+                "export", "the log was exported", .info,
+                [
+                    "version": appVersion, "macos": ProcessInfo.processInfo.operatingSystemVersionString,
+                    "external": external, "seen": seen, "watts": LidwardCLI.adapterWatts() ?? 0,
+                    "status": status ?? "unknown", "sleep_settings": LidwardCLI.sleepSettings(),
+                ])
+            let slept = LidwardCLI.exec("/usr/bin/pmset", ["-g", "log"])
+            let since = Date(timeIntervalSinceNow: -Double(LidwardCLI.logDays) * 86_400)
+            let text = LogExport.text(LidwardCLI.logs().output, macOS: slept.output, since: since)
+            let saved = (try? Data(text.utf8).write(to: file)) != nil
+            DispatchQueue.main.async {
+                guard saved else { return Dialogs.notExported() }
+                NSWorkspace.shared.activateFileViewerSelecting([file])
+            }
+        }
     }
 
     private func quit() {

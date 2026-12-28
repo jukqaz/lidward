@@ -34,9 +34,29 @@ enum LidwardCLI {
         var cancelled = false
     }
 
-    /// The last week, about a thousand lines.
+    /// How far back the settings and an exported log go.
+    static let logDays = 7
+
+    /// About a thousand lines.
     static func logs() -> Result {
-        exec(newest, ["logs", "--since", "7d", "-n", "20000", "--json"])
+        exec(newest, ["logs", "--since", "\(logDays)d", "-n", "20000", "--json"])
+    }
+
+    /// What the service reports right now, as JSON.
+    static func status() -> Result { exec(newest, ["status", "--json"], timeout: 10) }
+
+    /// What the charger, or a display that charges the Mac, can deliver.
+    static func adapterWatts() -> Int? {
+        // The rest of the answer has a serial number.
+        exec("/usr/bin/pmset", ["-g", "ac"], timeout: 5).output.firstMatch(of: #/Wattage = (\d+)W/#).flatMap {
+            Int($0.1)
+        }
+    }
+
+    /// When macOS itself sleeps, on battery and on power, in one line.
+    static func sleepSettings() -> String {
+        exec("/usr/bin/pmset", ["-g", "custom"], timeout: 5).output.split(whereSeparator: \.isWhitespace)
+            .joined(separator: " ")
     }
 
     /// Tells the service where the app is. Once it is gone, the service removes

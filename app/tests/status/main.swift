@@ -166,10 +166,10 @@ check("a display left to macOS is settled", left.displaySettled && left.updateWa
 check("all \(blocked.count) unsettled states defer replacement", blocked.allSatisfy { $0.updateWaitReason != nil })
 
 func line(_ event: String, _ second: Int, message: String = "private raw data") -> String {
-    let time = String(format: "%02d", second)
-    return #"{"timestamp":"2026-12-01T01:00:\#(time).100Z","event":"\#(event)","message":"\#(message)"}"#
+    let time = String(format: "%02d:%02d", second / 60, second % 60)
+    return #"{"timestamp":"2026-12-01T01:\#(time).100Z","event":"\#(event)","message":"\#(message)"}"#
 }
-let many = (0..<50).map { line($0 % 2 == 0 ? "holding" : "released", $0) }.joined(separator: "\n")
+let many = (0..<150).map { line($0 % 2 == 0 ? "holding" : "released", $0) }.joined(separator: "\n")
 let logs = LogEvent.read(many)
 check(
     "only the latest changes, newest first",
@@ -198,6 +198,33 @@ func moment(_ event: String, _ minute: Int, _ phase: String, _ power: String, _ 
     return #"{"timestamp":"2026-12-01T\#(time):00.000Z","event":"\#(event)","message":"","phase":"\#(phase)","#
         + #""power":"\#(power)","lid":"\#(lid)","slept_s":\#(slept)}"#
 }
+func titles(_ lines: [String]) -> [String] { LogEvent.read(lines.joined(separator: "\n")).events.map(\.title) }
+func displays(_ minute: Int, _ count: Int) -> String {
+    moment("displays", minute, "", "", "").replacingOccurrences(
+        of: #""event""#, with: #""by":"app","external":\#(count),"event""#)
+}
+let trip = [
+    moment("holding", 0, "holding", "AC", "open"), displays(1, 1), moment("changed", 5, "holding", "AC", "closed"),
+    moment("changed", 9, "holding", "battery", "closed"), moment("released", 10, "released", "battery", "closed"),
+    displays(11, 0), moment("system_sleep", 40, "", "", "", slept: 1_700),
+    moment("changed", 41, "holding", "AC", "closed"), moment("snapshot", 45, "holding", "AC", "closed"),
+    displays(46, 0), moment("changed", 47, "holding", "AC", "open"),
+]
+check(
+    "lid, power, displays and real sleep are in the list, each once",
+    titles(trip) == [
+        "덮개 열림", "전원 연결됨", "깨어남 (28분 절전)", "외장 화면 끊김", "꺼짐", "전원 끊김", "덮개 닫힘", "켜짐",
+    ])
+check(
+    "a reading that is missing for a moment is no change",
+    titles([
+        moment("changed", 0, "holding", "AC", "open"), moment("changed", 1, "holding", "unknown", "unknown"),
+        moment("changed", 2, "holding", "AC", "open"),
+    ]).isEmpty)
+func woke(_ minute: Int, _ slept: Int) -> String { moment("system_sleep", minute, "", "", "", slept: slept * 60) }
+check(
+    "a night with moments awake is one sleep, a morning awake is not",
+    titles([woke(60, 55), woke(121, 60), woke(300, 120)]) == ["깨어남 (2시간 절전)", "깨어남 (1시간 55분 절전)"])
 func usage(_ lines: [String], minute: Int) -> (closed: Int, battery: Int, pauses: [SafetyStop: Int]) {
     let now = ISO8601DateFormatter().date(from: "2026-12-01T01:00:00Z") ?? .distantPast
     let u = LogEvent.read(lines.joined(separator: "\n"), now: now.addingTimeInterval(Double(minute * 60))).usage
@@ -244,6 +271,43 @@ check(
     ["changed", "snapshot", "conditions", "stop"].allSatisfy {
         LogEvent.read(line($0, 0)).events.isEmpty
     })
+
+let pmset = [
+    "2026-12-01 09:59:00 +0900 Sleep               \tEntering Sleep state due to 'Idle Sleep'",
+    "2026-12-01 10:00:30 +0900 Sleep               \tEntering Sleep state due to 'Clamshell Sleep':Using Batt (Charge:80%) 121 secs  ",
+    "2026-12-01 10:00:31 +0900 Wake Requests       \t[process=Private request=Maintenance]",
+    "2026-12-01 10:00:32 +0900 Assertions          \tPID 1(Private) Created PreventUserIdleSystemSleep",
+    "2026-12-01 10:02:31 +0900 DarkWake            \tDarkWake from Deep Idle [CDNP] : due to USB-C_plug",
+    "Time stamp                Domain              \tMessage",
+]
+let oneOClock = ISO8601DateFormatter().date(from: "2026-12-01T01:00:00Z") ?? .distantPast
+let home = NSHomeDirectory()
+let exported = LogExport.text(
+    [line("holding", 10), "not a line in \(home)/Apps", line("released", 40)].joined(separator: "\n"),
+    macOS: pmset.joined(separator: "\n"), since: oneOClock
+).split(separator: "\n").map(String.init)
+check(
+    "an exported log has macOS’s sleep between Lidward’s lines, and nobody’s name",
+    exported.map { text in
+        let fields = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: String]
+        return fields.map { ($0["by"] ?? "-") + " " + ($0["event"] ?? "") } ?? text
+    } == ["- holding", "not a line in ~/Apps", "macos Sleep", "- released", "macos DarkWake"]
+        && !exported.joined().contains("Private"))
+check(
+    "an exported log still reads like the log",
+    LogEvent.read(exported.joined(separator: "\n")).events.map(\.title) == ["꺼짐", "켜짐"])
+check("its name has a day and ends in .log", LogExport.fileName.wholeMatch(of: #/Lidward \d{4}-\d\d-\d\d\.log/#) != nil)
+
+var trace = Trace<Int>()
+let begin = ContinuousClock.now
+func due(_ state: Int, _ seconds: Double) -> Int? { trace.due(state, now: begin.advanced(by: .seconds(seconds))) }
+check("nothing changed yet, so nothing to trace", due(1, 0) == nil && due(1, 5) == nil)
+check(
+    "a change is traced closely, then less and less, and ends",
+    (0..<300).compactMap { due(2, 10 + Double($0) * 1.02) } == [0, 1, 3, 5, 10, 15, 20, 30, 60, 120])
+check(
+    "the next change starts again, and what was missed is one line",
+    [due(1, 400), due(1, 401), due(3, 402), due(3, 417), due(3, 418), due(3, 422)] == [0, 1, 0, 15, nil, 20])
 
 let settingsFile = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 if mkfifo(settingsFile.path, 0o600) != 0 { fatalError("fixture") }

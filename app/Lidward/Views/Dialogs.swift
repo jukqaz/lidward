@@ -67,6 +67,15 @@ enum Dialogs {
 
     static func confirmSleep() -> Bool { run(sleeping()) == .alertSecondButtonReturn }
 
+    /// Where to save a file, or `nil` if the user cancelled.
+    static func askWhere(_ name: String) -> URL? {
+        let panel = NSSavePanel()
+        panel.appearance = .lidward
+        panel.nameFieldStringValue = name
+        NSApp.activate(ignoringOtherApps: true)
+        return panel.runModal() == .OK ? panel.url : nil
+    }
+
     /// macOS has the last word on login items and notifications.
     static func allowInSettings(_ title: String, _ text: String, open: () -> Void) {
         let alert = make(title, text, Words.systemSettings, Words.cancel)
@@ -79,6 +88,10 @@ enum Dialogs {
         tell(
             tr("바꾸지 못했습니다", "Couldn’t change it"),
             tr("관리자 계정으로 다시 시도하세요.", "Try again from an administrator account."))
+    }
+
+    static func notExported() {
+        tell(tr("내보내지 못했습니다", "Couldn’t export it"), tr("다른 폴더를 골라 다시 시도하세요.", "Try again with another folder."))
     }
 
     /// The installer refuses places where others could replace the service, and

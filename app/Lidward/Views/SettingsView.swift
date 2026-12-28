@@ -349,6 +349,14 @@ struct SettingsView: View {
         }
         Section {
             activity
+            HStack {
+                label(
+                    .log, tr("전체 기록", "Full log"),
+                    tr("최근 7일 · 사용자와 네트워크 이름 제외", "Last 7 days, without user or network names"))
+                Spacer()
+                Button(tr("내보내기…", "Export…")) { model.perform(.export) }
+            }
+            .disabled(state.busy)
         } header: {
             Self.heading(tr("최근 기록", "Recent activity"))
         }
@@ -388,17 +396,32 @@ struct SettingsView: View {
 
     @ViewBuilder private var activity: some View {
         if let recent = state.recent, !recent.events.isEmpty {
-            ForEach(Array(recent.events.enumerated()), id: \.offset) { _, event in
-                LabeledContent {
-                    Text(Self.when(event.date)).monospacedDigit()
-                } label: {
-                    label(event.kind.icon.foregroundStyle(event.kind.color), event.title)
+            // Half a row more shows that the list goes on.
+            let rows = recent.events.count > 5 ? 5.5 : CGFloat(recent.events.count)
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(Array(recent.events.enumerated()), id: \.offset) { i, event in
+                        HStack {
+                            label(event.kind.icon.foregroundStyle(event.kind.color), event.title)
+                            Spacer()
+                            Text(Self.when(event.date)).monospacedDigit().foregroundStyle(.secondary)
+                        }
+                        .frame(height: Self.row)
+                        .overlay(alignment: .top) { if i > 0 { Divider() } }
+                        .accessibilityElement(children: .combine)
+                    }
                 }
             }
+            .frame(height: rows * Self.row)
+            // From one line of the form to the next.
+            .padding(.vertical, -10)
         } else {
             empty(state.recent.map { $0.complete ? Self.none() : Self.unknown() } ?? Words.checking)
         }
     }
+
+    /// In the list of what happened.
+    private static let row: CGFloat = 37
 
     private static let none = { tr("없음", "None") }
     private static let unknown = { tr("알 수 없음", "Unknown") }
@@ -447,6 +470,9 @@ extension LogEvent.Kind {
         case .slept: Icon.slept.view(18)
         case .woke: Icon.woke.view(18)
         case .updated: Icon.update.view(18)
+        case .lid(let closed): (closed ? Icon.closed : .open).view(18)
+        case .power(let connected): (connected ? Icon.powered : .battery(75)).view(18)
+        case .display: Icon.display.view(18)
         }
     }
 
@@ -454,7 +480,7 @@ extension LogEvent.Kind {
         switch self {
         case .on: Palette.on
         case .paused, .trouble: Palette.alert
-        case .off, .slept, .woke, .updated: .secondary
+        case .off, .slept, .woke, .updated, .lid, .power, .display: .secondary
         }
     }
 }

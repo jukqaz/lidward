@@ -243,8 +243,12 @@ enum Samples {
             $0.others = ["/System/Applications/Music.app", "/usr/bin/caffeinate"]
             $0.updateNote = tr("최신 버전", "Up to date")
             let events: [(LogEvent.Kind, String, String, Double)] = [
-                (.updated, "0.9.0 버전으로 업데이트", "Updated to 0.9.0", 40), (.on, "켜짐", "Turned on", 95),
-                (.off, "꺼짐", "Turned off", 300), (.paused(.heat), "발열로 중지됨", "Paused: Heat", 1500),
+                (.on, "켜짐", "Turned on", 40), (.power(connected: true), "전원 연결됨", "Plugged in", 40),
+                (.woke, "깨어남 (7시간 32분 절전)", "Woke up (asleep 7h 32m)", 41),
+                (.power(connected: false), "전원 끊김", "Unplugged", 495),
+                (.display, "외장 화면 끊김", "External display disconnected", 496),
+                (.lid(closed: true), "덮개 닫힘", "Lid closed", 498), (.off, "꺼짐", "Turned off", 500),
+                (.paused(.heat), "발열로 중지됨", "Paused: Heat", 1500),
             ]
             $0.recent = .init(
                 events: events.map {

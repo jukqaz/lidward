@@ -43,9 +43,9 @@ enum Icon: Hashable {
     // Times, next to semibold text.
     case unlimited, power
     // Settings.
-    case gear, pause, gauge, apps, tool
+    case gear, pause, gauge, apps, tool, log
     // The log.
-    case paused, trouble, slept, woke, update
+    case paused, trouble, slept, woke, update, display
 
     private static var cache: [Icon: NSImage] = [:]
 
@@ -120,6 +120,7 @@ enum Icon: Hashable {
                 line: box(2.75, 2.75, 5.5, 5.5, 1.75) + box(2.75, 11.75, 5.5, 5.5, 1.75)
                     + box(11.75, 11.75, 5.5, 5.5, 1.75))
         case .tool: Drawing(line: box(1.75, 3.75, 16.5, 12.5, 2.75) + "M5.5 7.5 8 10l-2.5 2.5M10.5 12.5H14")
+        case .log: Drawing(line: box(3.75, 1.75, 12.5, 16.5, 2.75) + "M7.25 6.5h5.5M7.25 10h5.5M7.25 13.5h3")
         case .paused: Drawing(fill: box(2, 2, 16, 16, 8) + box(7, 6.5, 2, 7, 1) + box(11, 6.5, 2, 7, 1))
         case .trouble:
             Drawing(
@@ -131,6 +132,10 @@ enum Icon: Hashable {
                 fill: box(6.5, 6.5, 7, 7, 3.5),
                 line: "M15.75 10h1.5M14.07 14.07l1.06 1.06M10 15.75v1.5M5.93 14.07l-1.06 1.06M4.25 10h-1.5"
                     + "M5.93 5.93 4.87 4.87M10 4.25v-1.5M14.07 5.93l1.06-1.06")
+        case .display:
+            Drawing(
+                fill: "M7.6 14.5h4.8l.6 2.1a.7.7 0 0 1-.67.9H7.67a.7.7 0 0 1-.67-.9z",
+                line: box(1.75, 2.75, 16.5, 11, 2))
         case .update: Drawing(line: disc + "M10 6.25v7.25M7 10.5l3 3 3-3")
         }
     }

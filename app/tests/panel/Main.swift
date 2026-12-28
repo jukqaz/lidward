@@ -167,7 +167,7 @@ enum PanelTests {
         let drawings = Set(icons.compactMap(\.tiffRepresentation))
         let family: [Icon] = [
             .open, .closed, .temperature, .battery(5), .battery(80), .powered, .unlimited, .power, .gear, .pause,
-            .gauge, .apps, .tool, .paused, .trouble, .slept, .woke, .update,
+            .gauge, .apps, .tool, .log, .paused, .trouble, .slept, .woke, .update, .display,
         ]
         let symbols = Set(family.map(\.image).filter(\.isTemplate).compactMap(\.tiffRepresentation))
         check("symbols", symbols.count == family.count, "창 안의 기호 \(symbols.count)개가 모두 다르게 그려짐")
@@ -510,7 +510,8 @@ enum PanelTests {
 
         expect("safety", .safety, [chose { $0.closedHours = 1 }])
         expect("safety unknown", .safety, []) { $0.status.version = nil }
-        expect("status", .status, [])
+        expect("status", .status, [.export])
+        expect("status busy", .status, []) { $0.busy = true }
         check(
             tested.rawValue, wrong.isEmpty,
             wrong.isEmpty ? "조작 \(count)번이 모두 제 값만 바꿈 · 할 수 없을 때는 해당 부분만 차단" : wrong.joined(separator: "\n\t"))

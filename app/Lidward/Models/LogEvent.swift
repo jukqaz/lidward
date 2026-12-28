@@ -29,6 +29,9 @@ struct LogEvent: Equatable {
     enum Kind: Equatable {
         case on, off, slept, woke, updated, trouble
         case paused(SafetyStop)
+        case lid(closed: Bool)
+        case power(connected: Bool)
+        case display
     }
 
     let date: Date
@@ -41,7 +44,7 @@ struct LogEvent: Equatable {
         var usage = Usage()
     }
 
-    static let limit = 5
+    static let limit = 100
 
     static func read(_ output: String, commandOK: Bool = true, now: Date = Date()) -> ReadResult {
         var complete = commandOK
@@ -55,8 +58,9 @@ struct LogEvent: Equatable {
                 complete = false
                 continue
             }
-            // The app notes what it did for the service's events.
-            guard o["by"] == nil else { continue }
+            // The app notes what it did for the service's events. Only the
+            // displays are its own to count.
+            guard o["by"] == nil || o["external"] != nil else { continue }
             guard let date = try? iso.parse(ts) else {
                 complete = false
                 continue
@@ -69,9 +73,15 @@ struct LogEvent: Equatable {
         var version: String?
         var usage = Usage()
         var moment: Usage.Moment?
+        var around = Around()
+        var asleep = 0.0
         for entry in entries.enumerated().sorted(by: { ($0.element.date, $0.offset) < ($1.element.date, $1.offset) }) {
             let (date, name, fields) = entry.element
-            usage.add(moment, until: date, slept: (fields["slept_s"] as? Double) ?? 0)
+            // Before what it leads to.
+            events += around.changes(fields).map { LogEvent(date: date, kind: $0.0, title: $0.1) }
+            if fields["by"] != nil { continue }
+            let slept = (fields["slept_s"] as? Double) ?? 0
+            usage.add(moment, until: date, slept: slept)
             moment?.date = date
             if name == "stop" {
                 moment = nil
@@ -107,6 +117,16 @@ struct LogEvent: Equatable {
                     if case .paused(let reason) = stop.kind { usage.pauses[reason, default: 0] += 1 }
                 }
                 stop = nil
+            case .woke:
+                // A sleeping Mac wakes by itself for moments. That is one sleep.
+                let again = events.last.map { $0.kind == .woke && date.timeIntervalSince($0.date) - slept < 600 }
+                if again == true { events.removeLast() } else { asleep = 0 }
+                asleep += slept
+                if asleep >= 60 {
+                    let time = DaemonStatus.duration(Int(asleep / 60))
+                    event = LogEvent(
+                        date: date, kind: kind, title: tr("\(title) (\(time) 절전)", "\(title) (asleep \(time))"))
+                }
             default: break
             }
             if let last = events.last, last.title == event.title, date.timeIntervalSince(last.date) < 600 { continue }
@@ -114,6 +134,35 @@ struct LogEvent: Equatable {
         }
         usage.add(moment, until: now)
         return ReadResult(events: events.suffix(limit).reversed(), complete: complete, usage: usage)
+    }
+
+    /// How the lid is and what is connected, as the last line said.
+    private struct Around {
+        var closed: Bool?
+        var plugged: Bool?
+        var displays: Int?
+
+        mutating func changes(_ fields: [String: Any]) -> [(Kind, String)] {
+            var changes: [(Kind, String)] = []
+            let lid = ["closed": true, "open": false][fields["lid"] as? String]
+            if let now = lid, let before = closed.replaced(by: now), now != before {
+                changes.append((.lid(closed: now), now ? tr("덮개 닫힘", "Lid closed") : tr("덮개 열림", "Lid opened")))
+            }
+            let power = ["AC": true, "battery": false][fields["power"] as? String]
+            if let now = power, let before = plugged.replaced(by: now), now != before {
+                changes.append((.power(connected: now), now ? tr("전원 연결됨", "Plugged in") : tr("전원 끊김", "Unplugged")))
+            }
+            if let now = fields["external"] as? Int, let before = displays.replaced(by: now), now != before {
+                changes.append(
+                    (
+                        .display,
+                        now > before
+                            ? tr("외장 화면 연결됨", "External display connected")
+                            : tr("외장 화면 끊김", "External display disconnected")
+                    ))
+            }
+            return changes
+        }
     }
 
     private static func describe(_ event: String, _ o: [String: Any]) -> (Kind, String)? {
@@ -142,5 +191,13 @@ struct LogEvent: Equatable {
             return (.trouble, tr("서비스가 비정상 종료됨", "The service stopped unexpectedly"))
         default: return (o["level"] as? String) == "ERROR" ? (.trouble, tr("오류", "Error")) : nil
         }
+    }
+}
+
+extension Optional {
+    /// What it was before, if anything.
+    fileprivate mutating func replaced(by new: Wrapped) -> Wrapped? {
+        defer { self = new }
+        return self
     }
 }

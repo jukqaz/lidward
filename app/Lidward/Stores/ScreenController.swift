@@ -14,6 +14,9 @@ final class ScreenController {
     /// This login session is on the physical display. Fast user switching
     /// posts a notification, so it isn't asked every second.
     private(set) var onConsole = ScreenController.sessionOnConsole()
+    /// The service sees only what macOS makes of them.
+    private(set) var externalDisplays = ScreenController.countExternal()
+    private(set) var wakes = 0
     /// The session came back to the physical display.
     var returned: () -> Void = {}
 
@@ -45,6 +48,41 @@ final class ScreenController {
         ] {
             center.addObserver(forName: name, object: nil, queue: .main) { _ in AppLog.note("mac", text) }
         }
+        center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.wakes += 1
+        }
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in self?.noteDisplays() }
+    }
+
+    private static var displays: [CGDirectDisplayID] {
+        NSScreen.screens.compactMap {
+            $0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
+        }
+    }
+
+    private static func countExternal() -> Int { displays.count { CGDisplayIsBuiltin($0) == 0 } }
+
+    /// The brightness and the displays as they are, for the log.
+    var seen: [String: Any] {
+        [
+            "brightness": brightness.read().map { Int(($0 * 100).rounded()) } as Any? ?? "unknown",
+            "idle_s": Int(Self.idle()),
+            "displays": Self.displays.map { id in
+                [
+                    CGDisplayIsBuiltin(id) == 0 ? "external" : "built-in",
+                    "\(CGDisplayPixelsWide(id))x\(CGDisplayPixelsHigh(id))", CGDisplayIsAsleep(id) == 0 ? "on" : "off",
+                ].joined(separator: " ")
+            },
+        ]
+    }
+
+    private func noteDisplays() {
+        let (before, now) = (externalDisplays, Self.countExternal())
+        guard now != before else { return }
+        externalDisplays = now
+        AppLog.note("displays", "external displays \(before) -> \(now)", .info, ["external": now])
     }
 
     private static func sessionOnConsole() -> Bool {

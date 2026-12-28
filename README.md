@@ -52,7 +52,7 @@ The gear in the panel opens them.
 | General | Updates, open at login, the time left in the menu bar, and notifications: when it pauses, before the time is up, and at a battery temperature with the lid closed. |
 | Keep Awake | **Turn on while plugged in**, and what happens after unplugging, when the time is up (turn off the screen, or sleep), when the lid closes (stay awake, lock on opening, or sleep), if Wi-Fi drops while closed (turn it off and on), and without input (dim or turn off the screen). |
 | Auto Pause | The limits above, next to the temperature and the heat level now. |
-| Status | Other apps that keep the Mac awake, the last 7 days, and recent activity. |
+| Status | Other apps that keep the Mac awake, the last 7 days, and recent activity, which you can export. |
 
 **Lock on opening** turns the screen off to lock the Mac, so macOS must require the password **immediately**. The settings tell you if it doesn't.
 
@@ -72,6 +72,8 @@ lidward logs --since 15m
 ```
 
 `lidward logs` shows what the service and the app did, in order. The logs stay on this Mac.
+
+**Settings › Status › Export** saves the last 7 days as one file, together with the times macOS really slept and woke. It has the Mac’s model and macOS version, but no names of users, networks or other apps.
 
 ## Uninstall
 
