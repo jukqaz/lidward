@@ -268,6 +268,11 @@ check(
             == ["꺼짐"]
 )
 check(
+    "nor is it lost while the power source can’t be read",
+    titles([requested, flagged("snapshot", 1, "unknown-power", sd: 0), flagged("changed", 2, "holding", sd: 1)])
+        == ["켜짐"]
+)
+check(
     "so is one after another app turned it off",
     titles([flagged("holding", 0, "holding", sd: 1), flagged("conflict", 20, "holding", sd: 0)]) == ["켜짐"]
         && titles([flagged("conflict", 20, "holding", sd: 0), flagged("changed", 21, "holding", sd: 1)])
