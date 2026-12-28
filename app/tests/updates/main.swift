@@ -1,8 +1,6 @@
 import CryptoKit
 import Foundation
 
-// Temporary keys, a local fixture app, and a stub transport. Never opens a
-// connection, the login keychain, or an installed Lidward.
 typealias Update = AppUpdate
 typealias Release = Update.Release
 let fm = FileManager.default
@@ -37,7 +35,6 @@ check(try release("v0.10.1").available(after: "0.9.99"), "semantic version order
 check(try !release("0.4.0").available(after: "0.4.0"), "skip same version")
 check(try !release("0.3.4").available(after: "0.4.0"), "no downgrade")
 
-// A fresh status file can still predate a lid or power event during the download.
 let onAC = #"{"power":"AC","lid_closed":false,"sleep_disabled":true}"#
 func status(_ live: String, daemon: String = onAC, running: Bool = true, ok: Bool = true) -> LidwardCLI.Result {
     .init(
@@ -170,7 +167,6 @@ let source = Update.GitHub { url, limit in
     if url.lastPathComponent == Update.archive { downloads += 1 }
     return .init(status: 200, body: body)
 }
-/// Staging folders this process still has on disk.
 let probe = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: old, create: true)
 let stagingRoot = probe.deletingLastPathComponent()
 try fm.removeItem(at: probe)
@@ -214,14 +210,12 @@ try Update.validate(old, version: "0.4.0", key: publicKey)
 check(true, "atomic rollback")
 try Data("unexpected".utf8).write(to: candidate.appendingPathComponent("Contents/MacOS/Lidward"))
 rejects("tampered app seal") { try Update.validate(candidate, version: "0.5.0", key: publicKey) }
-// Finder keeps a custom icon and a colour tag in the bundle's own attributes.
 let finderInfo = "0000000000000000000C00000000000000000000000000000000000000000000"
 guard LidwardCLI.exec("/usr/bin/xattr", ["-wx", "com.apple.FinderInfo", finderInfo, old.path]).ok else {
     fatalError("tag")
 }
 fails(.installed, "a tag on the installed app isn't the release's fault") { _ = try prepare(onAC) }
 check(downloads == 2, "and nothing is downloaded for it")
-// Only the directories created by this test and its stub download belong to the fixture.
 let staging = candidate.deletingLastPathComponent()
 guard try staged().subtracting(stagedBefore) == [staging.lastPathComponent] else {
     fatalError("unexpected staging directory")

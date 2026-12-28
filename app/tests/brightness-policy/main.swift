@@ -1,4 +1,3 @@
-// Scenario tests for BrightnessPolicy. Run with app/tests/run.sh.
 import Foundation
 
 typealias P = BrightnessPolicy
@@ -37,7 +36,6 @@ check(
         $0.idleDimMinutes = .max
     }, .none)
 
-// Lid closing
 check(
     "first closed sample: dim immediately without an idle timer",
     base {
@@ -100,7 +98,6 @@ uncertain.lidClosed = false
 uncertain.lidAge = 0
 check("lid reading recovered open: restore our dim", uncertain, .restore(reason: "input or lid opened"))
 
-// While we own the dim with the lid closed
 let owned = base {
     $0.lidClosed = true
     $0.dimmedByUs = true
@@ -129,8 +126,6 @@ check(
         $0.inputIdle = 2
     }, .redim(restore: 0.5))
 
-// A remote session can send the same events as a local keyboard. Vary the
-// observable input clock, not an assumed presence or connection flag.
 var session = owned
 session.inputIdle = 0
 check("closed: local external keyboard or remote input alone stays dark", session, .none)
@@ -161,7 +156,6 @@ session.lidClosed = false
 session.lidAge = 0
 check("opening after remote adjustments requests restoration", session, .restore(reason: "input or lid opened"))
 
-// Lid opening
 check(
     "lid opens after a long closed spell: restore at once",
     base {
@@ -178,7 +172,6 @@ check(
         $0.inputIdle = 3600
     }, .none)
 
-// Idle dimming with the lid open
 for (floor, level, dims) in [
     (0.2, 0.5, true), (0.2, 0.22, true), (0.2, 0.21, false), (0.2, 0.2, false), (0.2, 0.1, false), (0, 0.03, true),
     (0, 0.02, false), (0.5, 0.45, false),
@@ -242,7 +235,6 @@ check(
         $0.inputIdle = 900
     }, .none)
 
-// Hold and setting changes
 check(
     "hold ends while dimmed: restore",
     base {

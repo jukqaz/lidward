@@ -1,6 +1,5 @@
 import AppKit
 
-/// A page of System Settings where macOS has the last word.
 enum SystemPane {
     case lock, notices
 

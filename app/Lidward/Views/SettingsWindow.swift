@@ -1,13 +1,10 @@
 import AppKit
 import SwiftUI
 
-/// A standard settings window: a toolbar switches panes, the title names the
-/// pane, and the last pane comes back next time.
 final class SettingsWindow: NSWindow, NSWindowDelegate {
     private static let lastPane = "settingsPane"
     private let model: AppState
     private let tabs: Tabs
-    /// The visible pane, or `nil` when the window closes.
     var onPaneChange: ((SettingsPane?) -> Void)?
 
     init(model: AppState) {
@@ -24,7 +21,6 @@ final class SettingsWindow: NSWindow, NSWindowDelegate {
         tabs.onChange = { [weak self] pane in
             guard let self else { return }
             title = pane.title
-            // Building the window also selects a pane.
             guard isVisible else { return }
             UserDefaults.standard.set(pane.rawValue, forKey: Self.lastPane)
             onPaneChange?(pane)
@@ -35,7 +31,6 @@ final class SettingsWindow: NSWindow, NSWindowDelegate {
         center()
     }
 
-    /// Dark, with one colour from the title bar to the bottom.
     static func dress(_ window: NSWindow) {
         window.toolbarStyle = .preference
         window.appearance = .lidward
@@ -45,7 +40,6 @@ final class SettingsWindow: NSWindow, NSWindowDelegate {
 
     func present(_ pane: SettingsPane?) {
         pane.flatMap(SettingsPane.allCases.firstIndex).map { tabs.selectedTabViewItemIndex = $0 }
-        // First, so that it opens with the latest state.
         onPaneChange?(tabs.pane)
         NSApp.activate(ignoringOtherApps: true)
         makeKeyAndOrderFront(nil)
@@ -54,7 +48,6 @@ final class SettingsWindow: NSWindow, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) { onPaneChange?(nil) }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        // A menu bar app has no main menu to route these through.
         if Shortcut.quit.matches(event) {
             model.perform(.quit)
         } else if Shortcut.close.matches(event) {
@@ -92,7 +85,6 @@ final class SettingsWindow: NSWindow, NSWindowDelegate {
     }
 }
 
-/// Korean layouts report "ㅂ" without the Command key and "q" with it.
 enum Shortcut: String {
     case quit = "q"
     case close = "w"

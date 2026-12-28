@@ -4,7 +4,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let model = AppModel()
     private let content = AppState()
     private var item: NSStatusItem?
-    // Each window is built when it first opens.
     private lazy var panel = {
         let panel = PanelWindow(model: content)
         panel.onVisibilityChange = { [weak self] in self?.model.panelVisible = $0 }
@@ -31,7 +30,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Opening the app again is the way in when the icon is hidden.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         if let button = item?.button, !model.panelVisible { panel.present(from: button) }
         return false
@@ -46,15 +44,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item.button?.imagePosition = .imageOnly
         item.button?.target = self
         item.button?.action = #selector(toggle(_:))
-        // Both clicks open the panel; there is no second menu to discover.
         item.button?.sendAction(on: [.leftMouseDown, .rightMouseDown])
         model.changed = { [weak self] in self?.render($0) }
         model.start(inheriting: pending)
-        // A first launch would otherwise look like nothing happened.
         if !model.installed { welcome() }
     }
 
-    /// Opens the panel once the new icon is in the menu bar.
     private func welcome(tries: Int = 20) {
         guard let button = item?.button, !model.panelVisible else { return }
         let bar = PanelWindow.iconWindow(of: button)
@@ -71,8 +66,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MenuBarIcon.show(state, in: button)
         let length = state.menuTime == nil ? NSStatusItem.squareLength : NSStatusItem.variableLength
         if item.length != length { item.length = length }
-        // A closed window gets the state when it opens. Only the panel shows the
-        // seconds, and they never change its height.
         var before = content.state
         before.secondsLeft = state.secondsLeft
         let changed = before != state
@@ -86,7 +79,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func perform(_ command: MenuCommand) {
         switch command {
         case .on, .off: break
-        // The rest open a window of their own.
         default: if model.panelVisible { panel.dismiss() }
         }
         switch command {

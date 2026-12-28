@@ -28,7 +28,6 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 3
     steps:
-      # No checkout, cache, signing credentials or untrusted build steps in the write job.
       - name: Publish only the tested commit and the two approved assets
         shell: bash
         env:

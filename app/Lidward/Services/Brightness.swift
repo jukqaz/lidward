@@ -1,10 +1,6 @@
 import CoreGraphics
 import Foundation
 
-/// Built-in panel brightness through private DisplayServices, loaded at run
-/// time so a missing symbol only disables the feature.
-///
-/// macOS has no public API for this. The stored closures are safe.
 final class Brightness: BrightnessPanel {
     private typealias GetFn = @convention(c) (UInt32, UnsafeMutablePointer<Float>) -> Int32
     private typealias SetFn = @convention(c) (UInt32, Float) -> Int32
@@ -27,12 +23,9 @@ final class Brightness: BrightnessPanel {
         setFn = set.map { f in { id, v in f(id, v) == 0 } }
     }
 
-    /// The private API is there. Checked every tick, so no display lookup.
     var supported: Bool { getFn != nil && setFn != nil }
     var available: Bool { supported && builtin() != nil }
 
-    // With the lid closed macOS can drop the built-in panel from the display
-    // list, so remember the last id seen while it was listed.
     private var lastBuiltin: CGDirectDisplayID?
 
     func builtin() -> CGDirectDisplayID? {
@@ -46,8 +39,6 @@ final class Brightness: BrightnessPanel {
             lastBuiltin = d
             return d
         }
-        // Reconfiguration can invalidate a cached ID. Never send a write
-        // to it unless CoreGraphics still identifies the internal panel.
         guard let lastBuiltin, CGDisplayIsBuiltin(lastBuiltin) != 0 else { return nil }
         return lastBuiltin
     }

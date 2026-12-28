@@ -5,7 +5,7 @@ Compares every request in `lidward logs` with what followed from it, and lists
 each warning and error; --since leaves out the older ones. The numbers are those
 of docs/FIELD-TESTS.ko.md. It only reads: nothing changes and nothing is sent.
 
-    python3 scripts/logreport.py [--since 7d] [path/to/lidward | saved.jsonl]
+    python3 scripts/logreport.py [--since 7d] [path/to/lidward | saved.log]
 """
 
 import json
@@ -15,11 +15,12 @@ import sys
 from collections import Counter
 from datetime import datetime
 from itertools import takewhile
+from pathlib import Path
 
-FIRST = (0, 10, 0)  # The first service that logs what followed.
+FIRST = (0, 10, 0)
 FACTS = ("phase", "reason", "power", "lid", "sd")
 HOLDS = ("holding", "unknown-power")
-GAP = 20 * 60  # A snapshot comes every 15 minutes.
+GAP = 20 * 60
 
 
 def text(e):
@@ -27,7 +28,6 @@ def text(e):
 
 
 def parse_duration(length):
-    """Seconds in 30m, 12h, 7d or 1h30m, as `lidward logs` reads them. A number alone is minutes."""
     if not re.fullmatch(r"(\d+[smhd])+|\d+", length):
         sys.exit(f"--since {length}: 30m, 12h, 7d처럼 적어 주세요.")
     return sum(int(n) * dict(s=1, m=60, h=3600, d=86400)[unit or "m"] for n, unit in re.findall(r"(\d+)(\D?)", length))
@@ -35,7 +35,6 @@ def parse_duration(length):
 
 class Log:
     def __init__(self, lines, since=0):
-        """Every event gets the state it left behind in `now`. Only what happened after `since` is judged."""
         self.events, self.since, now = [], since, {}
         for line in lines:
             try:
@@ -78,7 +77,6 @@ class Log:
             now["dimmed"] = level[1] if level else "released" not in text(e) and now.get("dimmed", False)
 
     def all(self, name, start=""):
-        """Events of a kind, with the state before each."""
         before = {}
         for i, e in enumerate(self.events):
             if e["event"] == name and text(e).startswith(start):
@@ -86,7 +84,6 @@ class Log:
             before = e["now"]
 
     def expect(self, i, seconds, happened, unless=lambda e: False, note="", since=None):
-        """Whether it happened in time. None if something else came first or the log ends."""
         since = self.events[i]["t"] if since is None else since
         for e in self.events[i:]:
             late = e["t"] - since
@@ -98,8 +95,6 @@ class Log:
                 return None
         return None
 
-
-# ---------- what should follow ----------
 
 def turned_on(log):
     for i, e, _ in log.all("holding"):
@@ -117,7 +112,6 @@ def closed_on(now):
 
 
 def lasted(log, state):
-    """How long it was so. What nobody logged for longer than a snapshot takes doesn't count."""
     pairs = [(a["t"], b["t"] - b.get("slept_s", 0)) for a, b in zip(log.events, log.events[1:]) if state(a["now"])]
     minutes = sum(max(0, min(end, start + GAP) - max(start, log.since)) for start, end in pairs) / 60
     if minutes:
@@ -132,7 +126,6 @@ def stayed_awake(log):
 
 
 def display_stayed_on(log):
-    # Only the app hears of the display.
     def kept(now):
         return closed_on(now) and now.get("display") and now.get("app") and now.get("screen") != "off"
 
@@ -150,7 +143,7 @@ def slept(log):
             fell = later["t"] - later.get("slept_s", 0) - e["t"]
             if later["event"] == "system_sleep" and fell <= 150:
                 yield e["t"], True, f"{max(fell, 0):.0f}초 뒤 잠듦"
-            elif later["t"] - e["t"] > 150 and later.get("by") != "app":  # It may log the wake first.
+            elif later["t"] - e["t"] > 150 and "by" not in later:
                 yield e["t"], False, "요청했지만 150초 안에 잠들지 않음"
             elif later["now"].get("lid") == "closed" and later["now"].get("phase") not in HOLDS:
                 continue
@@ -170,7 +163,7 @@ def power_cut(log):
     for i, e, now in log.all("linger"):
         wait = int(now.get("chosen", {}).get("power_wait", 20))
         yield log.expect(i, wait + 15, lambda e: e["now"]["power"] == "AC" or e["now"]["phase"] not in HOLDS,
-                         lambda e: e["event"] == "conditions", f"유예 {wait}초 ·")  # Another choice may change the wait.
+                         lambda e: e["event"] == "conditions", f"유예 {wait}초 ·")
 
 
 def paused(name, value):
@@ -193,13 +186,19 @@ def dimmed(log):
         if was.get("lid") == "open" and e["now"]["lid"] == "closed" and was.get("app"):
             done = log.expect(i, 10, lambda e: e["now"].get("dimmed") == "0.0", lambda e: e["now"]["lid"] != "closed",
                               "어둡게")
-            # A screen that something else darkened needs nothing.
             yield done if done and (done[1] or was.get("dimmed")) else None
         if was.get("lid") == "closed" and e["now"]["lid"] == "open" and was.get("app") and was.get("dimmed"):
             yield log.expect(i, 10, lambda e: not e["now"].get("dimmed"), lambda e: e["now"]["lid"] != "open", "복원")
     for i, e, _ in log.all("brightness"):
         if "unconfirmed" in text(e):
             yield log.expect(i, 60, lambda e: "recovered" in text(e), note=text(e))
+    for i, e, was in log.all("trace"):
+        seen, dark = e["seen"], was.get("dimmed")
+        level = seen.get("brightness")
+        if 3 <= e["after_s"] <= 10 and isinstance(level, int) and seen.get("phase") in HOLDS and "lid" in seen:
+            closed = seen["lid"] == "closed"
+            yield e["t"], level == 0 if closed else level > 0 or bool(dark), (
+                f"{'닫고' if closed else '열고'} {e['after_s']}초 뒤 실제 밝기 {level}%")
 
 
 def idle_dimmed(log):
@@ -246,7 +245,7 @@ def running(log):
     for i, e, was in log.all("app_start"):
         if was.get("app") and not was.get("booted"):
             yield e["t"], False, "앱이 종료 기록 없이 다시 시작됨"
-    service = [e for e in log.events if e.get("by") != "app"]
+    service = [e for e in log.events if "by" not in e]
     for a, b in zip(service, service[1:]):
         if b["t"] - a["t"] > GAP and a["event"] != "stop" and b["event"] not in ("system_sleep", "start"):
             yield b["t"], False, f"서비스 기록이 {(b['t'] - a['t']) / 60:.0f}분 동안 없음"
@@ -284,7 +283,6 @@ def judge(log):
 
 
 def problems(lines):
-    """For the simulations: what looks wrong in a log."""
     return [f"{title}: {note}" for _, title, found in judge(Log(lines)) for _, ok, note in found if not ok]
 
 
@@ -296,15 +294,15 @@ def main():
     args = sys.argv[1:]
     since = datetime.now().timestamp() - parse_duration(args.pop(args.index("--since") + 1)) if "--since" in args else 0
     source = next((a for a in args if a != "--since"), "lidward")
-    if source.endswith(".jsonl"):
+    if Path(source).suffix:
         with open(source, encoding="utf-8") as f:
             lines = f.readlines()
     else:
-        command = [source, "logs", "-n", "1000000", "--json"]  # Also what was set before the period.
+        command = [source, "logs", "-n", "1000000", "--json"]
         lines = subprocess.run(command, capture_output=True, text=True).stdout.splitlines()
     log = Log(lines, since)
     events = [e for e in log.events if e["t"] >= since]
-    if all(e.get("by") == "app" for e in events):
+    if all("by" in e for e in events):
         sys.exit(f"{at(since) + '부터 ' if since else ''}{'.'.join(map(str, FIRST))} 이후 서비스의 기록이 없습니다. (전체 {len(lines)}줄)")
     print(f"판정 기간 {at(max(since, log.events[0]['t']))} ~ {at(events[-1]['t'])} · {len(events)}줄\n")
     failed = 0

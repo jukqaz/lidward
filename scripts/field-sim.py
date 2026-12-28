@@ -36,7 +36,6 @@ FAST = {}
 
 
 class time:
-    """The clock of the scenarios."""
     start, began = real.time_ns(), real.monotonic()
     monotonic = staticmethod(lambda: (real.monotonic() - time.began) * SPEED)
     time = staticmethod(lambda: time.start / 1e9 + time.monotonic())
@@ -59,9 +58,7 @@ class Sim:
         self.t0 = time.monotonic()
         self.proc = None
 
-    # ---- driving ----
     def start(self, simulate, fresh=False):
-        """Turned on by power unless the scenario chose something else."""
         self.run.mkdir(parents=True, exist_ok=True)
         if not fresh and not self.control.exists():
             self.conditions(on_power=True)
@@ -86,7 +83,6 @@ class Sim:
                 self.fail("unclean shutdown", f"exit {self.proc.returncode}")
 
     def set(self, simulate):
-        # Never let the daemon see a partially written fixture.
         tmp = self.run / "simulate.tmp"
         tmp.write_text(simulate)
         tmp.replace(self.run / "simulate")
@@ -108,7 +104,6 @@ class Sim:
         tmp.replace(self.control)
 
     def app(self):
-        """Puts an app into the Applications folder and notes its place like the real one."""
         app = self.root / "Applications/Lidward.app"
         app.mkdir(parents=True)
         self.control.with_name("app").write_text(f"{app}\n{app.stat().st_ino}")
@@ -124,7 +119,6 @@ class Sim:
     def cli(self, *a):
         return subprocess.run([BIN, *a], env=self.env, capture_output=True, text=True, timeout=20)
 
-    # ---- reading ----
     def status(self):
         try:
             return json.loads((self.run / "status.json").read_text())
@@ -163,7 +157,6 @@ class Sim:
         s = self.status() or {}
         return s.get("phase")
 
-    # ---- checking ----
     def wait(self, what, pred, timeout):
         start = time.monotonic()
         while time.monotonic() - start < timeout:
@@ -202,8 +195,6 @@ def released(s):
 WOULD_SLEEP = dict(action="pmset_sleepnow")
 
 
-# ---------- scenarios ----------
-
 def fresh_install(s):
     """Nothing stays awake, on power or battery, until the user asks for it."""
     s.start("power=ac lid=open", fresh=True)
@@ -214,7 +205,7 @@ def fresh_install(s):
     s.set("power=battery lid=open")
     s.never("nothing on battery", lambda: s.has("action") or s.has("display_hold"), 3)
     s.set("power=ac lid=open")
-    s.control.parent.mkdir(parents=True)  # the installer makes the folder
+    s.control.parent.mkdir(parents=True)
     s.choose("--on-power", "on")
     s.wait("then it follows the power", lambda: holding(s, "ac") and s.status()["display_held"], 4)
     s.choose("--display", "off")
@@ -276,7 +267,7 @@ def heat_choice(s):
     s.conditions(on_power=True, heat_stop=45)
     s.start("power=ac lid=closed celsius=44")
     s.wait("holding", lambda: holding(s, "ac"), 5)
-    time.sleep(12)  # the time below the limit must not count
+    time.sleep(12)
     s.set("power=ac lid=closed celsius=45")
     s.never("not at once", lambda: s.phase() == "thermal", 55)
     s.wait("then stops", lambda: s.phase() == "thermal" and released(s) and s.has("action", **WOULD_SLEEP), 20)
@@ -373,7 +364,7 @@ def lock_on_open(s):
     for end in (s.stop, lambda: (s.proc.kill(), s.proc.wait(5))):
         s.set("power=ac lid=closed")
         s.wait("closed", lambda: s.status()["lid_closed"] is True, 4)
-        time.sleep(1.5)  # the next sample records it
+        time.sleep(1.5)
         end()
         m = s.mark()
         s.start("power=ac lid=open")
@@ -565,12 +556,10 @@ def conflict(s):
     """Another tool clears the flag: put it back, and keep doing so in a tug-of-war."""
     s.start("power=ac lid=closed")
     s.wait("holding (ac)", lambda: holding(s, "ac"), 10)
-    time.sleep(4)  # past the settle window after lidward's own write
+    time.sleep(4)
     m = s.mark()
     s.once("sd=0")
     s.wait("cleared by another tool: restored", lambda: s.has("conflict", since=m), 5)
-    # A tool that clears the flag every second for 20 s: lidward keeps putting
-    # it back, at most once every 3 s (it never gives up: remote access first).
     m = s.mark()
     for _ in range(20):
         s.once("sd=0")
@@ -769,7 +758,6 @@ def change_conditions(s):
     s.wait("broken file: no hold on battery", lambda: released(s) and s.status().get("settings_error")
            and (s.chosen()["battery_floor"], s.chosen()["lock_on_open"]) == (20, True), 4)
     s.set("power=ac lid=open")
-    # Seven changes in a row also meet the write limit of five per 10 s.
     s.wait("broken file: external power only", lambda: holding(s, "ac") and s.status().get("settings_error"), 14)
     path.unlink()
     s.wait("no file: nothing was chosen", lambda: released(s) and not s.status().get("settings_error"), 14)
@@ -911,11 +899,10 @@ def run(fn, results):
     s = Sim(fn.__name__)
     try:
         fn(s)
-    except Exception as e:  # Report, keep the others going.
+    except Exception as e:
         s.fail("crashed", repr(e))
     finally:
         s.stop()
-    # The log alone must tell the same story. Some scenarios kill the service.
     wrong = [p for p in problems(s.log.read_text().splitlines()) if "did not stop cleanly" not in p]
     (s.fail if wrong else s.ok)("the log shows no problem", "; ".join(wrong))
     results[fn.__name__] = (fn.__doc__.strip().splitlines()[0], s.checks, time.monotonic() - s.t0)

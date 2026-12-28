@@ -1,24 +1,20 @@
 import Foundation
 
 enum MenuCommand: Equatable {
-    /// Install, update or repair the service.
     case service
     case on(Span)
-    /// Off now, also on power. The next connection turns it on again.
     case off
     case choose(Choice)
     case set(Options)
     case login(Bool)
     case update, quit
+    case export
     case open(SystemPane)
     case settings(SettingsPane?)
 }
 
-/// For how long it stays on.
 enum Span: Hashable {
-    /// While external power is connected.
     case power
-    /// 0 has no end.
     case minutes(Int)
 
     var title: String {
@@ -29,7 +25,6 @@ enum Span: Hashable {
         }
     }
 
-    /// For VoiceOver, which reads “30m” as meters.
     var spoken: String {
         guard case .minutes(let m) = self, m > 0, !Language.korean else { return title }
         let (count, unit) = m % 60 == 0 ? (m / 60, "hour") : (m, "minute")
@@ -37,17 +32,13 @@ enum Span: Hashable {
     }
 }
 
-/// Everything the panel and the settings window show.
 struct MenuSnapshot: Equatable {
     var status = DaemonStatus()
-    /// Counts down while a timer runs.
     var secondsLeft: Int?
     var panel: BrightnessSession.State = .normal
     var brightnessAvailable = true
-    /// The time the user picked last.
     var lastTime = 0
     var options = Options()
-    /// When macOS asks for the password once the screen is off; nil until read.
     var screenLock: ScreenLock.Answer?
     var login = false
     var noticesAllowed = true
@@ -60,7 +51,6 @@ struct MenuSnapshot: Equatable {
     var serviceAvailable = true
     var busy = false
     var installing = false
-    /// Other apps and tools that keep the Mac awake, as paths; nil if unreadable.
     var others: [String]? = []
     var recent: LogEvent.ReadResult?
 
@@ -71,28 +61,23 @@ struct MenuSnapshot: Equatable {
         return status.externalHold ? .alert : .off
     }
 
-    /// The service takes up to a second to notice the end. Until then it is 0.
     private var left: Int? { secondsLeft ?? status.choice.until.map { _ in 0 } }
 
     private var remaining: Int? { status.holding ? status.graceSeconds ?? left : nil }
 
-    /// Counts down in the menu bar and in the panel.
     var countdown: String? { remaining.map(DaemonStatus.countdown) }
 
-    /// The same for VoiceOver, which reads “1:59:48” like a time of day.
     var spokenCountdown: String {
         let locale = Locale(identifier: Language.korean ? "ko" : "en")
         return remaining.map { Duration.seconds($0).formatted(.units(width: .wide).locale(locale)) } ?? ""
     }
 
-    /// The panel's large line: the time left or the state, never a reading.
     var headline: String {
         if serviceStep != nil || status.issue != nil { return status.title }
         if status.pause != nil { return tr("중지됨", "Paused") }
         return countdown ?? (status.holding ? tr("켜짐", "On") : tr("꺼짐", "Off"))
     }
 
-    /// The line below it: what changes the state, or what to do.
     var note: String {
         if let serviceStep { return serviceStep.note }
         guard countdown != nil, status.issue == nil else { return status.summary }
@@ -107,44 +92,31 @@ struct MenuSnapshot: Equatable {
         }
     }
 
-    /// The state in words for VoiceOver. During the wait after a power cut they
-    /// say how long it still takes.
     var spoken: String {
         status.title + ", " + (serviceStep == nil && status.graceSeconds != nil ? status.summary : note)
     }
 
-    /// The temperature that the reason for a pause quotes. It stands out there
-    /// and leaves the last line.
     var quoted: Reading? {
         status.phase == "thermal" ? status.vitals.first { $0.alert && note.contains($0.short) } : nil
     }
 
-    /// What the menu bar shows next to the mark.
     var menuTime: String? {
         options.countdown && [.on, .onPower].contains(glyph) ? countdown : nil
     }
 
-    /// What the switch shows. It stays on during a pause.
     var isOn: Bool { status.wanted }
 
-    /// The chosen time, which is also what the switch turns on. One set
-    /// elsewhere gets the closest.
     var span: Span {
         if status.choice.unlimited { return .minutes(0) }
         if let left {
-            // The service may round the end up.
             return .minutes(([lastTime] + times).first { $0 > 0 && left <= $0 * 60 + 5 } ?? times[times.count - 1])
         }
         return isOn || plugged ? .power : .minutes(lastTime)
     }
 
-    /// On, and only for as long as power is connected.
     private var byPower: Bool { status.choice.onPower && !status.choice.unlimited && left == nil }
-    /// Power can keep it on right now, if the user wants that at all.
     private var plugged: Bool { status.choice.onPower && status.power == "AC" }
 
-    /// The times to choose from. One picked in an earlier version keeps its
-    /// place until another is picked.
     var times: [Int] {
         var times = Options.times
         if lastTime > 0, !times.contains(lastTime) {
@@ -152,19 +124,16 @@ struct MenuSnapshot: Equatable {
         }
         return times
     }
-    /// Also chosen while the wait after a power cut runs.
     var canFollowPower: Bool { status.power == "AC" || span == .power }
 
     var canChoose: Bool { status.canChoose && !busy }
     var canDim: Bool { brightnessAvailable && !busy }
 
-    /// Trouble with the built-in screen. Keeping awake still works.
     var screenNote: String? {
         if !brightnessAvailable { return tr("이 화면은 밝기 조절을 지원하지 않음", "This screen’s brightness can’t be changed") }
         return panel == .retrying ? tr("화면 밝기를 다시 조절하는 중", "Trying to change the brightness again") : nil
     }
 
-    /// What must happen with the service before anything can be chosen.
     struct ServiceStep: Equatable {
         let title: String
         let note: String

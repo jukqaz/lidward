@@ -1,6 +1,5 @@
 import Foundation
 
-// A pretend radio: no Wi-Fi is read or changed.
 var failed = 0
 func check(_ name: String, _ ok: Bool) {
     if !ok { failed += 1 }
@@ -9,7 +8,6 @@ func check(_ name: String, _ ok: Bool) {
 
 let t = SuspendingClock.now
 func at(_ seconds: Int) -> SuspendingClock.Instant { t.advanced(by: .seconds(seconds)) }
-/// The seconds at which a policy asked every second starts over.
 func resets(
     _ range: Range<Int>, after minutes: Int = 3, needed: (Int) -> Bool = { _ in true }, connected: (Int) -> Bool
 ) -> [Int] {
@@ -28,14 +26,12 @@ check("flapping still waits 10 minutes", resets(0..<900) { $0 == 200 } == [180, 
 
 struct Refused: Error {}
 var (on, saved): (Bool?, Date?) = (true, nil)
-/// Whether macOS reports an error, and whether it still obeys.
 var (refuse, obey) = (false, true)
 var turns: [Bool] = []
 let wifi = WiFiReset(
     .init(
         isOn: { on },
         turn: {
-            // The mark is there before Wi-Fi goes off.
             if !$0 && saved == nil { failed += 1 }
             turns.append($0)
             if obey { on = $0 }

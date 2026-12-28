@@ -1,6 +1,5 @@
 import Foundation
 
-/// One notification. A newer one of the same kind replaces the older one.
 struct Notice: Equatable {
     enum Kind: String, CaseIterable { case paused, ending, heat }
 
@@ -9,25 +8,17 @@ struct Notice: Equatable {
     let body: String
 }
 
-/// Compares each report with the one before and picks what the user wants to
-/// hear about.
 struct Notices {
     private var last: DaemonStatus?
-    /// The end of the timer that needs no warning any more, unless the user
-    /// wants one later than those minutes before it.
     private var warned: (until: Date, before: Int)?
-    /// The user knows that a closed Mac is this hot.
     private var warm = false
 
     mutating func next(_ s: DaemonStatus, _ options: Options, now: Date = Date()) -> [Notice] {
-        // A silent service says nothing about a change.
         guard s.running else { return [] }
         defer { last = s }
         let alerts = options.alerts
         let left = s.choice.until.map { max(1, Int(($0.timeIntervalSince(now) / 60).rounded(.up))) }
-        // Nothing ends if it is paused or if power keeps it on.
         let soon = s.pause == nil && s.next(options.ending) != nil && left.map { $0 <= alerts.ending } ?? false
-        // Nobody needs a warning for five minutes they just chose.
         defer { if soon, let until = s.choice.until { warned = (until, alerts.ending) } }
         let warmer = isWarmer(s, alerts.heat)
         guard let last else { return [] }
@@ -57,7 +48,6 @@ struct Notices {
         return list
     }
 
-    /// Once, until it has cooled down again. A missing reading is no news.
     private mutating func isWarmer(_ s: DaemonStatus, _ before: Int) -> Bool {
         guard before > 0, s.lidClosed != false else {
             warm = false
@@ -70,20 +60,15 @@ struct Notices {
     }
 }
 
-/// Notices that the chosen time ran out by itself, just now, and nothing else
-/// keeps the Mac on. The service looks after a closed one, unless an external
-/// display keeps that in use.
 struct TimeUp {
     private var until: Date?
 
     mutating func happened(_ s: DaemonStatus, now: Date = Date()) -> Bool {
         guard s.running else { return false }
         if s.choice.until != nil {
-            // A paused timer kept nothing on.
             until = s.holding ? s.choice.until : nil
             return false
         }
-        // The report that the hold is over may come a moment later.
         guard let until, now.timeIntervalSince(until) < 60, !s.wanted else {
             self.until = nil
             return false

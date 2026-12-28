@@ -12,7 +12,6 @@ enum SettingsPane: String, CaseIterable {
         case .status: tr("상태", "Status")
         }
     }
-    /// The toolbar draws every image as high, so the margin sets the size.
     var icon: NSImage {
         let (drawing, margin): (Drawing, CGFloat) =
             switch self {
@@ -25,7 +24,6 @@ enum SettingsPane: String, CaseIterable {
     }
 }
 
-/// One pane of the settings window: standard grouped forms and controls.
 struct SettingsView: View {
     static let width: CGFloat = 480
 
@@ -50,16 +48,11 @@ struct SettingsView: View {
         .scrollDisabled(true)
         .frame(width: Self.width)
         .fixedSize(horizontal: false, vertical: true)
-        // The toolbar has room below it already.
         .padding(.top, -8)
     }
 
-    // MARK: Rows
-
-    /// Between two groups, no further from the upper one than groups without it.
     private static func heading(_ text: String) -> some View { Text(text).padding(.top, -10) }
 
-    /// A value the service follows.
     private func chosen<V>(_ path: WritableKeyPath<Choice, V>) -> Binding<V> {
         Binding(
             get: { state.status.choice[keyPath: path] },
@@ -70,7 +63,6 @@ struct SettingsView: View {
             })
     }
 
-    /// A value the app follows.
     private func option<V>(_ path: WritableKeyPath<Options, V>) -> Binding<V> {
         Binding(
             get: { state.options[keyPath: path] },
@@ -89,7 +81,6 @@ struct SettingsView: View {
         .tint(Palette.on)
     }
 
-    /// A value set elsewhere stays in the menu.
     private func menu<V: Hashable>(
         _ title: String, _ value: Binding<V>, _ values: [V], note: String? = nil, _ name: @escaping (V) -> String
     ) -> some View {
@@ -100,11 +91,8 @@ struct SettingsView: View {
             Text(title)
             if let note { Text(note) }
         }
-        // Ends where the switches do, in a row of the same height.
         .padding(.trailing, -3.5).padding(.vertical, -1.5)
     }
-
-    // MARK: General
 
     @ViewBuilder private var general: some View {
         Section {
@@ -154,7 +142,6 @@ struct SettingsView: View {
         .disabled(state.busy)
     }
 
-    /// Something macOS decides, and the way there.
     private func refused(_ text: String, note: String? = nil, _ pane: SystemPane) -> some View {
         LabeledContent {
             Button(Words.systemSettings) { model.perform(.open(pane)) }
@@ -169,8 +156,6 @@ struct SettingsView: View {
     private static func degrees(_ value: Int, over: Bool = false) -> String {
         over ? tr("\(value)°C 이상", "\(value)°C or More") : "\(value)°C"
     }
-
-    // MARK: Keep Awake
 
     private enum Idle: Hashable {
         case on, system
@@ -259,12 +244,9 @@ struct SettingsView: View {
             ? nil : tr("1분 안에 입력이 있었으면 하지 않음", "Not within a minute of your last input")
     }
 
-    /// Seconds in the unit people say: “30초”, “1분”.
     private static func time(_ seconds: Int) -> String {
         seconds % 60 > 0 ? tr("\(seconds)초", "\(seconds) sec") : tr("\(seconds / 60)분", "\(seconds / 60) min")
     }
-
-    // MARK: Auto Pause
 
     @ViewBuilder private var safety: some View {
         Section {
@@ -303,10 +285,8 @@ struct SettingsView: View {
         .disabled(!state.canChoose)
     }
 
-    /// A service that stopped leaves its last values behind.
     private var heatLevel: Int? { state.status.running ? state.status.thermalPressure : nil }
 
-    /// What the battery measures, to choose by.
     private var temperatureNote: String? {
         guard state.status.running else { return nil }
         guard let now = state.status.celsius else {
@@ -316,11 +296,8 @@ struct SettingsView: View {
         return state.status.celsiusMax.map { current + tr(" · 역대 최고 \($0)°C", " · highest ever \($0)°C") } ?? current
     }
 
-    // MARK: Status
-
     @ViewBuilder private var status: some View {
         Section {
-            // Set for the whole Mac, so no app in the list below has it.
             if state.status.externalHold {
                 label(
                     .trouble, tr("macOS의 절전이 꺼져 있습니다", "Sleep is turned off in macOS"),
@@ -349,12 +326,19 @@ struct SettingsView: View {
         }
         Section {
             activity
+            HStack {
+                label(
+                    .log, tr("전체 기록", "Full log"),
+                    tr("최근 7일 · 사용자와 네트워크 이름 제외", "Last 7 days, without user or network names"))
+                Spacer()
+                Button(tr("내보내기…", "Export…")) { model.perform(.export) }
+            }
+            .disabled(state.busy)
         } header: {
             Self.heading(tr("최근 기록", "Recent activity"))
         }
     }
 
-    /// Asked for only while this pane is open; the first answer takes a moment.
     @ViewBuilder private var otherApps: some View {
         if let others = state.others, !others.isEmpty {
             VStack(alignment: .trailing, spacing: 6) {
@@ -388,17 +372,29 @@ struct SettingsView: View {
 
     @ViewBuilder private var activity: some View {
         if let recent = state.recent, !recent.events.isEmpty {
-            ForEach(Array(recent.events.enumerated()), id: \.offset) { _, event in
-                LabeledContent {
-                    Text(Self.when(event.date)).monospacedDigit()
-                } label: {
-                    label(event.kind.icon.foregroundStyle(event.kind.color), event.title)
+            let rows = recent.events.count > 5 ? 5.5 : CGFloat(recent.events.count)
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(Array(recent.events.enumerated()), id: \.offset) { i, event in
+                        HStack {
+                            label(event.kind.icon.foregroundStyle(event.kind.color), event.title)
+                            Spacer()
+                            Text(Self.when(event.date)).monospacedDigit().foregroundStyle(.secondary)
+                        }
+                        .frame(height: Self.row)
+                        .overlay(alignment: .top) { if i > 0 { Divider() } }
+                        .accessibilityElement(children: .combine)
+                    }
                 }
             }
+            .frame(height: rows * Self.row)
+            .padding(.vertical, -10)
         } else {
             empty(state.recent.map { $0.complete ? Self.none() : Self.unknown() } ?? Words.checking)
         }
     }
+
+    private static let row: CGFloat = 37
 
     private static let none = { tr("없음", "None") }
     private static let unknown = { tr("알 수 없음", "Unknown") }
@@ -417,13 +413,11 @@ struct SettingsView: View {
 
     private func label(_ icon: some View, _ title: String) -> some View {
         HStack(spacing: 10) {
-            // No taller than the text, so that every row is as high.
             icon.frame(width: 24, height: 16).accessibilityHidden(true)
             Text(title).lineLimit(1)
         }
     }
 
-    /// “오늘 오후 1:45”, or “오늘 13:45” on a Mac with a 24-hour clock.
     static func when(_ date: Date, hours: Locale.HourCycle = Locale.current.hourCycle) -> String {
         var parts = Locale.Components(identifier: Language.korean ? "ko_KR" : "en_US")
         parts.hourCycle = hours
@@ -437,7 +431,6 @@ struct SettingsView: View {
 }
 
 extension LogEvent.Kind {
-    /// The menu bar's mark for on and off, one symbol for each other kind.
     @ViewBuilder var icon: some View {
         switch self {
         case .on: Image(nsImage: MenuBarIcon.image(.on))
@@ -447,6 +440,9 @@ extension LogEvent.Kind {
         case .slept: Icon.slept.view(18)
         case .woke: Icon.woke.view(18)
         case .updated: Icon.update.view(18)
+        case .lid(let closed): (closed ? Icon.closed : .open).view(18)
+        case .power(let connected): (connected ? Icon.powered : .battery(75)).view(18)
+        case .display: Icon.display.view(18)
         }
     }
 
@@ -454,12 +450,11 @@ extension LogEvent.Kind {
         switch self {
         case .on: Palette.on
         case .paused, .trouble: Palette.alert
-        case .off, .slept, .woke, .updated: .secondary
+        case .off, .slept, .woke, .updated, .lid, .power, .display: .secondary
         }
     }
 }
 
-/// Applies a value once the thumb is let go.
 private struct NumberSlider: View {
     let title: String
     var note: String?
@@ -477,7 +472,6 @@ private struct NumberSlider: View {
                     value: Binding(
                         get: { shown },
                         set: {
-                            // An arrow key moves it by less than a step, and nothing says that it was let go.
                             if draft == nil {
                                 value = Int(($0 / step).rounded($0 < shown ? .down : .up) * step)
                             } else {

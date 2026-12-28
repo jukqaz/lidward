@@ -1,15 +1,11 @@
 import SwiftUI
 
-/// Shapes as the path data of an SVG, which macOS draws sharp at any size: what
-/// is filled, where a shape in a shape is a hole, and lines with round ends.
 struct Drawing {
     var fill = ""
     var line = ""
     var weight = 1.5
-    /// Of the lines.
     var opacity = 1.0
 
-    /// The part of the grid from there, in the colour of the text around it.
     func image(x: CGFloat = 0, y: CGFloat = 0, width: CGFloat = 20, height: CGFloat = 20) -> NSImage {
         let svg = """
             <svg xmlns="http://www.w3.org/2000/svg" width="\(width)" height="\(height)" \
@@ -24,7 +20,6 @@ struct Drawing {
         return image
     }
 
-    /// A rectangle with round corners, or a circle.
     static func box(_ x: Double, _ y: Double, _ width: Double, _ height: Double, _ r: Double) -> String {
         let (w, h) = (width - 2 * r, height - 2 * r)
         return "M\(x + r) \(y)h\(w)a\(r) \(r) 0 0 1 \(r) \(r)v\(h)a\(r) \(r) 0 0 1 \(-r) \(r)h\(-w)"
@@ -32,32 +27,23 @@ struct Drawing {
     }
 }
 
-/// Every symbol in the windows, in one style: lines of 1.5 on a grid of 20.
-/// None of them is Apple's.
 enum Icon: Hashable {
-    // The Mac.
     case open, closed, temperature
     case battery(Int)
-    /// The battery with external power connected.
     case powered
-    // Times, next to semibold text.
     case unlimited, power
-    // Settings.
-    case gear, pause, gauge, apps, tool
-    // The log.
-    case paused, trouble, slept, woke, update
+    case gear, pause, gauge, apps, tool, log
+    case paused, trouble, slept, woke, update, display
 
     private static var cache: [Icon: NSImage] = [:]
 
     var image: NSImage {
         if let image = Self.cache[self] { return image }
-        // The thermometer is narrow, and the text next to it starts as close.
         let image = self == .temperature ? drawing.image(x: 5, width: 10) : drawing.image()
         Self.cache[self] = image
         return image
     }
 
-    /// As wide as it is drawn, so that text next to it can't squeeze it.
     func view(_ height: CGFloat) -> some View {
         Image(nsImage: image).resizable().frame(width: height * image.size.width / image.size.height, height: height)
     }
@@ -70,7 +56,6 @@ enum Icon: Hashable {
             + "a.3.3 0 0 1 .25-.14h5.74a.4.4 0 0 1 .4.4v.2a1.9 1.9 0 0 1-1.9 1.9H2.9A1.9 1.9 0 0 1 1 13.6z"
         return switch self {
         case .open: Drawing(fill: deck, line: box(3.25, 2.75, 13.5, 8, 1.75))
-        // Faint where the screen was.
         case .closed:
             Drawing(
                 fill: deck
@@ -120,6 +105,7 @@ enum Icon: Hashable {
                 line: box(2.75, 2.75, 5.5, 5.5, 1.75) + box(2.75, 11.75, 5.5, 5.5, 1.75)
                     + box(11.75, 11.75, 5.5, 5.5, 1.75))
         case .tool: Drawing(line: box(1.75, 3.75, 16.5, 12.5, 2.75) + "M5.5 7.5 8 10l-2.5 2.5M10.5 12.5H14")
+        case .log: Drawing(line: box(3.75, 1.75, 12.5, 16.5, 2.75) + "M7.25 6.5h5.5M7.25 10h5.5M7.25 13.5h3")
         case .paused: Drawing(fill: box(2, 2, 16, 16, 8) + box(7, 6.5, 2, 7, 1) + box(11, 6.5, 2, 7, 1))
         case .trouble:
             Drawing(
@@ -131,6 +117,10 @@ enum Icon: Hashable {
                 fill: box(6.5, 6.5, 7, 7, 3.5),
                 line: "M15.75 10h1.5M14.07 14.07l1.06 1.06M10 15.75v1.5M5.93 14.07l-1.06 1.06M4.25 10h-1.5"
                     + "M5.93 5.93 4.87 4.87M10 4.25v-1.5M14.07 5.93l1.06-1.06")
+        case .display:
+            Drawing(
+                fill: "M7.6 14.5h4.8l.6 2.1a.7.7 0 0 1-.67.9H7.67a.7.7 0 0 1-.67-.9z",
+                line: box(1.75, 2.75, 16.5, 11, 2))
         case .update: Drawing(line: disc + "M10 6.25v7.25M7 10.5l3 3 3-3")
         }
     }

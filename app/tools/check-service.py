@@ -28,7 +28,6 @@ def check():
     paths = ("src", "build.rs", ".cargo")
     changed = git("diff", "--name-only", tag, "--", *paths) or git("ls-files", "--others", "--", *paths)
     for file in ("Cargo.toml", "Cargo.lock"):
-        # Ignore only Lidward's own version, never a dependency's.
         old, new = git("show", tag + ":" + file), Path(file).read_bytes()
         marker = b'name = "lidward"\nversion = "'
         previous = marker + floor.encode() + b'"'

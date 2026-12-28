@@ -1,5 +1,3 @@
-// Run with app/tests/handoff.sh in a logged-in macOS session. These two
-// accessory apps have a per-run ID, no URL handlers, no daemon and no GUI.
 import AppKit
 
 let info = Bundle.main.infoDictionary!
@@ -39,7 +37,6 @@ extension UpdateController {
         }
         action()
         precondition(!busy && rechecks == 1 && message.contains("전원"))
-        // Rejected or interrupted attempts lack a verified rollback.
         AppUpdate.block(release.version)
         try consider(release, manual: true)
         precondition(pending == nil && message.contains("건너뜀"))
@@ -179,7 +176,6 @@ final class Delegate: NSObject, NSApplicationDelegate {
         if appVersion == "0.5.0" {
             guard AppHandoff.predecessor() != nil, testMode != "noStart" else { exit(5) }
         }
-        // The fixture bundle declares no languages; the checks read Korean.
         Language.korean = true
         let app = NSApplication.shared
         let delegate = Delegate()

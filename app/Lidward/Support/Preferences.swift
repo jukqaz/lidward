@@ -1,7 +1,5 @@
 import Foundation
 
-/// The app's saved settings. Only what the user changed is stored, so an
-/// untouched setting follows the defaults of a newer version.
 struct Preferences {
     private let store: UserDefaults
 
@@ -43,7 +41,6 @@ struct Preferences {
         }
     }
 
-    /// What only earlier versions read.
     func removeLeftovers() {
         for key in [
             "asksFirst", "notices", "reconnectWiFi", "automaticUpdates", "notifyEvents", "dimOnLidClose", "settingsTab",
@@ -51,13 +48,11 @@ struct Preferences {
         ] { store.removeObject(forKey: key) }
     }
 
-    /// When Lidward turned Wi-Fi off, until it is on again.
     var wifiOffAt: Date? {
         get { store.object(forKey: "wifiOffAt") as? Date }
         nonmutating set { store.set(newValue, forKey: "wifiOffAt") }
     }
 
-    /// The time picked last, in minutes; 0 has no end.
     var lastTime: Int {
         get {
             (store.object(forKey: "timerMinutes") as? Int).flatMap {

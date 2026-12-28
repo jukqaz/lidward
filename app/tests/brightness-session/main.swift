@@ -1,4 +1,3 @@
-// Production brightness loop with a virtual clock, a fake panel and isolated defaults.
 import Foundation
 
 final class Panel: BrightnessPanel {
@@ -30,7 +29,6 @@ final class Panel: BrightnessPanel {
     }
 }
 
-// A path, because macOS never deletes a file in Library/Preferences.
 let domain = FileManager.default.temporaryDirectory.appending(path: "LidwardBrightnessTests.\(UUID().uuidString)").path
 let store = UserDefaults(suiteName: domain)!
 final class Rig {
@@ -56,13 +54,11 @@ final class Rig {
             return idle
         }
     }
-    /// Dimmed to 20 % after five idle minutes with the lid open.
     func dimToFloor() {
         idleFloor = 0.2
         tick(0, false)
         tick(301, false, idle: 310)
     }
-    /// The user leaves an idle screen to macOS.
     func sleepingDisplay() {
         status.choice.display = false
         (status.displayHeld, status.displayRequested) = (false, false)
@@ -659,7 +655,6 @@ for (name, again, restart) in [("", false, false), (", held again", true, false)
             r.tick(330)
             r.panel.value = level
             for t in 340...342 { r.tick(t, false, idle: 0) }
-            // It counts once. The same level picked later is a choice.
             guard r.panel.value == expected else { return false }
             r.panel.value = 0.2
             r.tick(343, false, idle: 0)

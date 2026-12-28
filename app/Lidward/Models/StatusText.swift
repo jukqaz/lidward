@@ -1,6 +1,5 @@
 import Foundation
 
-/// A safety stop. It has the same name in the notice, the log and VoiceOver.
 enum SafetyStop: CaseIterable {
     case heat, battery, time
 
@@ -12,7 +11,6 @@ enum SafetyStop: CaseIterable {
         }
     }
 
-    /// How often it happened, in a list.
     func times(_ count: Int) -> String {
         switch self {
         case .heat: tr("발열 \(count)회", "Heat \(count)")
@@ -22,13 +20,9 @@ enum SafetyStop: CaseIterable {
     }
 }
 
-/// What the state is called, in short everyday words.
 extension DaemonStatus {
-    /// Why the service can't be replaced now. Closed Macs need extra care,
-    /// because a failed handoff puts them to sleep.
     var serviceWaitReason: String? {
         var report = self
-        // Nothing can be chosen again before the update.
         if lidClosed == false, needsServiceUpdate { report.settingsError = nil }
         if let reason = report.updateWaitReason { return reason }
         if lidClosed == true {
@@ -50,15 +44,12 @@ extension DaemonStatus {
         if externalHold && (lidClosed || !wantsHold) {
             return tr("다른 앱의 절전 방지를 끄세요", "Turn off the other app")
         }
-        // Nothing keeps a closed Mac on while the service changes.
         if lidClosed, issue == nil, phase == "released" { return tr("덮개를 여세요", "Open the lid") }
         guard pendingSleepDisabled == nil, issue == nil,
             lidClosed ? (phase == "holding" && displaySettled) : ["holding", "released"].contains(phase)
         else { return Words.checking }
         return nil
     }
-
-    // MARK: Words
 
     static var on: String { tr("절전 방지 켜짐", "Keep Awake On") }
     private static var unknown: String { tr("상태를 알 수 없음", "Status Unknown") }
@@ -71,7 +62,6 @@ extension DaemonStatus {
     private static var sleepsClosed: String { tr("덮개를 닫으면 절전", "Sleeps when the lid closes") }
     private static var weakPower: String { tr("전원 연결됨 · 배터리는 줄어드는 중", "Plugged in, battery still draining") }
 
-    /// Something other than plain on, off or a safety pause.
     var issue: String? {
         guard running else { return nil }
         if phase == "unknown-power" || (power != "AC" && power != "battery" && !protecting) { return Self.unknown }
@@ -87,9 +77,6 @@ extension DaemonStatus {
         return nil
     }
 
-    /// Why a safety stop holds back the choice, and what ends it. The service
-    /// reports its stops in every mode; with nothing to hold back they change
-    /// nothing for the user.
     var pause: (title: String, note: String)? {
         guard running, protecting, wanted else { return nil }
         switch phase {
@@ -134,7 +121,6 @@ extension DaemonStatus {
             ? tr("절전 방지 꺼짐", "Keep Awake Off") : Words.checking
     }
 
-    /// One line on what changes the state in the title, or what to do.
     var summary: String {
         guard running, !needsServiceUpdate else { return tr("관리자 암호 한 번 입력", "Needs an admin password once") }
         if settingsError != nil { return tr("아래에서 다시 고르세요", "Choose again below") }
@@ -165,13 +151,11 @@ extension DaemonStatus {
             : tr("배터리 \(choice.floor)% 미만이면 중지", "Pauses below \(choice.floor)% battery")
     }
 
-    /// What follows a timer; nil if external power keeps it on.
     func next(_ ending: Ending) -> Ending? {
         if choice.onPower, power != "battery" { return nil }
         return sleepsAtOnce ? .sleep : ending
     }
 
-    /// When the timer ends, like “오후 3:20”. It never runs longer than a day.
     var clock: String? {
         choice.until.map(Self.time)
     }
@@ -183,14 +167,12 @@ extension DaemonStatus {
         return date.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: Locale(components: parts)))
     }
 
-    /// “3:20:05”, or “20:05” within the last hour.
     static func countdown(_ seconds: Int) -> String {
         func two(_ n: Int) -> String { n < 10 ? "0\(n)" : "\(n)" }
         let (hours, minutes, rest) = (seconds / 3600, seconds / 60 % 60, two(seconds % 60))
         return hours > 0 ? "\(hours):\(two(minutes)):\(rest)" : "\(minutes):\(rest)"
     }
 
-    /// “3시간 20분”.
     static func duration(_ minutes: Int) -> String {
         let (hours, rest) = (minutes / 60, minutes % 60)
         let parts = [

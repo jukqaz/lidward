@@ -1,22 +1,17 @@
-/// Something measured, with the same symbol and words wherever it is shown.
 struct Reading: Equatable {
     let symbol: Icon
     let title: String
-    /// For the panel, where the symbol stands for the title.
     let short: String
     let full: String
     var alert = false
 }
 
 extension DaemonStatus {
-    /// What decides how long the Mac can stay on, for the panel. A value nobody
-    /// can read is left out.
     var vitals: [Reading] { running ? [charge, heat, lid].compactMap { $0 } : [] }
 
     private var charge: Reading? {
         guard let battery else { return nil }
         let level = "\(battery)%"
-        // Right after a power cut the last measurement may still be from charging.
         let charging = power != "battery" && charging == true
         let minutes = power == "battery" && self.charging != true ? minutes : nil
         let detail =
@@ -38,7 +33,6 @@ extension DaemonStatus {
             alert: discharging && battery < choice.floor)
     }
 
-    /// A number, and words only once macOS itself warns.
     private var heat: Reading? {
         let degrees = celsius.map { "\($0)°C" }
         guard let short = degrees ?? (overheated ? tr("과열", "Too Hot") : nil) else { return nil }

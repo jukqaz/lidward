@@ -1,10 +1,7 @@
 #!/bin/sh
-# Separate from run.sh, which only compiles it: it needs Launch Services.
 set -eu
 cd "$(dirname "$0")/.."
 out=$(mktemp -d "${TMPDIR:-/tmp}/lidward-handoff.XXXXXXXX")
-# Compile the fixture extension next to the controller to exercise private
-# failure handling without exposing hooks in the shipping app.
 cat Lidward/Stores/UpdateController.swift tests/updates/handoff.swift > "$out/Handoff.swift"
 swiftc -wmo -swift-version 5 -parse-as-library Lidward/Services/AppUpdate.swift \
   Lidward/Services/FileSwap.swift Lidward/Services/LidwardCLI.swift Lidward/Support/Language.swift \

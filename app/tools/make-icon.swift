@@ -1,7 +1,3 @@
-// Makes the app icon from AppIcon.svg, and compiles the accent colour. Needs
-// Xcode for actool. In app/:
-//   swiftc -parse-as-library Lidward/Support/Palette.swift tools/make-icon.swift -o /tmp/make-icon
-//   /tmp/make-icon tools/AppIcon.svg Lidward/Resources
 import SwiftUI
 
 @main
@@ -51,7 +47,6 @@ enum MakeIcon {
         guard process.terminationStatus == 0 else { exit(process.terminationStatus) }
     }
 
-    /// With the shadow that macOS expects around an icon.
     private static func draw(_ icon: NSImage, _ pixels: Int) throws -> Data {
         guard
             let bitmap = NSBitmapImageRep(
@@ -65,7 +60,6 @@ enum MakeIcon {
         context.cgContext.setShadow(
             offset: CGSize(width: 0, height: -side * 10 / 1024), blur: side * 24 / 1024,
             color: CGColor(gray: 0, alpha: 0.3))
-        // One shadow for all of it.
         context.cgContext.beginTransparencyLayer(auxiliaryInfo: nil)
         icon.draw(in: NSRect(x: 0, y: 0, width: side, height: side))
         context.cgContext.endTransparencyLayer()

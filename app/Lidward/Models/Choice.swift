@@ -1,6 +1,5 @@
 import Foundation
 
-/// What closing the lid does while it is on.
 enum LidAction: CaseIterable {
     case stay, lock, sleep
 
@@ -13,36 +12,24 @@ enum LidAction: CaseIterable {
     }
 }
 
-/// What the user asked the service for. Nothing is on until chosen.
 struct Choice: Equatable {
-    /// On until then, or without an end.
     var until: Date?
     var unlimited = false
-    /// Turns on by itself while external power is connected.
     var onPower = false
-    /// Stays on with the lid closed, too.
     var awakeClosed = true
     var lockOnOpen = false
-    /// The display stays on too.
     var display = true
-    /// The battery temperature at which a closed Mac pauses, in °C, once it
-    /// lasted a minute. On battery it is `sooner` less.
     var heat = 50
-    /// How long it stays on after the power is gone, in seconds.
     var powerWait = 20
     var floor = 20
-    /// How long a closed Mac may stay on with battery power; 0 is no limit.
     var closedHours = 4
 
     static let floors = 10...50
     static let hours = [1, 2, 4, 8, 12, 0]
     static let heats = 40...55
     static let powerWaits = [0, 20, 60, 300, 600]
-    /// How much sooner it pauses on battery, and how far it cools down before
-    /// it goes on.
     static let (sooner, cooled) = (5, 3)
 
-    /// Turned on by hand.
     var manual: Bool { until != nil || unlimited }
 
     var lid: LidAction {
@@ -50,7 +37,6 @@ struct Choice: Equatable {
         set { (awakeClosed, lockOnOpen) = (newValue != .sleep, newValue == .lock) }
     }
 
-    /// The part of the service's report about it. Anything unreadable is the default.
     static func read(_ report: [String: Any]) -> Choice {
         var c = Choice()
         func flag(_ key: String, _ path: WritableKeyPath<Choice, Bool>) {
@@ -72,7 +58,6 @@ struct Choice: Equatable {
         return c
     }
 
-    /// What `lidward set` needs to get here from an earlier choice.
     func arguments(from old: Choice, now: Date = Date()) -> [String] {
         var list: [String] = []
         func add<V: Equatable>(_ name: String, _ path: KeyPath<Choice, V>, _ text: (V) -> String) {
@@ -94,7 +79,6 @@ struct Choice: Equatable {
         return list
     }
 
-    /// The service may round the end of a timer.
     func matches(_ other: Choice) -> Bool {
         let gap = (until?.timeIntervalSince1970 ?? 0) - (other.until?.timeIntervalSince1970 ?? 0)
         var (a, b) = (self, other)
@@ -103,8 +87,6 @@ struct Choice: Equatable {
     }
 }
 
-/// Shows a choice at once instead of a second later. Whether the Mac is really
-/// kept awake always comes from the service.
 struct PendingChoice {
     private var wanted: (choice: Choice, muted: Bool)?
     private var deadline = ContinuousClock.now
@@ -116,8 +98,6 @@ struct PendingChoice {
 
     mutating func clear() { wanted = nil }
 
-    /// The status with the choice on top, until the service reports the same
-    /// or takes too long.
     mutating func shown(over status: DaemonStatus, now: ContinuousClock.Instant = .now) -> DaemonStatus {
         guard let wanted else { return status }
         guard now < deadline, !(wanted.choice.matches(status.choice) && wanted.muted == status.powerMuted) else {
