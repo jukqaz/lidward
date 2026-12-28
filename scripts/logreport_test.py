@@ -38,6 +38,7 @@ LATER = [snapshot(400, ON)]
 LET_GO = line(11, "changed", "sd 1 -> 0, owned yes -> no", **OFF)
 STUCK = snapshot(400, dict(OFF, sd="1"))
 DIM = line(6, "brightness", "dimmed to 0.0 (lid closed; restore 0.5)", **APP)
+BACK = line(5, "brightness", "released panel (input or lid opened)", **APP)
 LIT = line(21, "brightness", "released panel (input or lid opened)", **APP)
 OPENED = [line(1, "changed", "lid closed -> open", **OPEN)]
 CLOSED = [*OPENED, line(5, "changed", "lid open -> closed", **ON)]
@@ -107,8 +108,11 @@ def wait(t, seconds):
 for name, lines, expected, *since in [
     ("덮개에 맞춘 밝기", [*IDLE, DIM], [True]),
     ("덮개에 맞춘 밝기", IDLE + LATER, [False]),
-    ("덮개에 맞춘 밝기", [seen(5, "closed", 0), seen(5, "closed", 12), seen(5, "open", 60), seen(5, "open", 0)],
-     [True, False, True, False]),
+    ("덮개에 맞춘 밝기", [seen(5, "closed", 0), seen(5, "closed", 1), seen(5, "closed", 2), seen(5, "closed", 12)],
+     [True, True, True, False]),
+    ("덮개에 맞춘 밝기", [DIM, seen(5, "closed", 0), seen(5, "closed", 1)], [True, False]),
+    ("덮개에 맞춘 밝기", [BACK, seen(5, "open", 60), seen(5, "open", 0)], [True, False]),
+    ("덮개에 맞춘 밝기", [seen(5, "open", 0)], []),
     ("덮개에 맞춘 밝기", [seen(1, "open", 0), seen(5, "closed", "unknown"), seen(5, "open", 60, phase="released")], []),
     ("닫힌 채 끝나면 절전", [*SLEEP, WOKE, line(4000, "system_sleep", slept_s=3970)], [True]),
     ("닫힌 채 끝나면 절전", [*SLEEP, WOKE, snapshot(4000, OFF)], [False]),

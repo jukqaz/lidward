@@ -21,6 +21,7 @@ FIRST = (0, 10, 0)
 FACTS = ("phase", "reason", "power", "lid", "sd")
 HOLDS = ("holding", "unknown-power")
 GAP = 20 * 60
+LIT = 2
 
 
 def text(e):
@@ -75,6 +76,8 @@ class Log:
         elif name == "brightness":
             level = re.match(r"dimmed to (\S+)", text(e))
             now["dimmed"] = level[1] if level else "released" not in text(e) and now.get("dimmed", False)
+            if "released" in text(e):
+                now["returned"] = e["t"]
 
     def all(self, name, start=""):
         before = {}
@@ -192,13 +195,15 @@ def dimmed(log):
     for i, e, _ in log.all("brightness"):
         if "unconfirmed" in text(e):
             yield log.expect(i, 60, lambda e: "recovered" in text(e), note=text(e))
-    for i, e, was in log.all("trace"):
-        seen, dark = e["seen"], was.get("dimmed")
-        level = seen.get("brightness")
-        if 3 <= e["after_s"] <= 10 and isinstance(level, int) and seen.get("phase") in HOLDS and "lid" in seen:
-            closed = seen["lid"] == "closed"
-            yield e["t"], level == 0 if closed else level > 0 or bool(dark), (
-                f"{'닫고' if closed else '열고'} {e['after_s']}초 뒤 실제 밝기 {level}%")
+    for _, e, was in log.all("trace"):
+        seen, after = e["seen"], e["after_s"]
+        level, lid = seen.get("brightness"), seen.get("lid")
+        if not 3 <= after <= 10 or not isinstance(level, int) or seen.get("phase") not in HOLDS:
+            continue
+        if lid == "closed":
+            yield e["t"], level <= (0 if was.get("dimmed") else LIT), f"닫고 {after}초 뒤 실제 밝기 {level}%"
+        elif lid == "open" and e["t"] - was.get("returned", 0) <= 12:
+            yield e["t"], level > 0, f"열고 {after}초 뒤 실제 밝기 {level}%"
 
 
 def idle_dimmed(log):

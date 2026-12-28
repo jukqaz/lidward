@@ -41,7 +41,7 @@ swiftc -parse-as-library Lidward/Support/Palette.swift tools/make-icon.swift -o 
 
 ## 검사와 배포
 
-짧은 `fix/…`, `feat/…`, `ci/…` 브랜치에서 작업하고 PR은 `main`에 스쿼시 병합한다. PR과 `main`에서 [전체 CI](.github/workflows/ci.yml)가 같은 검사를 실행한다. 문서·라이선스·게시 워크플로만 변경하면 전체 CI를 생략하므로, 이런 커밋을 배포하려면 `main`에서 `ci.yml`을 수동 실행한다.
+짧은 `fix/…`, `feat/…`, `ci/…` 브랜치에서 작업하고 PR은 CI와 자동 코드 리뷰가 모두 끝나고 지적을 처리한 뒤 `main`에 스쿼시 병합한다. PR과 `main`에서 [전체 CI](.github/workflows/ci.yml)가 같은 검사를 실행한다. 문서·라이선스·게시 워크플로만 변경하면 전체 CI를 생략하므로, 이런 커밋을 배포하려면 `main`에서 `ci.yml`을 수동 실행한다.
 
 커밋에는 GitHub의 비공개 이메일(`…@users.noreply.github.com`)을 쓴다. 웹이나 `gh`로 병합하면 계정의 기본 이메일이 커밋에 남을 수 있으니 병합 전에 작성자 이메일을 확인한다.
 
