@@ -98,6 +98,7 @@ final class AppModel {
     }
 
     private func tick() {
+        if mayStart { refresh() }
         if monitor.tick(urgent: status.starting || (!status.running && screen.ownsPanel)) {
             statusChanged()
         } else {
@@ -168,10 +169,15 @@ final class AppModel {
         screen.tick(status, options, replacingService: work == .installing)
     }
 
+    private var mayStart: Bool { work == nil && screen.onConsole && LidwardCLI.stopped }
+
     func refresh() {
         guard live else { return }
-        if LidwardCLI.startService() { monitor.started = .now }
         monitor.reload()
+        if mayStart, !status.running, LidwardCLI.startService() {
+            monitor.started = .now
+            monitor.reload()
+        }
         loginEnabled = SMAppService.mainApp.status == .enabled
         if status.installed { cli.async { LidwardCLI.register() } }
         statusChanged()
@@ -376,21 +382,25 @@ final class AppModel {
         guard older || (status.canChoose && asked.asksBeforeQuitting) else {
             guard status.canChoose || status.starting else { return NSApp.terminate(nil) }
             work = .quitting
-            return run(LidwardCLI.stopService) { _ in self.leave(true) }
+            return stopService { _ in self.leave(true) }
         }
         switch Dialogs.askLeaving(asked, options.ending) {
         case .stay: break
         case .keep: NSApp.terminate(nil)
         case .turnOff:
-            guard !status.sleepsAtOnce || asked.sleepsAtOnce || Dialogs.confirmSleep() else { return }
+            guard !status.endsSession || asked.endsSession || Dialogs.confirmSleep() else { return }
             work = .quitting
             save(["--for", "off"], older: older) { result in
                 guard result.ok, !older else { return self.leave(result.ok) }
-                self.run(LidwardCLI.stopService) { result in
-                    if !result.ok { AppLog.note("service", "can't stop it: \(result.output)", .error) }
-                    self.leave(result.ok)
-                }
+                self.stopService(then: self.leave)
             }
+        }
+    }
+
+    private func stopService(then done: @escaping (Bool) -> Void) {
+        run(LidwardCLI.stopService) { result in
+            if !result.ok { AppLog.note("service", "can't stop it: \(result.output)", .error) }
+            done(result.ok)
         }
     }
 

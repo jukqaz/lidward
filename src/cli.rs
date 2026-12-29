@@ -320,7 +320,8 @@ fn set(choices: &Choices) -> i32 {
     let now = files::now_s();
     let change = || -> io::Result<Conditions> {
         let _lock = files::control_lock()?;
-        let previous = Conditions::load().unwrap_or_else(|_| Conditions::unreadable());
+        let mut previous = Conditions::load().unwrap_or_else(|_| Conditions::unreadable());
+        previous.off_at = previous.off_at.filter(|_| files::quit_at().is_none());
         let c = choices.apply(previous, now);
         c.save()?;
         files::remove_if_present(&files::quit_path())?;

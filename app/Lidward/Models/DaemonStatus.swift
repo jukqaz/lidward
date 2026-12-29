@@ -126,6 +126,7 @@ struct DaemonStatus: Equatable {
     var heatLimit: Int { choice.heat - (power == "battery" ? Choice.sooner : 0) }
     private var shut: Bool { lidClosed == true && clamshellSleeps != false }
     var sleepsAtOnce: Bool { shut && !externalHold }
+    var endsSession: Bool { wanted && sleepsAtOnce }
     func secondsLeft(at now: Date = Date()) -> Int? {
         guard let until = choice.until, until > now else { return nil }
         return Int(until.timeIntervalSince(now).rounded(.up))

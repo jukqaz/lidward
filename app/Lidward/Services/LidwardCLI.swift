@@ -55,6 +55,8 @@ enum LidwardCLI {
     private static let control = URL(filePath: "/Library/Application Support/lidward/control")
     private static let quitNote = control.appending(path: "quit")
 
+    static var stopped: Bool { FileManager.default.fileExists(atPath: quitNote.path(percentEncoded: false)) }
+
     static func stopService() -> Result {
         do { try Data().write(to: quitNote) } catch { return Result(ok: false, output: error.localizedDescription) }
         return Result(ok: true, output: "")

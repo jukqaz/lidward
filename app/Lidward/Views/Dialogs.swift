@@ -20,13 +20,13 @@ enum Dialogs {
     enum Leaving { case turnOff, keep, stay }
 
     static func choices(_ status: DaemonStatus) -> [Leaving] {
-        status.wanted && status.sleepsAtOnce ? [.keep, .turnOff, .stay] : [.turnOff, .keep, .stay]
+        status.endsSession ? [.keep, .turnOff, .stay] : [.turnOff, .keep, .stay]
     }
 
     static func leaving(_ status: DaemonStatus, _ ending: Ending) -> NSAlert {
         let choices = choices(status)
         let off: String? =
-            if choices.first == .keep {
+            if status.endsSession {
                 tr(
                     "The lid is closed, so turning off sleeps right away and ends any remote session.",
                     "덮개가 닫혀 있어 끄면 바로 절전되고 원격 연결도 끊깁니다.")

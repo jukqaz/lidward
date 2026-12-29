@@ -283,7 +283,7 @@ impl Daemon {
         if self.leaving && let_go && self.leave(now) {
             return None;
         }
-        if self.quitting && let_go {
+        if self.quitting && let_go && self.mem.bag_due.is_none() {
             self.stop(&inputs);
             return None;
         }
