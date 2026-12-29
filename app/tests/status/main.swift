@@ -766,10 +766,8 @@ check(
     "a sound for on, closing the lid while on, and off",
     heard(dark, ready, lidDown, ready, dark) == [.on, .closed, .off])
 check("a pause has its own, and going on again sounds like on", heard(ready, hot, ready) == [.paused, .on])
-let letting = status { $0.phase = "released" }
 let unread = status { $0.sleepDisabled = nil }
-check(
-    "off sounds once macOS has let go", heard(ready, letting, unread).isEmpty && heard(ready, letting, dark) == [.off])
+check("a pause sounds before the Mac can sleep, and once", heard(ready, pausing, hot) == [.paused])
 check("off sounds while another app keeps it on", heard(ready, foreign) == [.off])
 check("no sound for a reading that failed", heard(ready, unread, ready).isEmpty)
 check(

@@ -95,7 +95,6 @@ struct DaemonStatus: Equatable {
     var wantsHold: Bool { phase == "holding" }
     var displaySettled: Bool { displayHeld || (wantsHold && displayRequested == false) }
     var holding: Bool { running && wantsHold && sleepDisabled == true }
-    var letGo: Bool { running && !wantsHold && (sleepDisabled == false || externalHold) }
     var protecting: Bool { ["thermal", "battery-low", "closed-limit"].contains(phase) }
     var canChoose: Bool { running && !needsServiceUpdate }
     var wanted: Bool {

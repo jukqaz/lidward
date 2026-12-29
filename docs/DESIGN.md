@@ -112,7 +112,7 @@ Everything read ends up in [AppModel](../app/Lidward/Stores/AppModel.swift), whi
 - Liquid Glass is only the background of the panel, darkened so that text keeps 4.5:1 on any wallpaper.
 - The [menu bar](../app/Lidward/Support/MenuBarIcon.swift) has one icon of one size: open eyes for on, closed for off, a plug while it depends on power, two bars for a pause, "!" for what needs a look. The time left beside it is optional, and isn't drawn while all screens are off.
 - The [MacBook](../app/Lidward/Views/MacView.swift) moves by short HEIC clips in `Resources/Mac`, and stands still with Reduce Motion. It repeats only in the open panel before the installation.
-- [Sounds](../app/Lidward/Models/Cue.swift) for on, off, paused and closing the lid while on are off by default.
+- [Sounds](../app/Lidward/Models/Cue.swift) for on, off, paused and closing the lid while on are off by default. Off and paused play as soon as the service decides, because a closed Mac sleeps right after macOS lets go.
 - Whatever a picture or a colour says is also there as text for VoiceOver.
 - While waiting, the button gives way to progress and the text says what is going on. Only a download has a percentage. A log being read shows blank rows of the same size, an empty one says when it fills, and an unreadable one when it is read again.
 
