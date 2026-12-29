@@ -362,7 +362,7 @@ final class AppModel {
     }
 
     private func quit() {
-        let older = status.canOnlyTurnOff
+        let older = status.canOnlyTurnOff && status.holding
         guard older || (status.canChoose && (status.holding || shown.keepsAwake)) else {
             NSApp.terminate(nil)
             return

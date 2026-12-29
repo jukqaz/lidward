@@ -65,6 +65,8 @@ class Log:
                 now["screen"] = None
         if not app:
             now.update({k: e[k] for k in FACTS if k in e})
+        if name == "stop":
+            now["phase"] = None
         if name == "changed":
             now.update((k, new) for k, new in re.findall(r"(\w+) \S+ -> ([^\s,]+)", text(e)))
         elif name == "snapshot":
@@ -99,9 +101,11 @@ class Log:
             late = e["t"] - since
             if late > seconds:
                 return since, False, f"{note} {seconds}초 안에 확인되지 않음".strip()
+            if e["event"] == "stop":
+                return None
             if happened(e):
                 return since, True, f"{note} {max(late, 0):.0f}초 뒤".strip()
-            if e["event"] in ("start", "stop", "system_sleep") or unless(e):
+            if e["event"] in ("start", "system_sleep") or unless(e):
                 return None
         return None
 

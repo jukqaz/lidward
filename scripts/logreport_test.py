@@ -95,6 +95,7 @@ DARK, BRIGHT = (line(t, "mac", f"the displays turned {way}", **APP) for t, way i
 SLEEP, WOKE = CASES["닫힌 채 끝나면 절전"][0], line(3999, "mac", "the Mac woke up", **APP)
 RESTARTED = [line(20, "start", version="0.10.0", awake_s=25), line(30, "app_start", version="0.10.0", **APP)]
 CUT = CASES["전원이 끊긴 뒤 유예"][0]
+STOPPED = line(8, "stop", owned=False, power="AC", phase="holding", restarts=False)
 TOLD = [CUT[0], line(5, "linger", "the power is gone: staying awake for 5m 0s more", **dict(ON, power="battery"))]
 INSTALL = CASES["앱 업데이트"][0]
 RETRY = [line(200, "update", "installing 0.10.1", **APP), line(230, "app_start", version="0.10.1", **APP)]
@@ -148,6 +149,8 @@ for name, lines, expected, *since in [
     ("닫은 동안 화면 유지", [line(1, "display_hold", held=False), snapshot(2, dict(ON, display_held=True)), DARK, *LATER],
      [False, True]),
     ("닫은 동안 화면 유지", [snapshot(2, dict(ON, display_held=False)), DARK, *LATER], [True]),
+    ("닫은 동안 화면 유지", [STOPPED, DARK, line(400, "app_quit", **APP)], [True]),
+    ("전원이 끊긴 뒤 유예", [*CUT, STOPPED, *RESTARTED], []),
 ]:
     seen = verdicts(name, lines, *since)
     assert seen == expected, f"{name}: {seen} instead of {expected}"
