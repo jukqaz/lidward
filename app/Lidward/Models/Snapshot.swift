@@ -70,6 +70,7 @@ struct MenuSnapshot: Equatable {
     var countdown: String? { remaining.map(DaemonStatus.countdown) }
 
     var spokenCountdown: String {
+        guard story.title.isEmpty else { return "" }
         let locale = Locale(identifier: Language.korean ? "ko" : "en")
         return remaining.map { Duration.seconds($0).formatted(.units(width: .wide).locale(locale)) } ?? ""
     }
@@ -148,7 +149,9 @@ struct MenuSnapshot: Equatable {
         return parts.filter { !$0.isEmpty }.map(\.oneLine).joined(separator: ", ")
     }
 
-    var spokenInMenuBar: String { status.graceSeconds == nil ? spoken : spoken + ", " + spokenCountdown }
+    var spokenInMenuBar: String {
+        status.graceSeconds == nil || spokenCountdown.isEmpty ? spoken : spoken + ", " + spokenCountdown
+    }
 
     var spokenInPanel: String {
         let lid =

@@ -770,6 +770,7 @@ let unread = status { $0.sleepDisabled = nil }
 check("a pause sounds before the Mac can sleep, and once", heard(ready, pausing, hot) == [.paused])
 check("off sounds while another app keeps it on", heard(ready, foreign) == [.off])
 check("no sound for a reading that failed", heard(ready, unread, ready).isEmpty)
+check("on sounds once macOS stops refusing", heard(dark, refused, ready) == [.on] && heard(refused, ready) == [.on])
 check(
     "nothing at the first report, for no change, or for a lid closed while off",
     heard(ready, ready, status { $0.fresh = false }, ready).isEmpty && heard(dark, shut).isEmpty)

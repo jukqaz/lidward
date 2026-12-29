@@ -248,12 +248,16 @@ enum PanelTests {
 
         let cut = Samples.named("power-cut")
         let timed = Samples.named("timer-off")
+        var dim = cut
+        dim.status.displayHeld = false
         let said = [
             timed.spoken == "Keep Awake On, Off at \(timed.status.clock ?? "")", cut.spoken.contains("Unplugged"),
             cut.spokenInMenuBar.hasSuffix("Unplugged, turning off, 20 seconds"),
             cut.spokenInPanel.hasSuffix("Lid closed"),
             cut.spokenCountdown == "20 seconds", Samples.named("off").spokenCountdown.isEmpty,
             Samples.named("heat").spoken == "Paused: Heat, Battery at 46°C, Resumes below 42°C",
+            Samples.named("low-unread").spoken == "Paused: Battery Unreadable, Resumes when plugged in",
+            dim.spokenInMenuBar == dim.spoken && dim.spokenCountdown.isEmpty,
             Samples.named("install").spoken == "Setup Needed, Needs an admin password once",
             [Span.minutes(30), .minutes(60), .minutes(120), .power].map(\.spoken)
                 == ["30 minutes", "1 hour", "2 hours", "If Plugged In"],
