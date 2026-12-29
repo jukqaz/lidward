@@ -33,18 +33,25 @@ impl GuardState {
     }
 }
 
-fn follow_app(gone: bool, now: i64) {
+fn gone_since(before: Option<i64>, quit_at: i64, now: i64) -> i64 {
+    before
+        .filter(|t| (quit_at..=now).contains(t))
+        .unwrap_or(now)
+}
+
+fn follow_app(quit_at: i64) {
+    let now = files::now_s();
     let mut gs = GuardState::load();
-    let since = gone.then(|| gs.app_gone.unwrap_or(now));
-    if since.is_some_and(|t| due(now, t, APP_GONE_S)) {
+    let since = files::app_gone().then(|| gone_since(gs.app_gone, quit_at, now));
+    if since.is_some_and(|t| now - t >= APP_GONE_S) {
         let removed = install::remove_service(files::LABEL);
         let (level, text) = match &removed {
             Ok(()) => ("INFO", "the app is gone: the service is removed".into()),
             Err(e) => ("ERROR", format!("can't remove the service: {e}")),
         };
         logging::append_line(&files::log_dir(), level, "removed", &text, Map::new());
-        if removed.is_ok() {
-            let _ = macos::unload(files::GUARD_LABEL);
+        if removed.is_ok() && macos::unload(files::GUARD_LABEL).is_ok() {
+            std::thread::sleep(Duration::from_secs(10));
         }
     } else if since != gs.app_gone {
         gs.app_gone = since;
@@ -68,9 +75,11 @@ pub fn run() -> i32 {
     if reporting() || !files::plist_path().exists() {
         return 0;
     }
-    let quit = files::quit();
-    if quit && files::daemon_lock().is_ok() && files::load_owner().is_ok_and(|o| !o.owned) {
-        follow_app(files::app_gone(), files::now_s());
+    let quit = files::quit_at();
+    if let (Some(at), Ok(_lock), Ok(Owner { owned: false, .. })) =
+        (quit, files::daemon_lock(), files::load_owner())
+    {
+        follow_app(at);
         return 0;
     }
     std::thread::sleep(Duration::from_millis(TICK_MS * 2));
@@ -167,7 +176,12 @@ pub fn run() -> i32 {
         });
     if lock.is_ok()
         && owner.owned
-        && (cleared || quit || owner.releasing || power == Power::Battery || ac_low || stopped)
+        && (cleared
+            || quit.is_some()
+            || owner.releasing
+            || power == Power::Battery
+            || ac_low
+            || stopped)
     {
         let result = if cleared {
             owner.owned = false;
@@ -215,6 +229,14 @@ pub fn run() -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_app_is_timed_anew_after_each_quit() {
+        assert_eq!(gone_since(None, 100, 200), 200);
+        assert_eq!(gone_since(Some(150), 100, 200), 150);
+        assert_eq!(gone_since(Some(50), 100, 200), 200, "from an earlier quit");
+        assert_eq!(gone_since(Some(300), 100, 200), 200, "the clock went back");
+    }
 
     #[test]
     fn backoff_cannot_stall_after_a_clock_reset() {

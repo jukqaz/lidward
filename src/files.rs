@@ -53,8 +53,8 @@ pub fn app_path() -> PathBuf {
 pub fn quit_path() -> PathBuf {
     control_dir().join("quit")
 }
-pub fn quit() -> bool {
-    fs::symlink_metadata(quit_path()).is_ok()
+pub fn quit_at() -> Option<i64> {
+    fs::symlink_metadata(quit_path()).ok().map(|m| m.mtime())
 }
 pub fn owner_path() -> PathBuf {
     support_dir().join("owner.json")

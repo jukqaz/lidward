@@ -446,7 +446,7 @@ fn status(json: bool) -> i32 {
         let installed = files::plist_path().exists();
         println!(
             "lidward: {}",
-            if files::quit() {
+            if files::quit_at().is_some() {
                 "stopped with the app (open it or use `lidward set` to start again)"
             } else if installed {
                 "installed but not running (check `lidward logs`)"

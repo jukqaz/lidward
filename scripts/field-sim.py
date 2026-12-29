@@ -273,6 +273,20 @@ def quit_with_app(s):
     (s.fail if note.exists() else s.ok)("a new choice starts it")
     s.start("power=ac lid=closed")
     s.wait("off lasted only until then", lambda: holding(s, "ac"), 5)
+    note.touch()
+    s.wait("ended while on", lambda: s.proc.poll() == 0, 5)
+    s.choose("--for", "off")
+    s.start("power=ac lid=closed")
+    s.never("a new off counts", lambda: holding(s, "ac"), 3)
+    s.choose("--floor", "10", "--for", "forever")
+    s.set("power=battery lid=open battery=12")
+    s.wait("on above the chosen limit", lambda: holding(s, "on"), 5)
+    note.touch()
+    s.wait("ended on battery", lambda: s.proc.poll() == 0, 5)
+    (s.fail if s.saved()["protection"]["low"] else s.ok)("the chosen limit counts to the end")
+    note.unlink()
+    s.start("power=battery lid=open battery=12")
+    s.wait("on again", lambda: holding(s, "on"), 5)
 
 
 def heat_choice(s):

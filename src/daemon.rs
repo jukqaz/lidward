@@ -227,9 +227,14 @@ impl Daemon {
         let seen = self.read_machine(slept);
         let mut wanted = self.read_choice(now, seen.percent());
         self.leaving = self.is_abandoned(now, seen.lid);
-        self.quitting = files::quit();
+        self.quitting = files::quit_at().is_some();
         if self.leaving || self.quitting {
-            wanted = Conditions::default();
+            wanted = Conditions {
+                until: None,
+                unlimited: false,
+                on_power: false,
+                ..wanted
+            };
         }
         if self.record_run && self.runstate.boot_id.is_empty() {
             self.resume(now);
@@ -279,8 +284,6 @@ impl Daemon {
             return None;
         }
         if self.quitting && let_go {
-            self.runstate.protection.off_at = None;
-            self.runstate.protection.power_muted = false;
             self.stop(&inputs);
             return None;
         }
