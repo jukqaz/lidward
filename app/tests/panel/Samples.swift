@@ -62,6 +62,7 @@ enum Samples {
     private static let stopped = "중지됨"
     private static let wait = "잠시 기다려 주세요"
     private static let password = "관리자 암호 한 번 입력"
+    private static let installing = "암호를 입력하면 몇 초 안에 끝남"
 
     static var all: [Item] {
         [
@@ -173,7 +174,7 @@ enum Samples {
                 $0.status.battery = 60
             },
             Item("install", .alert, "설치 필요", password) { $0.status = DaemonStatus() },
-            Item("installing", .alert, "설치 필요", "설치 중") {
+            Item("installing", .alert, "설치 중", installing) {
                 $0.status = DaemonStatus()
                 ($0.busy, $0.installing) = (true, true)
             },
@@ -194,7 +195,7 @@ enum Samples {
                 released(&$0)
                 $0.status.version = "0.10.1"
             },
-            Item("old-installing", .alertOn, "업데이트 필요", "설치 중") {
+            Item("old-installing", .alertOn, "설치 중", installing) {
                 $0.status.version = "0.10.1"
                 ($0.busy, $0.installing) = (true, true)
             },

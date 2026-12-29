@@ -23,7 +23,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let previous = Main.previous {
             let pending = BrightnessSession.pending()
             Task { @MainActor in
-                await AppHandoff.wait(for: previous) { self.start(pending) }
+                await AppHandoff.wait(for: previous) {
+                    self.start(pending)
+                    if CommandLine.arguments.contains(AppHandoff.reopen) { self.settings.present(nil) }
+                }
             }
         } else {
             start()
@@ -79,6 +82,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func perform(_ command: MenuCommand) {
         switch command {
         case .on, .off: break
+        case .service where !content.state.status.switchedOff: break
         default: if model.panelVisible { panel.dismiss() }
         }
         switch command {

@@ -65,13 +65,15 @@ enum AppUpdate {
             var status: Int
             var body = Data()
         }
-        var get: (_ url: URL, _ limit: Int) throws -> Response = { try Download.run($0, limit: $1) }
+        var get: (_ url: URL, _ limit: Int, _ received: @escaping (Int) -> Void) throws -> Response = {
+            try Download.run($0, limit: $1, received: $2)
+        }
 
         func latest() throws -> Release {
             guard let url = URL(string: "https://api.github.com/repos/\(repository)/releases/latest") else {
                 throw Failure.format
             }
-            let response = try get(url, 1024 * 1024)
+            let response = try get(url, 1024 * 1024) { _ in }
             guard response.status == 200 else { throw Failure.network }
             guard let release = try? JSONDecoder().decode(Release.self, from: response.body) else {
                 throw Failure.format
@@ -79,11 +81,19 @@ enum AppUpdate {
             return release
         }
 
-        func download(_ release: Release, into directory: URL) throws {
+        func download(_ release: Release, into directory: URL, percent: @escaping (Int) -> Void = { _ in }) throws {
+            let size = release.assets.first { $0.name == archive }?.size ?? maxBytes
+            var last = 0
             for (name, limit) in [(signature, 128), (archive, maxBytes)] {
                 let path = "https://github.com/\(repository)/releases/download/\(release.tagName)/\(name)"
                 guard let url = URL(string: path) else { throw Failure.format }
-                let response = try get(url, limit)
+                let response = try get(url, limit) { received in
+                    let now = min(100, received * 100 / size)
+                    if name == archive, now > last {
+                        last = now
+                        percent(now)
+                    }
+                }
                 guard response.status == 200 else { throw Failure.network }
                 do {
                     try response.body.write(to: directory.appendingPathComponent(name), options: .withoutOverwriting)
@@ -94,13 +104,14 @@ enum AppUpdate {
 
     private final class Download: NSObject, URLSessionDataDelegate {
         private let limit: Int
+        private let received: (Int) -> Void
         private let done = DispatchSemaphore(value: 0)
         private var response = GitHub.Response(status: 0)
         private var failed = false
 
-        private init(limit: Int) { self.limit = limit }
+        private init(limit: Int, received: @escaping (Int) -> Void) { (self.limit, self.received) = (limit, received) }
 
-        static func run(_ url: URL, limit: Int) throws -> GitHub.Response {
+        static func run(_ url: URL, limit: Int, received: @escaping (Int) -> Void) throws -> GitHub.Response {
             guard url.scheme == "https" else { throw Failure.network }
             let config = URLSessionConfiguration.ephemeral
             config.timeoutIntervalForRequest = 20
@@ -108,7 +119,7 @@ enum AppUpdate {
             config.httpShouldSetCookies = false
             config.urlCredentialStorage = nil
             config.httpAdditionalHeaders = ["User-Agent": "Lidward"]
-            let transfer = Download(limit: limit)
+            let transfer = Download(limit: limit, received: received)
             let session = URLSession(configuration: config, delegate: transfer, delegateQueue: nil)
             defer { session.invalidateAndCancel() }
             session.dataTask(with: url).resume()
@@ -131,6 +142,7 @@ enum AppUpdate {
                 dataTask.cancel()
             } else {
                 response.body.append(data)
+                received(response.body.count)
             }
         }
 
@@ -249,6 +261,7 @@ extension OperatingSystemVersion {
 extension AppUpdate {
     static func prepare(
         release: Release, installed: URL, current: String, key: String, github: GitHub,
+        percent: @escaping (Int) -> Void = { _ in },
         status: () -> LidwardCLI.Result = {
             LidwardCLI.exec(LidwardCLI.newest, ["status", "--json"], timeout: 5)
         }
@@ -265,7 +278,7 @@ extension AppUpdate {
         defer {
             if !ready { try? FileManager.default.removeItem(at: folder) }
         }
-        try github.download(release, into: folder)
+        try github.download(release, into: folder, percent: percent)
         let app = try unpack(in: folder, release: release, current: current, key: key)
         try checkInstalled()
         ready = liveAllowsReplacement(status())

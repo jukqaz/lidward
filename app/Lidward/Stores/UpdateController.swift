@@ -16,9 +16,14 @@ final class UpdateController {
     private(set) var recoveryRequired = false
     var changed: (() -> Void)?
     private(set) var busy = false {
-        didSet { if busy != oldValue { changed?() } }
+        didSet {
+            percent = nil
+            if busy != oldValue { changed?() }
+        }
     }
     private(set) var message = ""
+    private(set) var percent: Int?
+    var watched: () -> Bool = { false }
     var mode = UpdateMode.never {
         didSet {
             guard oldValue != mode else { return }
@@ -146,13 +151,17 @@ final class UpdateController {
     private func install(_ release: AppUpdate.Release) {
         guard let key else { return }
         busy = true
-        message = tr("\(release.version) 설치 중", "Installing \(release.version)")
+        downloaded(0, of: release)
         AppLog.note("update", "installing \(release.version)")
+        let told = { @MainActor [self] (percent: Int) in downloaded(percent, of: release) }
         Task { @MainActor [self] in
             do {
                 let candidate = try await Task.detached(priority: .utility) { [installed, github] in
                     try AppUpdate.prepare(
-                        release: release, installed: installed, current: appVersion, key: key, github: github)
+                        release: release, installed: installed, current: appVersion, key: key, github: github
+                    ) { percent in
+                        DispatchQueue.main.async { told(percent) }
+                    }
                 }.value
                 var staging = candidate?.deletingLastPathComponent()
                 defer { if let staging { try? FileManager.default.removeItem(at: staging) } }
@@ -167,7 +176,7 @@ final class UpdateController {
                 replacing = true
                 do {
                     try await AppUpdate.replace(installed: installed, candidate: candidate, version: release.version) {
-                        try await AppHandoff.launch(installed, version: release.version)
+                        try await AppHandoff.launch(installed, version: release.version, reopen: self.watched())
                     }
                 } catch AppUpdate.Failure.restore {
                     staging = nil
@@ -191,6 +200,15 @@ final class UpdateController {
         }
     }
 
+    private func downloaded(_ percent: Int, of release: AppUpdate.Release) {
+        self.percent = percent < 100 ? percent : nil
+        message =
+            percent < 100
+            ? tr("\(release.version) 받는 중 · \(percent)%", "Downloading \(release.version) · \(percent)%")
+            : tr("\(release.version) 설치 중", "Installing \(release.version)")
+        changed?()
+    }
+
     private func failed(_ error: Error) {
         let failure = error as? AppUpdate.Failure ?? .file
         AppLog.note("update", "stopped: \(error)", failure == .network ? .warn : .error)
@@ -206,13 +224,14 @@ final class UpdateController {
 
 enum AppHandoff {
     static let flag = "--update-from"
+    static let reopen = "--settings"
 
     @MainActor
-    static func launch(_ installed: URL, version: String) async throws {
+    static func launch(_ installed: URL, version: String, reopen: Bool = false) async throws {
         let config = NSWorkspace.OpenConfiguration()
         config.createsNewApplicationInstance = true
         config.activates = false
-        config.arguments = [flag, String(getpid()), version]
+        config.arguments = [flag, String(getpid()), version] + (reopen ? [Self.reopen] : [])
         let next = try await NSWorkspace.shared.openApplication(at: installed, configuration: config)
         guard next.processIdentifier != getpid(), next.bundleIdentifier == Bundle.main.bundleIdentifier,
             next.bundleURL?.standardizedFileURL == installed.standardizedFileURL
