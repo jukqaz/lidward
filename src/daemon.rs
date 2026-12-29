@@ -431,7 +431,7 @@ impl Daemon {
                         prev_started = %files::local_time(p.started_at), same_boot = p.same_boot(&boot),
                         "the previous daemon did not stop cleanly");
                 }
-                self.runstate.resume(boot, previous);
+                self.runstate.resume(boot, previous, now.ms);
                 self.runstate.protection.restore(
                     &mut self.mem,
                     &mut self.heat,
@@ -568,7 +568,11 @@ impl Daemon {
         owner.releasing = self.mem.releases_on_stop(inputs, self.last_phase, restarts);
         if self.dry.is_none() && loaded {
             if owner.releasing {
-                if let Err(e) = finish_release(&mut owner, self.mem.pending == Some(true)) {
+                let _ = files::save_owner(&owner);
+                let pending = self.mem.pending == Some(true);
+                let released = finish_release(&mut owner, pending)
+                    .or_else(|_| finish_release(&mut owner, pending));
+                if let Err(e) = released {
                     error!(event = "action_failed", error = %e, "release on stop failed");
                 }
             }
@@ -578,6 +582,7 @@ impl Daemon {
         }
         if !self.runstate.boot_id.is_empty() {
             self.runstate.clean_exit = true;
+            self.runstate.stopped_ms = Some(inputs.now_ms);
             if let Err(e) = files::save_runstate(&self.runstate) {
                 error!(event = "io", error = %e, "could not record protection on stop");
             }

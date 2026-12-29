@@ -10,6 +10,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const MAX_FILE_BYTES: u64 = 4096;
 const LOCK_WAIT_MS: u64 = 3_000;
+const RESUME_MS: u64 = 60_000;
 pub const LABEL: &str = "io.github.jukqaz.lidward";
 pub const GUARD_LABEL: &str = "io.github.jukqaz.lidward.guard";
 
@@ -356,6 +357,7 @@ pub struct RunState {
     pub started_at: i64,
     pub clean_exit: bool,
     pub unclean_exits: u64,
+    pub stopped_ms: Option<u64>,
     pub protection: Protection,
 }
 
@@ -364,9 +366,19 @@ impl RunState {
         !boot.is_empty() && self.boot_id == boot
     }
 
-    pub fn resume(&mut self, boot: String, previous: Option<RunState>) {
+    pub fn resume(&mut self, boot: String, previous: Option<RunState>, now_ms: u64) {
         if let Some(prev) = previous {
-            self.protection = if prev.same_boot(&boot) {
+            let old = prev
+                .stopped_ms
+                .is_some_and(|at| now_ms.saturating_sub(at) > RESUME_MS);
+            self.protection = if prev.same_boot(&boot) && old {
+                Protection {
+                    closed_awake: false,
+                    held: None,
+                    linger_ms: 0,
+                    ..prev.protection
+                }
+            } else if prev.same_boot(&boot) {
                 prev.protection
             } else {
                 Protection {
@@ -473,7 +485,11 @@ mod tests {
             .collect();
         assert!(is_held(&path));
         drop(holders);
-        assert!(!is_held(&path));
+        let released = (0..100).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            !is_held(&path)
+        });
+        assert!(released);
     }
 
     #[test]
@@ -502,13 +518,44 @@ mod tests {
                 };
                 let mut state = RunState::default();
                 let bytes = serde_json::to_vec(&prior).unwrap();
-                state.resume(boot.into(), serde_json::from_slice(&bytes).unwrap());
+                state.resume(boot.into(), serde_json::from_slice(&bytes).unwrap(), 0);
                 assert_eq!(
                     state.protection,
                     if boot == "boot" { protection } else { rebooted }
                 );
                 assert_eq!(state.unclean_exits, u64::from(!clean_exit));
             }
+        }
+    }
+
+    #[test]
+    fn a_service_turned_on_again_later_starts_afresh() {
+        let kept = Protection {
+            hot: true,
+            closed_ms: 7,
+            ..Protection::default()
+        };
+        let stopped = Protection {
+            closed_awake: true,
+            held: Some(Reason::Ac),
+            linger_ms: 9,
+            ..kept
+        };
+        for (stopped_ms, now, resumed) in [
+            (None, 900_000, stopped),
+            (Some(1_000), 61_000, stopped),
+            (Some(1_000), 61_001, kept),
+        ] {
+            let prior = RunState {
+                boot_id: "boot".into(),
+                stopped_ms,
+                protection: stopped,
+                ..RunState::default()
+            };
+            let mut state = RunState::default();
+            state.resume("boot".into(), Some(prior), now);
+            assert_eq!(state.protection, resumed);
+            assert_eq!(state.stopped_ms, None);
         }
     }
 

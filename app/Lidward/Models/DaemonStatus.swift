@@ -130,7 +130,7 @@ struct DaemonStatus: Equatable {
     }
     var externalHold: Bool { running && sleepDisabled == true && pendingSleepDisabled == nil && !owned }
 
-    static let minimumServiceVersion = "0.16.0"
+    static let minimumServiceVersion = "0.17.1"
 
     var needsServiceUpdate: Bool {
         running && version.flatMap { LidwardVersion.isOlder($0, than: Self.minimumServiceVersion) } != false
