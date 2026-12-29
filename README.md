@@ -6,9 +6,9 @@ Keeps a closed MacBook awake, so you can reach it from anywhere or let a long jo
 
 [Download](https://github.com/jukqaz/lidward/releases/latest) · [한국어](README.ko.md)
 
-<a href="docs/media/lidward-en.mp4"><img src="docs/media/film-en.webp" width="100%" alt="A 28 second film: an export stops at 63% when the lid closes, and finishes with the lid closed once Lidward is on"></a>
+<a href="https://cdn.jsdelivr.net/gh/jukqaz/lidward@main/docs/media/lidward-en.mp4"><img src="docs/media/film-en.webp" width="100%" alt="A 28 second film: an export stops at 63% when the lid closes, and finishes with the lid closed once Lidward is on"></a>
 
-[Watch it with sound](docs/media/lidward-en.mp4)
+[Watch it with sound](https://cdn.jsdelivr.net/gh/jukqaz/lidward@main/docs/media/lidward-en.mp4)
 </div>
 
 <table>

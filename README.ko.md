@@ -6,9 +6,9 @@
 
 [내려받기](https://github.com/jukqaz/lidward/releases/latest) · [English](README.md)
 
-<a href="docs/media/lidward-ko.mp4"><img src="docs/media/film-ko.webp" width="100%" alt="덮개를 닫으면 63%에서 멈추던 내보내기가 Lidward를 켜면 닫아도 끝나는 28초 영상"></a>
+<a href="https://cdn.jsdelivr.net/gh/jukqaz/lidward@main/docs/media/lidward-ko.mp4"><img src="docs/media/film-ko.webp" width="100%" alt="덮개를 닫으면 63%에서 멈추던 내보내기가 Lidward를 켜면 닫아도 끝나는 28초 영상"></a>
 
-[소리와 함께 보기](docs/media/lidward-ko.mp4)
+[소리와 함께 보기](https://cdn.jsdelivr.net/gh/jukqaz/lidward@main/docs/media/lidward-ko.mp4)
 </div>
 
 <table>
