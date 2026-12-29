@@ -186,6 +186,9 @@ enum Samples {
                 ($0.busy, $0.installing) = (true, true)
             },
             Item("silent", .alert, "Reinstall Needed", password) { $0.status.fresh = false },
+            Item("opening", .off, "Starting", "Just a moment") {
+                ($0.status.fresh, $0.status.starting, $0.status.choice) = (false, true, Choice())
+            },
             Item("switched-off", .alert, "Service Off", "Turn on both lidward items in Login Items") {
                 ($0.status.fresh, $0.status.switchedOff) = (false, true)
             },

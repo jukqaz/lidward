@@ -25,6 +25,24 @@ check(
     "a service switched off in System Settings is turned on there, not reinstalled",
     switchedOff.title == "Service Off" && switchedOff.serviceAction == "System Settings" && !switchedOff.holding
         && switchedOff.updateWaitReason == "Turn on both lidward items in Login Items")
+let pausing = status {
+    $0.phase = "battery-low"
+    $0.choice.unlimited = true
+    $0.power = "battery"
+    $0.pendingSleepDisabled = false
+}
+let starting = status { ($0.fresh, $0.starting) = (false, true) }
+check(
+    "a service that starts again with the app isn’t reinstalled",
+    starting.title == "Starting" && starting.serviceAction == nil && !starting.canChoose)
+let off = status {
+    ($0.phase, $0.sleepDisabled, $0.choice) = ("released", false, Choice())
+    ($0.displayHeld, $0.displayRequested) = (false, false)
+}
+check(
+    "quitting asks only while something is on, paused or waits for power",
+    !off.asksBeforeQuitting && ready.asksBeforeQuitting && pausing.asksBeforeQuitting
+        && status { ($0.phase, $0.sleepDisabled, $0.power) = ("released", false, "battery") }.asksBeforeQuitting)
 let old = status { ($0.version, $0.power) = ("0.10.1", "battery") }
 check(
     "an older service needs its update, and can be turned off without it", old.needsServiceUpdate && old.canOnlyTurnOff)
@@ -69,12 +87,6 @@ let overheated = status {
     $0.displayHeld = false
 }
 check("heat has priority", overheated.title == "Paused: Heat" && overheated.issue == nil)
-let pausing = status {
-    $0.phase = "battery-low"
-    $0.choice.unlimited = true
-    $0.power = "battery"
-    $0.pendingSleepDisabled = false
-}
 check(
     "the reason for a pause is known before the release is confirmed",
     pausing.title == "Turning Off" && pausing.pause?.title == "Paused: Low Battery"

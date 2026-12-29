@@ -1,6 +1,7 @@
 use crate::conditions::Conditions;
 use crate::daemon::{finish_release, yes_no};
 use crate::files::{self, Owner};
+use crate::install;
 use crate::logging::{self, complain};
 use crate::macos;
 use crate::sense::{confirm_power, DISCHARGE_MA, TICK_MS};
@@ -8,16 +9,46 @@ use crate::state::Power;
 use serde_json::{Map, Value};
 use std::time::Duration;
 
+const APP_GONE_S: i64 = 600;
+
 #[derive(serde::Serialize, serde::Deserialize, Default)]
 struct GuardState {
     last_kick: i64,
     last_warn: i64,
+    app_gone: Option<i64>,
 }
 
 impl GuardState {
+    fn load() -> Self {
+        files::read_small(&files::guard_state_path())
+            .ok()
+            .flatten()
+            .and_then(|b| serde_json::from_str(&b).ok())
+            .unwrap_or_default()
+    }
+
     fn save(&self) -> std::io::Result<()> {
         let data = serde_json::to_vec(self)?;
         files::write_atomic(&files::guard_state_path(), &data, 0o644, false)
+    }
+}
+
+fn follow_app(gone: bool, now: i64) {
+    let mut gs = GuardState::load();
+    let since = gone.then(|| gs.app_gone.unwrap_or(now));
+    if since.is_some_and(|t| due(now, t, APP_GONE_S)) {
+        let removed = install::remove_service(files::LABEL);
+        let (level, text) = match &removed {
+            Ok(()) => ("INFO", "the app is gone: the service is removed".into()),
+            Err(e) => ("ERROR", format!("can't remove the service: {e}")),
+        };
+        logging::append_line(&files::log_dir(), level, "removed", &text, Map::new());
+        if removed.is_ok() {
+            let _ = macos::unload(files::GUARD_LABEL);
+        }
+    } else if since != gs.app_gone {
+        gs.app_gone = since;
+        let _ = gs.save();
     }
 }
 
@@ -37,6 +68,11 @@ pub fn run() -> i32 {
     if reporting() || !files::plist_path().exists() {
         return 0;
     }
+    let quit = files::quit();
+    if quit && files::daemon_lock().is_ok() && files::load_owner().is_ok_and(|o| !o.owned) {
+        follow_app(files::app_gone(), files::now_s());
+        return 0;
+    }
     std::thread::sleep(Duration::from_millis(TICK_MS * 2));
     if reporting() {
         return 0;
@@ -44,11 +80,7 @@ pub fn run() -> i32 {
     let _restart = files::restart_lock();
     let now = files::now_s();
     let dir = files::log_dir();
-    let mut gs: GuardState = files::read_small(&files::guard_state_path())
-        .ok()
-        .flatten()
-        .and_then(|b| serde_json::from_str(&b).ok())
-        .unwrap_or_default();
+    let mut gs = GuardState::load();
     let restart = |gs: &mut GuardState| {
         gs.last_kick = now;
         if gs.save().is_err() {
@@ -135,7 +167,7 @@ pub fn run() -> i32 {
         });
     if lock.is_ok()
         && owner.owned
-        && (cleared || owner.releasing || power == Power::Battery || ac_low || stopped)
+        && (cleared || quit || owner.releasing || power == Power::Battery || ac_low || stopped)
     {
         let result = if cleared {
             owner.owned = false;

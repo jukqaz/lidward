@@ -108,6 +108,7 @@ struct Daemon {
     last_good: LastGood,
     abandoned: Abandoned,
     leaving: bool,
+    quitting: bool,
     last_tick: Option<Now>,
 
     assertion: DisplayAssertion,
@@ -203,6 +204,7 @@ impl Daemon {
             last_good: LastGood::default(),
             abandoned: Abandoned::default(),
             leaving: false,
+            quitting: false,
             last_tick: None,
             assertion: DisplayAssertion::new(),
             next_display_check: 0,
@@ -225,7 +227,8 @@ impl Daemon {
         let seen = self.read_machine(slept);
         let mut wanted = self.read_choice(now, seen.percent());
         self.leaving = self.is_abandoned(now, seen.lid);
-        if self.leaving {
+        self.quitting = files::quit();
+        if self.leaving || self.quitting {
             wanted = Conditions::default();
         }
         if self.record_run && self.runstate.boot_id.is_empty() {
@@ -273,6 +276,12 @@ impl Daemon {
         self.snapshot(now, &inputs, &seen, &ctx);
         let let_go = self.owner.is_some() && !self.mem.holding && !self.mem.owned;
         if self.leaving && let_go && self.leave(now) {
+            return None;
+        }
+        if self.quitting && let_go {
+            self.runstate.protection.off_at = None;
+            self.runstate.protection.power_muted = false;
+            self.stop(&inputs);
             return None;
         }
 
@@ -594,6 +603,7 @@ impl Daemon {
             power = inputs.power.label(),
             phase = self.last_phase.map_or("-", Phase::label),
             restarts,
+            quit = self.quitting,
             "stopping; SleepDisabled {}",
             if owner.owned {
                 "left as it is"
@@ -611,7 +621,7 @@ impl Daemon {
             info!(event = "removed", "would remove the service");
             return false;
         }
-        if let Err(e) = install::remove_service() {
+        if let Err(e) = install::remove_service(files::GUARD_LABEL) {
             error!(event = "io", error = %e, "can't remove the service; retrying");
             return false;
         }

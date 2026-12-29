@@ -50,6 +50,12 @@ pub fn conditions_path() -> PathBuf {
 pub fn app_path() -> PathBuf {
     control_dir().join("app")
 }
+pub fn quit_path() -> PathBuf {
+    control_dir().join("quit")
+}
+pub fn quit() -> bool {
+    fs::symlink_metadata(quit_path()).is_ok()
+}
 pub fn owner_path() -> PathBuf {
     support_dir().join("owner.json")
 }

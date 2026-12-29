@@ -60,6 +60,7 @@ extension DaemonStatus {
     private static var weakPower: String { tr("Plugged in, battery still draining", "전원을 연결했지만 배터리가 줄고 있음") }
 
     var issue: String? {
+        if starting { return tr("Starting", "시작하는 중") }
         guard running else { return nil }
         if power != "AC" && power != "battery" { return Self.unknown }
         guard let sleepDisabled else { return Self.unknown }
@@ -122,7 +123,7 @@ extension DaemonStatus {
     var title: String {
         if !installed { return tr("Setup Needed", "설치 필요") }
         if switchedOff { return tr("Service Off", "서비스 꺼짐") }
-        if !fresh { return tr("Reinstall Needed", "다시 설치 필요") }
+        if !fresh, !starting { return tr("Reinstall Needed", "다시 설치 필요") }
         if needsServiceUpdate { return tr("Update Needed", "업데이트 필요") }
         if let title = issue ?? pause?.title { return title }
         if wantsHold { return Self.on }
@@ -182,7 +183,7 @@ extension DaemonStatus {
     var serviceAction: String? {
         if !installed { return tr("Install", "설치") }
         if switchedOff { return tr("System Settings", "시스템 설정") }
-        if !fresh { return tr("Reinstall", "다시 설치") }
+        if !fresh { return starting ? nil : tr("Reinstall", "다시 설치") }
         return needsServiceUpdate ? tr("Update", "업데이트") : nil
     }
 }

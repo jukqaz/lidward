@@ -7,6 +7,7 @@ struct DaemonStatus: Equatable {
     var fresh = false
     var installed = false
     var switchedOff = false
+    var starting = false
     var phase = "unknown"
     var sleepDisabled: Bool?
     var pendingSleepDisabled: Bool?
@@ -100,6 +101,7 @@ struct DaemonStatus: Equatable {
     var wanted: Bool {
         choice.manual || (choice.onPower && !powerMuted && (power != "battery" || graceSeconds != nil))
     }
+    var asksBeforeQuitting: Bool { holding || wanted || choice.onPower }
     var keepsAwake: Bool {
         if discharging, let battery, battery < choice.floor { return false }
         if lidClosed == true, power == "battery", choice.closedHours > 0, closedMinutes >= choice.closedHours * 60 {
@@ -130,7 +132,7 @@ struct DaemonStatus: Equatable {
     }
     var externalHold: Bool { running && sleepDisabled == true && pendingSleepDisabled == nil && !owned }
 
-    static let minimumServiceVersion = "0.17.1"
+    static let minimumServiceVersion = "0.18.0"
 
     var needsServiceUpdate: Bool {
         running && version.flatMap { LidwardVersion.isOlder($0, than: Self.minimumServiceVersion) } != false

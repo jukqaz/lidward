@@ -73,7 +73,7 @@ The gear at the top right of the panel opens them.
 
 **Lock on opening** needs macOS to require the password **immediately**. The settings tell you if it doesn't.
 
-If you quit the app, your Mac still stays awake as you chose. Screen brightness, sounds, notifications, Wi-Fi and what follows a time need the app.
+**Quit Lidward** in General asks what to do if something is on. **Turn Off and Quit** also stops the service, which starts again without a password when you open the app or use `lidward set`. With **Quit and Keep On** your Mac stays awake as you chose, but screen brightness, sounds, notifications, Wi-Fi and what follows a time need the app.
 
 Lidward follows your Mac's language: Korean, or English for everything else.
 

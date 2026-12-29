@@ -98,7 +98,7 @@ final class AppModel {
     }
 
     private func tick() {
-        if monitor.tick(urgent: !status.running && screen.ownsPanel) {
+        if monitor.tick(urgent: status.starting || (!status.running && screen.ownsPanel)) {
             statusChanged()
         } else {
             let adjusted = adjustScreen()
@@ -170,9 +170,10 @@ final class AppModel {
 
     func refresh() {
         guard live else { return }
+        if LidwardCLI.startService() { monitor.started = .now }
         monitor.reload()
         loginEnabled = SMAppService.mainApp.status == .enabled
-        if status.running { cli.async { LidwardCLI.register() } }
+        if status.installed { cli.async { LidwardCLI.register() } }
         statusChanged()
     }
 
@@ -372,25 +373,31 @@ final class AppModel {
 
     private func quit() {
         let older = status.canOnlyTurnOff && status.holding
-        guard older || (status.canChoose && (status.holding || shown.keepsAwake)) else {
-            NSApp.terminate(nil)
-            return
+        guard older || (status.canChoose && shown.asksBeforeQuitting) else {
+            return leave(stopping: status.canChoose || status.starting)
         }
-        switch Dialogs.askLeaving(status, options.ending) {
+        switch Dialogs.askLeaving(shown, options.ending) {
         case .stay: break
-        case .keep: NSApp.terminate(nil)
+        case .keep: leave(stopping: false)
         case .turnOff:
             work = .quitting
             save(["--for", "off"], older: older) { result in
                 self.work = nil
                 if result.ok {
-                    NSApp.terminate(nil)
+                    self.leave(stopping: !older)
                 } else {
                     self.publish()
                     Dialogs.notSaved()
                 }
             }
         }
+    }
+
+    private func leave(stopping: Bool) {
+        do { if stopping { try LidwardCLI.stopService() } } catch {
+            AppLog.note("service", "can't stop it: \(error.localizedDescription)", .error)
+        }
+        NSApp.terminate(nil)
     }
 
     private func waitReason(_ current: DaemonStatus, _ reason: KeyPath<DaemonStatus, String?>) -> String? {

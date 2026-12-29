@@ -323,6 +323,7 @@ fn set(choices: &Choices) -> i32 {
         let previous = Conditions::load().unwrap_or_else(|_| Conditions::unreadable());
         let c = choices.apply(previous, now);
         c.save()?;
+        files::remove_if_present(&files::quit_path())?;
         Ok(c)
     };
     match change() {
@@ -445,7 +446,9 @@ fn status(json: bool) -> i32 {
         let installed = files::plist_path().exists();
         println!(
             "lidward: {}",
-            if installed {
+            if files::quit() {
+                "stopped with the app (open it or use `lidward set` to start again)"
+            } else if installed {
                 "installed but not running (check `lidward logs`)"
             } else {
                 "not installed (sudo lidward install)"

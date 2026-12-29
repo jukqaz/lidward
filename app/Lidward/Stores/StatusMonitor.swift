@@ -5,6 +5,7 @@ final class StatusMonitor {
     private(set) var status = DaemonStatus()
     var changed: () -> Void = {}
     var replacing = false
+    var started: ContinuousClock.Instant?
     private var watcher: DispatchSourceFileSystemObject?
     private var lastLoad = ContinuousClock.now
 
@@ -12,6 +13,8 @@ final class StatusMonitor {
         lastLoad = .now
         var current = DaemonStatus.load()
         current.switchedOff = current.installed && !current.fresh && !replacing && LidwardCLI.switchedOff
+        let recent = started.map { $0.duration(to: .now) < .seconds(10) } ?? false
+        current.starting = recent && current.installed && !current.fresh && !current.switchedOff
         guard current != status else { return false }
         if current.running != status.running {
             let silent = status.running

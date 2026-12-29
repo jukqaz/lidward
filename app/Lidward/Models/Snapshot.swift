@@ -57,6 +57,7 @@ struct MenuSnapshot: Equatable {
     var recent: LogEvent.ReadResult?
 
     var glyph: MenuBarIcon.Glyph {
+        if status.starting { return .off }
         if serviceStep != nil || status.issue != nil { return status.holding ? .alertOn : .alert }
         if status.pause != nil { return .pause }
         if status.holding { return byPower ? .onPower : .on }
