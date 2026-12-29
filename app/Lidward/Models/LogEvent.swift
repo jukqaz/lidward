@@ -3,7 +3,7 @@ import Foundation
 struct Usage: Equatable {
     var closed = 0.0
     var battery = 0.0
-    var pauses: [SafetyStop: Int] = [:]
+    var pauses = 0
 
     fileprivate struct Moment {
         var date: Date
@@ -21,8 +21,7 @@ struct Usage: Equatable {
 
 struct LogEvent: Equatable {
     enum Kind: Equatable {
-        case on, off, slept, woke, updated, trouble
-        case paused(SafetyStop)
+        case on, off, paused, slept, woke, updated, trouble
         case lid(closed: Bool)
         case power(connected: Bool)
         case display
@@ -88,7 +87,7 @@ struct LogEvent: Equatable {
                 let next = fields["version"] as? String
                 if let next, let version, next != version, LidwardVersion.isOlder(version, than: next) != nil {
                     events.append(
-                        LogEvent(date: date, kind: .updated, title: tr("\(next) 버전으로 업데이트", "Updated to \(next)")))
+                        LogEvent(date: date, kind: .updated, title: tr("Updated to \(next)", "\(next) 버전으로 업데이트")))
                 }
                 version = next ?? version
                 continue
@@ -111,7 +110,7 @@ struct LogEvent: Equatable {
                 awake = kind == .on
                 if kind == .off, let stop, date.timeIntervalSince(stop.date) < 60 {
                     event = stop
-                    if case .paused(let reason) = stop.kind { usage.pauses[reason, default: 0] += 1 }
+                    usage.pauses += 1
                 }
                 stop = nil
             case .woke:
@@ -121,7 +120,7 @@ struct LogEvent: Equatable {
                 if asleep >= 60 {
                     let time = DaemonStatus.duration(Int(asleep / 60))
                     event = LogEvent(
-                        date: date, kind: kind, title: tr("\(title) (\(time) 절전)", "\(title) (asleep \(time))"))
+                        date: date, kind: kind, title: tr("\(title) (asleep \(time))", "\(title) (\(time) 절전)"))
                 }
             default: break
             }
@@ -141,19 +140,19 @@ struct LogEvent: Equatable {
             var changes: [(Kind, String)] = []
             let lid = ["closed": true, "open": false][fields["lid"] as? String]
             if let now = lid, let before = closed.replaced(by: now), now != before {
-                changes.append((.lid(closed: now), now ? tr("덮개 닫힘", "Lid closed") : tr("덮개 열림", "Lid opened")))
+                changes.append((.lid(closed: now), now ? tr("Lid closed", "덮개 닫힘") : tr("Lid opened", "덮개 열림")))
             }
             let power = ["AC": true, "battery": false][fields["power"] as? String]
             if let now = power, let before = plugged.replaced(by: now), now != before {
-                changes.append((.power(connected: now), now ? tr("전원 연결됨", "Plugged in") : tr("전원 끊김", "Unplugged")))
+                changes.append((.power(connected: now), now ? tr("Plugged in", "전원 연결됨") : tr("Unplugged", "전원 끊김")))
             }
             if let now = fields["external"] as? Int, let before = displays.replaced(by: now), now != before {
                 changes.append(
                     (
                         .display,
                         now > before
-                            ? tr("외장 화면 연결됨", "External display connected")
-                            : tr("외장 화면 끊김", "External display disconnected")
+                            ? tr("External display connected", "외장 화면 연결됨")
+                            : tr("External display disconnected", "외장 화면 끊김")
                     ))
             }
             return changes
@@ -163,29 +162,29 @@ struct LogEvent: Equatable {
     private static func describe(_ event: String, _ o: [String: Any]) -> (Kind, String)? {
         let message = o["message"] as? String ?? ""
         switch event {
-        case "holding": return (.on, tr("켜짐", "Turned on"))
+        case "holding": return (.on, tr("Turned on", "켜짐"))
         case "stop" where o["restarts"] as? Bool != false || o["phase"] as? String != "holding": return nil
-        case "released", "stop": return (.off, tr("꺼짐", "Turned off"))
-        case "sleep": return (.slept, tr("절전 요청", "Asked to sleep"))
-        case "system_sleep": return (.woke, tr("깨어남", "Woke up"))
+        case "released", "stop": return (.off, tr("Turned off", "꺼짐"))
+        case "sleep": return (.slept, tr("Asked to sleep", "절전 요청"))
+        case "system_sleep": return (.woke, tr("Woke up", "깨어남"))
         case "thermal":
-            return message.hasPrefix("thermal stop cleared") ? nil : (.paused(.heat), SafetyStop.heat.title)
+            return message.hasPrefix("thermal stop cleared") ? nil : (.paused, SafetyStop.heat.title)
         case "battery_low":
-            return message.hasPrefix("battery is safe") ? nil : (.paused(.battery), SafetyStop.battery.title)
-        case "closed_limit": return (.paused(.time), SafetyStop.time.title)
-        case "conflict": return (.trouble, tr("다른 앱이 꺼서 다시 켜짐", "Turned on again after another app"))
+            return message.hasPrefix("battery is safe") ? nil : (.paused, SafetyStop.battery.title)
+        case "closed_limit": return (.paused, SafetyStop.time.title)
+        case "conflict": return (.trouble, tr("Turned on again after another app", "다른 앱이 꺼서 다시 켜짐"))
         case "display_lost": return (.trouble, DaemonStatus.screenMayTurnOff)
         case "settings_invalid": return (.trouble, DaemonStatus.settingsUnreadable)
         case "action_failed":
             return (
                 .trouble,
                 o["action"] as? String == "pmset_displaysleepnow"
-                    ? tr("화면을 잠그지 못함", "Couldn’t lock the screen")
-                    : tr("절전 설정을 바꾸지 못함", "Couldn’t change the sleep setting")
+                    ? tr("Couldn’t lock the screen", "화면을 잠그지 못함")
+                    : tr("Couldn’t change the sleep setting", "절전 설정을 바꾸지 못함")
             )
         case "panic", "watchdog", "unclean_exit":
-            return (.trouble, tr("서비스가 비정상 종료됨", "The service stopped unexpectedly"))
-        default: return (o["level"] as? String) == "ERROR" ? (.trouble, tr("오류", "Error")) : nil
+            return (.trouble, tr("The service stopped unexpectedly", "서비스가 비정상 종료됨"))
+        default: return (o["level"] as? String) == "ERROR" ? (.trouble, tr("Error", "오류")) : nil
         }
     }
 }

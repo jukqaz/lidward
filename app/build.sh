@@ -25,7 +25,8 @@ wait "$service"
 
 strip -x "$out/Contents/MacOS/Lidward"
 
-cp "$here/Lidward/Resources/AppIcon.icns" "$here/Lidward/Resources/Assets.car" "$out/Contents/Resources/"
+cp "$here/Lidward/Resources/AppIcon.icns" "$here/Lidward/Resources/Assets.car" "$here"/Lidward/Resources/Mac/*.heic \
+  "$here"/Lidward/Resources/Sounds/*.m4a "$out/Contents/Resources/"
 
 cp "${CARGO_TARGET_DIR:-$here/../target}/release/lidward" "$out/Contents/MacOS/lidward-cli"
 codesign --force --sign - --identifier io.github.jukqaz.lidward "$out/Contents/MacOS/lidward-cli"

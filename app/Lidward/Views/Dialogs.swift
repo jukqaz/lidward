@@ -24,19 +24,19 @@ enum Dialogs {
         var text = [
             follows
                 ? tr(
-                    "화면 밝기 조절, 알림, Wi-Fi 다시 연결, 시간이 끝난 뒤의 동작은 멈춥니다.",
-                    "Dimming, notifications, reconnecting Wi-Fi and what you chose for when the time is up all stop.")
-                : tr("화면 밝기 조절, 알림, Wi-Fi 다시 연결은 멈춥니다.", "Dimming, notifications and reconnecting Wi-Fi stop.")
+                    "Dimming, notifications, reconnecting Wi-Fi and what you chose for when the time is up all stop.",
+                    "화면 밝기 조절, 알림, Wi-Fi 다시 연결, 시간이 끝난 뒤의 동작은 멈춥니다.")
+                : tr("Dimming, notifications and reconnecting Wi-Fi stop.", "화면 밝기 조절, 알림, Wi-Fi 다시 연결은 멈춥니다.")
         ]
         if status.sleepsAtOnce {
             text.append(
                 tr(
-                    "덮개가 닫혀 있어 끄면 바로 절전되고 원격 연결도 끊깁니다.",
-                    "The lid is closed, so turning off sleeps right away and ends any remote session."))
+                    "The lid is closed, so turning off sleeps right away and ends any remote session.",
+                    "덮개가 닫혀 있어 끄면 바로 절전되고 원격 연결도 끊깁니다."))
         }
         let alert = make(
-            tr("종료해도 절전 방지는 켜져 있습니다", "Your Mac stays awake after you quit"), text.joined(separator: "\n"),
-            tr("켠 채로 종료", "Quit and Keep On"), tr("끄고 종료", "Turn Off and Quit"), Words.cancel)
+            tr("Your Mac stays awake after you quit", "종료해도 절전 방지는 켜져 있습니다"), text.joined(separator: "\n"),
+            tr("Quit and Keep On", "켠 채로 종료"), tr("Turn Off and Quit", "끄고 종료"), Words.cancel)
         alert.buttons.last?.keyEquivalent = "\u{1b}"
         return alert
     }
@@ -51,9 +51,9 @@ enum Dialogs {
 
     static func sleeping() -> NSAlert {
         let alert = make(
-            tr("절전 방지가 꺼지고 바로 절전됩니다", "Your Mac will sleep right away"),
-            tr("덮개가 닫혀 있습니다. 원격 연결도 끊깁니다.", "The lid is closed. Any remote session ends too."),
-            Words.cancel, tr("끄고 절전", "Turn Off and Sleep"))
+            tr("Your Mac will sleep right away", "절전 방지가 꺼지고 바로 절전됩니다"),
+            tr("The lid is closed. Any remote session ends too.", "덮개가 닫혀 있습니다. 원격 연결도 끊깁니다."),
+            Words.cancel, tr("Turn Off and Sleep", "끄고 절전"))
         alert.buttons.last?.hasDestructiveAction = true
         return alert
     }
@@ -75,39 +75,39 @@ enum Dialogs {
 
     static func notSaved() {
         tell(
-            tr("바꾸지 못했습니다", "Couldn’t change it"),
-            tr("관리자 계정으로 다시 시도하세요.", "Try again from an administrator account."))
+            tr("Couldn’t change it", "바꾸지 못했습니다"),
+            tr("Try again from an administrator account.", "관리자 계정으로 다시 시도하세요."))
     }
 
     static func notExported() {
-        tell(tr("내보내지 못했습니다", "Couldn’t export it"), tr("다른 폴더를 골라 다시 시도하세요.", "Try again with another folder."))
+        tell(tr("Couldn’t export it", "내보내지 못했습니다"), tr("Try again with another folder.", "다른 폴더를 골라 다시 시도하세요."))
     }
 
     static func partlyExported() {
         tell(
-            tr("일부 기록을 읽지 못했습니다", "Part of the log couldn’t be read"),
-            tr("읽은 기록만 파일에 저장했습니다.", "The file has only what could be read."))
+            tr("Part of the log couldn’t be read", "일부 기록을 읽지 못했습니다"),
+            tr("The file has only what could be read.", "읽은 기록만 파일에 저장했습니다."))
     }
 
     static func installFailed(_ output: String) -> NSAlert {
         var text = tr(
-            "전원을 연결하고 다시 시도하세요. 그래도 안 되면 덮개를 열고 하세요.",
-            "Connect power and try again. If that doesn’t help, open the lid first.")
+            "Connect power and try again. If that doesn’t help, open the lid first.",
+            "전원을 연결하고 다시 시도하세요. 그래도 안 되면 덮개를 열고 하세요.")
         if let repair = output.firstMatch(of: #/sudo chown root:wheel (.+?) && sudo chmod 755 \1/#) {
             let places = repair.1.replacing(" ", with: ", ")
             text =
                 tr(
-                    "\(places)의 내용을 관리자 암호 없이 바꿀 수 있습니다. 터미널에서 이 명령을 실행한 뒤 다시 시도하세요.",
-                    "\(places) can be changed without an administrator password. Run this in Terminal, then try again."
+                    "\(places) can be changed without an administrator password. Run this in Terminal, then try again.",
+                    "\(places)의 내용을 관리자 암호 없이 바꿀 수 있습니다. 터미널에서 이 명령을 실행한 뒤 다시 시도하세요."
                 )
                 + "\n\n\(repair.0)"
         }
-        return make(tr("설치하지 못했습니다", "Couldn’t install"), text)
+        return make(tr("Couldn’t install", "설치하지 못했습니다"), text)
     }
 
     static func notInstalled(_ output: String) { _ = run(installFailed(output)) }
 
     static func stillChecking() {
-        tell(tr("아직 확인 중입니다", "Still checking"), tr("잠시 후 다시 확인하세요.", "Look again in a moment."))
+        tell(tr("Still checking", "아직 확인 중입니다"), tr("Look again in a moment.", "잠시 후 다시 확인하세요."))
     }
 }

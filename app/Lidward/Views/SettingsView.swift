@@ -6,10 +6,10 @@ enum SettingsPane: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .general: tr("일반", "General")
+        case .general: tr("General", "일반")
         case .awake: PanelView.keep()
-        case .safety: tr("자동 중지", "Auto Pause")
-        case .status: tr("상태", "Status")
+        case .safety: tr("Auto Pause", "자동 중지")
+        case .status: tr("Status", "상태")
         }
     }
     var icon: NSImage {
@@ -41,10 +41,8 @@ struct SettingsView: View {
                 case .status: status
                 }
             }
-            .listRowBackground(Palette.group)
         }
         .formStyle(.grouped)
-        .scrollContentBackground(.hidden)
         .scrollDisabled(true)
         .frame(width: Self.width)
         .fixedSize(horizontal: false, vertical: true)
@@ -117,35 +115,35 @@ struct SettingsView: View {
                 }
             }
             menu(
-                tr("업데이트", "Updates"), option(\.updates), UpdateMode.allCases,
-                note: state.options.updates == .never ? nil : tr("하루에 한 번 확인", "Checks once a day"), \.title)
+                tr("Updates", "업데이트"), option(\.updates), UpdateMode.allCases, \.title)
         }
         .disabled(!state.updateReady || state.updateBusy || state.busy)
         Section {
             toggle(
-                tr("로그인 시 실행", "Open at login"),
+                tr("Open at login", "로그인 시 실행"),
                 Binding(get: { state.login }, set: { model.perform(.login($0)) }))
-            toggle(tr("메뉴 막대에 남은 시간 표시", "Show the time left in the menu bar"), option(\.countdown))
+            toggle(tr("Show the time left in the menu bar", "메뉴 막대에 남은 시간 표시"), option(\.countdown))
+            toggle(
+                tr("Play sounds", "소리로 알리기"), option(\.sounds),
+                note: tr("On, off, paused, and closing the lid while on", "켜지거나 꺼질 때, 중지될 때, 켜 둔 채 덮개를 닫을 때"))
         }
         .disabled(state.busy)
         Section {
-            toggle(tr("자동으로 중지되면", "When it pauses by itself"), option(\.alerts.paused))
+            toggle(tr("When it pauses by itself", "자동으로 중지되면"), option(\.alerts.paused))
             menu(
-                tr("시간이 끝나기 전", "Before the time is up"), option(\.alerts.ending), [0] + Alerts.endings,
-                note: tr("켜 둘 시간, 덮개를 닫고 배터리로 쓰는 시간", "The time you chose, or closed on battery")
-            ) { $0 == 0 ? Self.never() : tr("\($0)분", "\($0) min") }
+                tr("Before the time is up", "시간이 끝나기 전"), option(\.alerts.ending), [0] + Alerts.endings,
+                note: tr("The time you chose, or closed on battery", "켜 둘 시간, 덮개를 닫고 배터리로 쓰는 시간")
+            ) { $0 == 0 ? Self.never() : tr("\($0) min", "\($0)분") }
             menu(
-                tr("닫은 Mac의 배터리 온도", "Battery temperature while closed"), option(\.alerts.heat), [0] + Alerts.heats,
-                note: state.options.alerts.heat > 0
-                    ? tr("배터리로 쓸 때는 \(Choice.sooner)°C 낮음", "\(Choice.sooner)°C less on battery") : nil
+                tr("Battery temperature while closed", "닫은 Mac의 배터리 온도"), option(\.alerts.heat), [0] + Alerts.heats
             ) { $0 == 0 ? Self.never() : Self.degrees(state.status.choice.heat - $0, over: true) }
             if !state.noticesAllowed, state.options.alerts.isOn {
-                refused(tr("macOS가 Lidward 알림을 막고 있습니다", "macOS blocks notifications from Lidward"), .notices)
+                refused(tr("macOS blocks notifications from Lidward", "macOS가 Lidward 알림을 막고 있습니다"), .notices)
             }
         } header: {
-            Self.heading(tr("알림", "Notifications"))
+            Self.heading(tr("Notifications", "알림"))
         } footer: {
-            Button(tr("Lidward 종료", "Quit Lidward")) { model.perform(.quit) }
+            Button(tr("Quit Lidward", "Lidward 종료")) { model.perform(.quit) }
                 .frame(maxWidth: .infinity, alignment: .trailing).padding(.top, 6)
         }
         .disabled(state.busy)
@@ -160,10 +158,10 @@ struct SettingsView: View {
         }
     }
 
-    private static let never = { tr("안 함", "Never") }
+    private static let never = { tr("Never", "안 함") }
 
     private static func degrees(_ value: Int, over: Bool = false) -> String {
-        over ? tr("\(value)°C 이상", "\(value)°C or More") : "\(value)°C"
+        over ? tr("\(value)°C or More", "\(value)°C 이상") : "\(value)°C"
     }
 
     private enum Idle: Hashable {
@@ -171,9 +169,9 @@ struct SettingsView: View {
         case dim(Int)
         var title: String {
             switch self {
-            case .on: tr("켜 두기", "Stay On")
-            case .dim(let m): tr("\(m)분 뒤 어둡게", "Dim After \(m) min")
-            case .system: tr("macOS 설정대로 끄기", "Turn Off as in macOS")
+            case .on: tr("Keep the Screen On", "화면 켜 두기")
+            case .dim(let m): tr("Dim the Screen After \(m) min", "\(m)분 뒤 화면 어둡게")
+            case .system: tr("Turn the Screen Off as in macOS", "macOS 설정대로 화면 끄기")
             }
         }
     }
@@ -194,13 +192,13 @@ struct SettingsView: View {
             Section {
                 LabeledContent {
                     if state.installing {
-                        Working(step.note)
+                        Working(step.note.oneLine)
                     } else {
-                        Button(step.title) { model.perform(.service) }.disabled(!step.enabled)
+                        Button(step.action) { model.perform(.service) }.disabled(!step.enabled)
                     }
                 } label: {
-                    Text(state.headline).foregroundStyle(state.installing ? .primary : Palette.alert)
-                    Text(step.note)
+                    Text(step.name).foregroundStyle(state.installing ? .primary : Palette.alert)
+                    Text(step.note.oneLine)
                 }
             }
         }
@@ -210,55 +208,53 @@ struct SettingsView: View {
         service
         Section {
             toggle(
-                tr("전원 연결 시 자동으로 켜기", "Turn on while plugged in"), chosen(\.onPower),
-                note: tr("직접 켜거나 끈 것이 우선", "Turning it on or off yourself comes first")
+                tr("Turn on while plugged in", "전원 연결 시 자동으로 켜기"), chosen(\.onPower)
             )
             .disabled(!state.canChoose)
             if state.status.choice.onPower {
-                menu(tr("전원이 끊기면", "After unplugging"), chosen(\.powerWait), Choice.powerWaits) {
+                menu(tr("After unplugging", "전원이 끊기면"), chosen(\.powerWait), Choice.powerWaits) {
                     $0 == 0
-                        ? tr("바로 끄기", "Turn Off at Once")
-                        : tr("\(Self.time($0)) 뒤 끄기", "Turn Off After \(Self.time($0))")
+                        ? tr("Turn Off at Once", "바로 끄기")
+                        : tr("Turn Off After \(Self.time($0))", "\(Self.time($0)) 뒤 끄기")
                 }
                 .disabled(!state.canChoose)
             }
-            menu(tr("켜 둘 시간이 끝나면", "When the time is up"), option(\.ending), Ending.allCases, note: endingNote, \.title)
+            menu(tr("When the time is up", "켜 둘 시간이 끝나면"), option(\.ending), Ending.allCases, note: endingNote, \.title)
         }
         Section {
-            menu(
-                tr("덮개를 닫으면", "When the lid closes"), chosen(\.lid), LidAction.allCases,
-                note: state.status.choice.awakeClosed && state.brightnessAvailable
-                    ? tr("켜 두는 동안 화면 밝기 0%", "Keeps the screen at 0% brightness") : nil, \.title
-            )
+            VStack(alignment: .leading, spacing: 10) {
+                Text(tr("When the lid closes", "덮개를 닫으면"))
+                LidTiles(value: chosen(\.lid))
+            }
+            .padding(.vertical, 2)
             .disabled(!state.canChoose)
             if state.status.choice.lid == .lock, let answer = state.screenLock, answer != .atOnce {
                 refused(
                     answer == .later
-                        ? tr("macOS가 암호를 즉시 요구하지 않습니다", "macOS doesn’t ask for the password immediately")
-                        : tr("암호를 즉시 요구하는지 확인하지 못했습니다", "Couldn’t check if macOS asks immediately"),
-                    note: tr("macOS 잠금 화면 설정에서 ‘즉시’를 고르세요.", "Choose “Immediately” in Lock Screen settings."),
+                        ? tr("macOS doesn’t ask for the password immediately", "macOS가 암호를 즉시 요구하지 않습니다")
+                        : tr("Couldn’t check if macOS asks immediately", "암호를 즉시 요구하는지 확인하지 못했습니다"),
+                    note: tr("Choose “Immediately” in Lock Screen settings.", "macOS 잠금 화면 설정에서 ‘즉시’를 고르세요."),
                     .lock)
             }
             if state.status.choice.awakeClosed {
                 menu(
-                    tr("닫은 채 Wi-Fi가 끊기면", "If Wi-Fi drops while closed"), option(\.wifiMinutes),
-                    [0] + Options.wifiDelays,
-                    note: state.options.wifiMinutes > 0 ? tr("Wi-Fi를 껐다 켬", "Turns Wi-Fi off and on") : nil
+                    tr("If Wi-Fi drops while closed", "닫은 채 Wi-Fi가 끊기면"), option(\.wifiMinutes),
+                    [0] + Options.wifiDelays
                 ) {
                     $0 == 0
-                        ? tr("다시 연결 안 함", "Don’t Reconnect") : tr("\($0)분 뒤 다시 연결", "Reconnect After \($0) min")
+                        ? tr("Do Nothing", "그대로 두기") : tr("Restart Wi-Fi After \($0) min", "\($0)분 뒤 Wi-Fi 껐다 켜기")
                 }
                 .disabled(state.busy)
             }
         }
         Section {
             menu(
-                tr("입력이 없을 때 화면", "Screen without input"), idle,
+                tr("Without input", "입력이 없으면"), idle,
                 [.on] + (state.canDim ? Options.delays.map(Idle.dim) : []) + [.system],
-                note: state.screenNote ?? tr("키보드·마우스·트랙패드 입력 기준", "Keyboard, mouse or trackpad"), \.title)
+                note: state.screenNote, \.title)
             if state.canDim, case .dim = idle.wrappedValue {
                 NumberSlider(
-                    title: tr("최소 밝기", "Minimum brightness"), value: option(\.idleFloor), range: Options.idleFloors,
+                    title: tr("Minimum brightness", "최소 밝기"), value: option(\.idleFloor), range: Options.idleFloors,
                     step: 5
                 ) { "\($0)%" }
             }
@@ -268,45 +264,47 @@ struct SettingsView: View {
 
     private var endingNote: String? {
         state.options.ending == .nothing
-            ? nil : tr("1분 안에 입력이 있었으면 하지 않음", "Not within a minute of your last input")
+            ? nil : tr("Not within a minute of your last input", "1분 안에 입력이 있었으면 하지 않음")
     }
 
     private static func time(_ seconds: Int) -> String {
-        seconds % 60 > 0 ? tr("\(seconds)초", "\(seconds) sec") : tr("\(seconds / 60)분", "\(seconds / 60) min")
+        seconds % 60 > 0 ? tr("\(seconds) sec", "\(seconds)초") : tr("\(seconds / 60) min", "\(seconds / 60)분")
     }
 
     @ViewBuilder private var safety: some View {
         service
         Section {
-            NumberSlider(
-                title: tr("중지할 배터리 잔량", "Pause below"), value: chosen(\.floor), range: Choice.floors, step: 5
-            ) { "\($0)%" }
+            StopScale(
+                title: tr("Battery level", "배터리 잔량"), stop: { tr("Pauses below \($0)%", "\($0)% 미만이면 중지") },
+                saved: chosen(\.floor), range: Choice.floors, step: 5, shown: 0...100, above: false,
+                now: state.status.battery, peak: nil, unit: "%")
             menu(
-                tr("덮개를 닫고 배터리로 쓰면", "Closed on battery"), chosen(\.closedHours), Choice.hours,
-                note: tr("외장 화면을 써도 적용", "Even with an external display")
-            ) { $0 == 0 ? tr("시간 제한 없음", "No Time Limit") : tr("\($0)시간 뒤 중지", "Pause After \($0) hr") }
+                tr("Closed on battery", "덮개를 닫고 배터리로 쓰면"), chosen(\.closedHours), Choice.hours,
+                note: tr("Even with an external display", "외장 화면을 써도 적용")
+            ) { $0 == 0 ? tr("No Time Limit", "시간 제한 없음") : tr("Pause After \($0) hr", "\($0)시간 뒤 중지") }
         } header: {
-            Text(tr("배터리", "Battery"))
+            Text(tr("Battery", "배터리"))
         }
         .disabled(!state.canChoose)
         Section {
-            NumberSlider(
-                title: tr("중지할 배터리 온도", "Pause at"), note: temperatureNote, value: chosen(\.heat),
-                range: Choice.heats, step: 1
-            ) { Self.degrees($0) }
+            StopScale(
+                title: tr("Battery temperature", "배터리 온도"),
+                stop: { tr("Pauses at \($0)°C", "\($0)°C 이상이면 중지") }, saved: chosen(\.heat), range: Choice.heats,
+                step: 1,
+                shown: 20...60, above: true, now: state.status.celsius, peak: state.status.celsiusMax, unit: "°C")
             LabeledContent {
-                Text(heatLevel.map { tr("\($0)/4", "\($0) of 4") } ?? Self.unknown()).monospacedDigit()
+                Text(heatLevel.map { tr("Level \($0)", "\($0)단계") } ?? Self.unknown()).monospacedDigit()
             } label: {
-                Text(tr("macOS 발열 단계", "macOS heat level"))
-                Text(tr("3부터 중지", "Pauses at 3"))
+                Text(tr("macOS heat level", "macOS 발열 단계"))
+                Text(tr("Pauses at 3 of 4", "4단계 중 3단계부터 중지"))
             }
         } header: {
-            Self.heading(tr("발열 · 덮개를 닫은 동안", "Heat while the lid is closed"))
+            Self.heading(tr("Heat while the lid is closed", "덮개를 닫은 동안의 발열"))
         } footer: {
             Text(
                 tr(
-                    "둘 중 하나가 1분 동안 이어지면 중지합니다. 배터리로 쓸 때는 \(state.status.choice.heat - Choice.sooner)°C와 2단계가 기준입니다.",
-                    "It pauses once either lasts a minute. On battery the limits are \(state.status.choice.heat - Choice.sooner)°C and level 2."
+                    "It pauses once either lasts a minute. On battery the limits are \(state.status.choice.heat - Choice.sooner)°C and level 2.",
+                    "1분 넘게 이어지면 중지합니다. 배터리로 쓸 때는 \(state.status.choice.heat - Choice.sooner)°C, 2단계부터입니다."
                 )
             )
             .font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
@@ -316,21 +314,12 @@ struct SettingsView: View {
 
     private var heatLevel: Int? { state.status.running ? state.status.thermalPressure : nil }
 
-    private var temperatureNote: String? {
-        guard state.status.running else { return nil }
-        guard let now = state.status.celsius else {
-            return tr("배터리 온도를 읽지 못함", "Couldn’t read the battery’s temperature")
-        }
-        let current = tr("지금 \(now)°C", "Now \(now)°C")
-        return state.status.celsiusMax.map { current + tr(" · 역대 최고 \($0)°C", " · highest ever \($0)°C") } ?? current
-    }
-
     @ViewBuilder private var status: some View {
         Section {
             if state.status.externalHold {
                 label(
-                    .trouble, tr("macOS의 절전이 꺼져 있습니다", "Sleep is turned off in macOS"),
-                    tr("절전을 끈 앱에서 다시 켜거나 터미널에서 실행하세요.", "Turn it on in the app that did this, or in Terminal:")
+                    .trouble, tr("Sleep is turned off in macOS", "macOS의 절전이 꺼져 있습니다"),
+                    tr("Turn it on in the app that did this, or in Terminal:", "절전을 끈 앱에서 다시 켜거나 터미널에서 실행하세요.")
                         + "\nsudo pmset -a disablesleep 0"
                 )
                 .textSelection(.enabled)
@@ -338,40 +327,41 @@ struct SettingsView: View {
             LabeledContent {
                 otherApps
             } label: {
-                label(
-                    .apps, tr("절전 방지 중인 다른 앱", "Other apps keeping it awake"),
-                    tr("덮개가 열려 있을 때만 유효", "Only while the lid is open"))
+                Text(tr("Other apps keeping it awake", "절전 방지 중인 다른 앱"))
+                Text(tr("No effect once the lid closes", "덮개를 닫으면 효과 없음"))
             }
         }
         Section {
-            figure(.closed, tr("덮개를 닫고 켜 둔 시간", "On with the lid closed")) { Self.lasted($0.closed) }
-            figure(.battery(75), tr("배터리로 켜 둔 시간", "On battery power")) { Self.lasted($0.battery) }
-            figure(.pause, tr("자동으로 중지된 횟수", "Times it paused by itself")) { usage in
-                let pauses = SafetyStop.allCases.compactMap { stop in usage.pauses[stop].map(stop.times) }
-                return pauses.isEmpty ? Self.none() : pauses.joined(separator: " · ")
+            HStack(alignment: .top, spacing: 0) {
+                figure(tr("On, lid closed", "덮개를 닫고 켜 둔 시간")) { Self.lasted($0.closed) }
+                figure(tr("On battery", "배터리로 켜 둔 시간")) { Self.lasted($0.battery) }
+                figure(tr("Paused by itself", "자동으로 중지")) {
+                    tr($0.pauses == 1 ? "1 time" : "\($0.pauses) times", "\($0.pauses)회")
+                }
             }
+            .padding(.vertical, 4)
         } header: {
-            Self.heading(tr("최근 7일", "Last 7 days"))
+            Self.heading(tr("Last 7 days", "최근 7일"))
         }
         Section {
             activity
             HStack {
-                let exporting = tr("내보내는 중", "Exporting")
-                label(
-                    .log, tr("전체 기록", "Full log"),
+                let exporting = tr("Exporting", "내보내는 중")
+                titled(
+                    tr("Full log", "전체 기록"),
                     state.exporting
                         ? exporting
-                        : tr("최근 7일 · 사용자와 네트워크 이름 제외", "Last 7 days, without user or network names"))
+                        : tr("Last 7 days, without user or network names", "최근 7일, 사용자와 네트워크 이름 제외"))
                 Spacer()
                 if state.exporting {
                     Working(exporting)
                 } else {
-                    Button(tr("내보내기…", "Export…")) { model.perform(.export) }
+                    Button(tr("Export…", "내보내기…")) { model.perform(.export) }
                 }
             }
             .disabled(state.busy)
         } header: {
-            Self.heading(tr("최근 기록", "Recent activity"))
+            Self.heading(tr("Recent activity", "최근 기록"))
         }
     }
 
@@ -395,14 +385,15 @@ struct SettingsView: View {
         }
     }
 
-    private func figure(_ symbol: Icon, _ title: String, _ value: (Usage) -> String) -> some View {
+    private func figure(_ title: String, _ value: (Usage) -> String) -> some View {
         let recent = state.recent ?? .placeholder
-        return LabeledContent {
+        return VStack(alignment: .leading, spacing: 3) {
             Text(recent.complete || !recent.events.isEmpty ? value(recent.usage) : Self.unknown())
-                .monospacedDigit().modifier(loading)
-        } label: {
-            label(symbol.view(18).foregroundStyle(.secondary), title)
+                .font(.system(size: 21, weight: .medium)).monospacedDigit().modifier(loading)
+            Text(title).font(.subheadline).foregroundStyle(.secondary)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 
     private static func lasted(_ seconds: Double) -> String { DaemonStatus.duration(Int(seconds / 60)) }
@@ -429,9 +420,9 @@ struct SettingsView: View {
             .padding(.vertical, -10)
             .modifier(loading)
         } else if recent.complete {
-            empty(.log, tr("아직 기록 없음", "No activity yet"), tr("켜거나 끄면 여기에 표시됨", "Turning it on or off shows up here"))
+            empty(.log, tr("No activity yet", "아직 기록 없음"), tr("Turning it on or off shows up here", "켜거나 끄면 여기에 표시됨"))
         } else {
-            empty(.trouble, tr("기록을 읽지 못함", "Couldn’t read the log"), tr("10초마다 다시 확인", "Checks again every 10 sec"))
+            empty(.trouble, tr("Couldn’t read the log", "기록을 읽지 못함"), tr("Checks again every 10 sec", "10초마다 다시 확인"))
         }
     }
 
@@ -452,8 +443,8 @@ struct SettingsView: View {
 
     private static let row: CGFloat = 37
 
-    private static let none = { tr("없음", "None") }
-    private static let unknown = { tr("알 수 없음", "Unknown") }
+    private static let none = { tr("None", "없음") }
+    private static let unknown = { tr("Unknown", "알 수 없음") }
 
     private func empty(_ symbol: Icon, _ title: String, _ note: String) -> some View {
         VStack(spacing: 3) {
@@ -471,6 +462,13 @@ struct SettingsView: View {
                 Text(title)
                 Text(note).font(.subheadline).foregroundStyle(.secondary)
             }
+        }
+    }
+
+    private func titled(_ title: String, _ note: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+            Text(note).font(.subheadline).foregroundStyle(.secondary)
         }
     }
 
@@ -496,7 +494,7 @@ struct SettingsView: View {
 extension LogEvent.ReadResult {
     fileprivate static let placeholder = Self(
         events: (0..<6).map { LogEvent(date: .now, kind: $0 % 2 == 0 ? .on : .display, title: DaemonStatus.on) },
-        complete: true, usage: Usage(closed: 360_300, battery: 36_300, pauses: [.heat: 1]))
+        complete: true, usage: Usage(closed: 360_300, battery: 36_300, pauses: 1))
 }
 
 extension LogEvent.Kind {
@@ -554,7 +552,7 @@ private struct NumberSlider: View {
                     if !editing, let draft, Int(draft) != value { value = Int(draft) }
                     draft = editing ? shown : nil
                 }
-                .labelsHidden().tint(Palette.on).frame(width: 170)
+                .labelsHidden().tint(Color(white: 0.62)).frame(width: 170)
                 .accessibilityValue(name(Int(shown)))
                 Text(name(Int(shown))).monospacedDigit().frame(width: 38, alignment: .trailing)
             }
@@ -562,5 +560,143 @@ private struct NumberSlider: View {
             Text(title)
             if let note { Text(note).monospacedDigit() }
         }
+    }
+}
+
+private struct LidTiles: View {
+    @Binding var value: LidAction
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            ForEach(LidAction.allCases, id: \.self) { action in
+                let chosen = action == value
+                Button {
+                    value = action
+                } label: {
+                    VStack(spacing: 7) {
+                        MacView(pose: action.pose, enters: chosen)
+                            .frame(width: 114, height: 114 * MacView.ratio).offset(y: 2)
+                            .frame(maxWidth: .infinity).frame(height: 104)
+                            .background(Color(white: 0.09), in: .rect(cornerRadius: 9, style: .continuous))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .strokeBorder(
+                                        chosen ? Palette.on : .white.opacity(0.08), lineWidth: chosen ? 2.5 : 1)
+                            }
+                        Text(action.title).multilineTextAlignment(.center).font(
+                            .system(size: 12, weight: chosen ? .semibold : .regular)
+                        )
+                        .foregroundStyle(chosen ? .primary : .secondary)
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(chosen ? .isSelected : [])
+            }
+        }
+    }
+}
+
+extension LidAction {
+    fileprivate var pose: MacPose {
+        switch self {
+        case .stay: MacPose(face: .awake, lid: .closing)
+        case .lock: MacPose(face: .locked)
+        case .sleep: MacPose(face: .asleep, lid: .closing)
+        }
+    }
+}
+
+private struct StopScale: View {
+    let title: String
+    let stop: (Int) -> String
+    @Binding var saved: Int
+    let range: ClosedRange<Int>
+    let step: Int
+    let shown: ClosedRange<Int>
+    let above: Bool
+    let now: Int?
+    let peak: Int?
+    let unit: String
+    @State private var draft: Int?
+    private var value: Int { draft ?? saved }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Text(title)
+                Spacer()
+                Text(stop(value)).foregroundStyle(Palette.alert).monospacedDigit()
+            }
+            GeometryReader { g in
+                let width = g.size.width
+                let at = { (v: Int) in
+                    CGFloat(min(max(v, shown.lowerBound), shown.upperBound) - shown.lowerBound)
+                        / CGFloat(shown.count - 1) * width
+                }
+                ZStack(alignment: .topLeading) {
+                    Canvas { c, size in
+                        let track = CGRect(x: 0, y: 7, width: size.width, height: 6)
+                        c.clip(
+                            to: Path(roundedRect: track, cornerRadius: 3).union(
+                                Path(CGRect(x: 0, y: 14, width: size.width, height: 10))))
+                        c.fill(Path(track), with: .color(.white.opacity(0.13)))
+                        if let now {
+                            c.fill(
+                                Path(CGRect(x: 0, y: 7, width: at(now), height: 6)), with: .color(.white.opacity(0.62)))
+                        }
+                        let limit = at(value)
+                        c.fill(
+                            Path(
+                                above
+                                    ? CGRect(x: limit, y: 7, width: size.width - limit, height: 6)
+                                    : CGRect(x: 0, y: 7, width: limit, height: 6)),
+                            with: .color(Palette.alert.opacity(0.75)))
+                        for v in stride(
+                            from: shown.lowerBound, through: shown.upperBound, by: shown.count > 50 ? 10 : 5)
+                        {
+                            c.fill(
+                                Path(CGRect(x: min(at(v), size.width - 1), y: 17, width: 1, height: 4)),
+                                with: .color(.white.opacity(0.26)))
+                        }
+                    }
+                    .frame(height: 24)
+                    if let peak { Capsule().fill(.white).frame(width: 2, height: 12).offset(x: at(peak) - 1, y: 4) }
+                    Capsule().fill(.white).shadow(color: .black.opacity(0.4), radius: 1.5, y: 0.5)
+                        .frame(width: 8, height: 20).offset(x: at(value) - 4)
+                    if let now {
+                        mark(tr("Now \(now)\(unit)", "지금 \(now)\(unit)"), at(now), width)
+                    } else {
+                        mark(tr("Now unknown", "지금 값 모름"), 0, width)
+                    }
+                    if let peak, let now, abs(peak - now) > 8 {
+                        mark(tr("Highest \(peak)\(unit)", "최고 \(peak)\(unit)"), at(peak), width)
+                    }
+                }
+                .contentShape(.rect)
+                .gesture(
+                    DragGesture(minimumDistance: 0).onChanged { drag in
+                        let raw = Double(shown.lowerBound) + drag.location.x / width * Double(shown.count - 1)
+                        draft = kept(Int((raw / Double(step)).rounded()) * step)
+                    }
+                    .onEnded { _ in
+                        if let draft, draft != saved { saved = draft }
+                        draft = nil
+                    })
+            }
+            .frame(height: 38)
+        }
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .ignore).accessibilityLabel(title).accessibilityValue(stop(value))
+        .accessibilityAdjustableAction { way in
+            saved = kept(saved + (way == .increment ? step : -step))
+        }
+    }
+
+    private func kept(_ value: Int) -> Int { min(max(value, range.lowerBound), range.upperBound) }
+
+    private func mark(_ text: String, _ x: CGFloat, _ width: CGFloat) -> some View {
+        Text(text).font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary).fixedSize()
+            .frame(width: 90).offset(x: min(max(x - 45, -18), width - 72), y: 24)
     }
 }

@@ -6,7 +6,7 @@ struct Preferences {
     init(_ store: UserDefaults = .standard) { self.store = store }
 
     private static let flags: [(String, WritableKeyPath<Options, Bool>)] = [
-        ("menuBarCountdown", \.countdown), ("alertPaused", \.alerts.paused),
+        ("menuBarCountdown", \.countdown), ("sounds", \.sounds), ("alertPaused", \.alerts.paused),
     ]
     private static let numbers: [(String, WritableKeyPath<Options, Int>, [Int])] = [
         ("idleDimMinutes", \.idleMinutes, [0] + Options.delays),

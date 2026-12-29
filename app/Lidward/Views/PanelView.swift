@@ -2,6 +2,7 @@ import SwiftUI
 
 final class AppState: ObservableObject {
     @Published var state = MenuSnapshot()
+    @Published var panelOpen = false
     var perform: (MenuCommand) -> Void = { _ in }
 }
 
@@ -15,105 +16,89 @@ struct Working: View {
     }
 }
 
+extension MenuSnapshot {
+    var pose: MacPose {
+        let lid = status.lidClosed == true ? MacPose.Lid.closed : .open
+        if status.pause != nil { return MacPose(face: .paused, lid: lid) }
+        let staysAnyway = status.running && !status.wanted && (status.externalHold || status.clamshellSleeps == false)
+        return MacPose(face: status.holding || staysAnyway ? .awake : .asleep, lid: lid)
+    }
+}
+
 struct PanelView: View {
     static let (width, radius): (CGFloat, CGFloat) = (320, 26)
-    static let (space, gap): (CGFloat, CGFloat) = (16, 8)
-    static let control: CGFloat = 28
-    static let (line, large): (CGFloat, CGFloat) = (16, 32)
-    static let apart: CGFloat = 12
-    private static let shade = 0.52
+    static let space: CGFloat = 16
+    static let (cell, last): (CGFloat, CGFloat) = (30, 68)
+    private static let shade = 0.88
 
     @ObservedObject var model: AppState
     private var state: MenuSnapshot { model.state }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
-        VStack(spacing: Self.space) {
-            header
-            if state.serviceStep == nil {
+        VStack(spacing: 14) {
+            scene
+            if let step = state.serviceStep {
+                setup(step)
+            } else {
                 times
-            } else if state.status.canOnlyTurnOff {
-                off
             }
-            footer
         }
         .padding(Self.space)
         .frame(width: Self.width)
-        .background(.black.opacity(Self.shade), in: shape)
+        .background(Color(.sRGB, red: 0.085, green: 0.085, blue: 0.095).opacity(Self.shade), in: shape)
         .glassEffect(.regular, in: shape)
         .clipShape(shape)
         .environment(\.appearsActive, true)
     }
 
-    static let settings = { tr("설정", "Settings") }
-    static let keep = { tr("절전 방지", "Keep Awake") }
-    static let howLong = { tr("켜 둘 시간", "Stay on") }
-    static let turnOff = { tr("끄기", "Turn Off") }
+    static let settings = { tr("Settings", "설정") }
+    static let keep = { tr("Keep Awake", "절전 방지") }
+    static let howLong = { tr("Stay on", "켜 둘 시간") }
+    static let turnOff = { tr("Turn Off", "끄기") }
 
-    static var word: NSFont { .systemFont(ofSize: Language.korean ? 22 : 28, weight: .semibold) }
-    static let shrink = 0.8
-    static let time = NSFont.systemFont(ofSize: 28, weight: .medium)
-    static let note = NSFont.systemFont(ofSize: 12)
-    static let label = NSFont.systemFont(ofSize: 13, weight: .semibold)
-
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 5) {
-                Image(nsImage: MenuBarIcon.image(state.glyph)).foregroundStyle(tone)
-                Text(Self.keep()).font(Font(Self.label))
-            }
-            .frame(height: Self.line)
-            .accessibilityHidden(true)
-            HStack(spacing: 0) {
-                headline.accessibilityLabel(state.spoken).accessibilityValue(state.spokenCountdown)
-                Spacer(minLength: 8)
-                if state.installing, let step = state.serviceStep {
-                    Working(step.note)
-                } else if let step = state.serviceStep {
-                    Button {
-                        model.perform(.service)
-                    } label: {
-                        Text(step.title).fontWeight(.semibold).foregroundStyle(.black)
-                    }
-                    .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.large)
-                    .tint(Palette.on).disabled(!step.enabled).fixedSize()
-                } else {
-                    toggle
+    private var scene: some View {
+        ZStack(alignment: .bottomTrailing) {
+            MacView(pose: state.pose, tour: model.panelOpen && !state.status.installed)
+                .frame(width: 188, height: 188 * MacView.ratio)
+                .offset(x: 21, y: 8)
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 8) {
+                    if state.serviceStep == nil { toggle }
+                    Text(state.serviceStep == nil ? Self.keep() : "Lidward").font(.system(size: 13)).foregroundStyle(
+                        Palette.quiet)
+                    Spacer(minLength: 0)
+                    gear
                 }
+                .frame(height: 28)
+                Spacer(minLength: 0)
+                story
             }
-            .frame(height: Self.large)
-            Text(note).font(Font(Self.note)).monospacedDigit().foregroundStyle(Palette.quiet)
-                .lineLimit(1).frame(height: Self.line).accessibilityHidden(true)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .frame(height: 164)
     }
 
-    private var tone: Color {
-        switch state.glyph {
-        case .on, .onPower: Palette.on
-        case .off: Palette.quiet
-        case .pause, .alert, .alertOn: Palette.alert
+    private var story: some View {
+        let story = state.story
+        return VStack(alignment: .leading, spacing: 3) {
+            if let digits = story.title.isEmpty ? state.countdown : nil {
+                let seconds = Text(digits.suffix(3)).foregroundStyle(digits.hasPrefix("0:") ? .white : Palette.quiet)
+                Text("\(Text(digits.dropLast(3)))\(seconds)")
+                    .font(.system(size: digits.count > 7 ? 28 : 34)).monospacedDigit().kerning(-0.8).padding(
+                        .leading, -2
+                    )
+                    .padding(.bottom, -2)
+            } else {
+                Text(story.title).font(.system(size: 19, weight: .semibold)).lineSpacing(1).padding(.bottom, 1)
+            }
+            ForEach(story.notes, id: \.self) {
+                Text($0).font(.system(size: 12)).lineSpacing(3).foregroundStyle(Palette.quiet).monospacedDigit()
+            }
         }
-    }
-
-    @ViewBuilder private var headline: some View {
-        let text = state.headline
-        if text == state.countdown {
-            let seconds = Text(text.suffix(3)).monospacedDigit()
-                .foregroundStyle(.white.opacity(text.hasPrefix("0:") ? 1 : 0.62))
-            Text("\(Text(text.dropLast(3)))\(seconds)")
-                .font(Font(Self.time)).kerning(-0.6).fixedSize().padding(.leading, -1)
-        } else {
-            Text(text).font(Font(Self.word)).lineLimit(1).minimumScaleFactor(Self.shrink)
-                .fixedSize(horizontal: false, vertical: true).padding(.leading, Language.korean ? 0 : -1)
-        }
-    }
-
-    private var note: AttributedString {
-        var text = AttributedString(state.note)
-        if let quoted = state.quoted, let place = text.range(of: quoted.short) {
-            text[place].foregroundColor = Palette.alert
-        }
-        return text
+        .fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(state.spoken).accessibilityValue(state.spokenCountdown)
     }
 
     private var toggle: some View {
@@ -121,83 +106,95 @@ struct PanelView: View {
         return Toggle(
             Self.keep(), isOn: Binding(get: { wanted }, set: { model.perform($0 ? .on(state.span) : .off) })
         )
-        .labelsHidden().toggleStyle(.switch).controlSize(.large).tint(holding ? Palette.on : .clear)
-        .background { if !wanted { Capsule().fill(Palette.chosen) } }
+        .labelsHidden().toggleStyle(.switch).controlSize(.regular).tint(holding ? Palette.on : .clear)
         .overlay {
-            if !(wanted && holding) {
-                Capsule().strokeBorder(wanted ? Palette.on : Palette.edge, lineWidth: wanted ? 1.5 : 1)
+            if wanted && !holding {
+                Capsule().strokeBorder(state.status.pause == nil ? Palette.on : Palette.alert, lineWidth: 1.5)
                     .allowsHitTesting(false)
             }
         }
         .disabled(!state.canChoose)
-        .help(wanted ? tr("끄기", "Turn off") : tr("켜기", "Turn on"))
+        .help(wanted ? tr("Turn off", "끄기") : tr("Turn on", "켜기"))
     }
 
     private var times: some View {
-        VStack(spacing: Self.gap) {
-            HStack(spacing: Self.gap) { ForEach(state.times, id: \.self) { chip(.minutes($0)) } }
-            HStack(spacing: Self.gap) {
-                chip(.minutes(0), symbol: .unlimited)
-                chip(.power, symbol: .power)
-                    .disabled(!state.canFollowPower)
-                    .help(
-                        state.canFollowPower
-                            ? tr("전원을 연결할 때마다 켜짐", "Turns on whenever you plug in")
-                            : tr("전원 연결 필요", "Needs external power"))
+        VStack(spacing: 6) {
+            HStack(spacing: 0) {
+                ForEach(state.times, id: \.self) { choice(.minutes($0)) }
+                choice(.minutes(0)).frame(width: Self.last)
             }
+            .modifier(Track())
+            choice(.power)
+                .disabled(!state.canFollowPower)
+                .help(
+                    state.canFollowPower
+                        ? tr("Turns on whenever you plug in", "전원을 연결할 때마다 켜짐")
+                        : tr("Needs external power", "전원 연결 필요")
+                )
+                .modifier(Track())
         }
         .disabled(!state.canChoose)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Self.howLong())
     }
 
-    private func chip(_ span: Span, symbol: Icon? = nil) -> some View {
+    private struct Track: ViewModifier {
+        func body(content: Content) -> some View {
+            content.padding(2).background(
+                .white.opacity(0.07), in: .rect(cornerRadius: PanelView.radius - PanelView.space, style: .continuous))
+        }
+    }
+
+    private func choice(_ span: Span) -> some View {
         let chosen = span == state.span
         return Button {
             model.perform(.on(span))
         } label: {
-            HStack(spacing: 5) {
-                if let symbol { symbol.view(15) }
-                Text(span.title).fontWeight(chosen ? .semibold : .medium)
-            }
-            .frame(maxWidth: .infinity)
+            Text(span.title).fontWeight(chosen ? .semibold : .regular).frame(maxWidth: .infinity)
         }
-        .buttonStyle(Chip(look: !chosen ? .plain : state.status.holding ? .on : .chosen))
+        .buttonStyle(Cell(chosen: chosen))
         .accessibilityLabel(span.spoken).accessibilityAddTraits(chosen ? .isSelected : [])
     }
 
-    private var off: some View {
-        HStack {
-            Text(state.status.pause?.title ?? DaemonStatus.on).font(.system(size: 13))
-            Spacer(minLength: 0)
-            Button {
-                model.perform(.off)
-            } label: {
-                Text(Self.turnOff()).fontWeight(.semibold).padding(.horizontal, 14)
-            }
-            .buttonStyle(Chip(look: .plain))
-        }
-        .disabled(state.busy)
-    }
-
-    private struct Chip: ButtonStyle {
-        enum Look { case plain, chosen, on }
-        let look: Look
+    private struct Cell: ButtonStyle {
+        let chosen: Bool
         @Environment(\.isEnabled) private var enabled
 
         func makeBody(configuration: Configuration) -> some View {
+            let shape = RoundedRectangle(cornerRadius: PanelView.radius - PanelView.space - 2, style: .continuous)
             configuration.label
                 .font(.system(size: 13)).lineLimit(1)
-                .frame(height: PanelView.control)
-                .foregroundStyle(look == .on ? .black : enabled ? .white : Palette.blocked)
-                .background(
-                    look == .on
-                        ? Palette.on.opacity(enabled ? 1 : 0.7) : look == .chosen ? Palette.chosen : Palette.button,
-                    in: .capsule
-                )
-                .overlay { if look == .chosen { Capsule().strokeBorder(Palette.edge, lineWidth: 1) } }
-                .contentShape(.capsule).contentShape(.focusEffect, .capsule)
+                .frame(height: PanelView.cell - 2)
+                .foregroundStyle(enabled || chosen ? .white : Palette.blocked)
+                .background(chosen ? .white.opacity(0.22) : .clear, in: shape)
+                .contentShape(shape).contentShape(.focusEffect, shape)
                 .modifier(Touch(pressed: configuration.isPressed))
+        }
+    }
+
+    private func setup(_ step: MenuSnapshot.ServiceStep) -> some View {
+        VStack(spacing: 8) {
+            if state.installing {
+                ProgressView().progressViewStyle(.linear).tint(Palette.on).frame(height: 36)
+                    .accessibilityLabel(step.note.oneLine)
+            } else {
+                Button {
+                    model.perform(.service)
+                } label: {
+                    Text(step.action).fontWeight(.semibold).foregroundStyle(step.enabled ? .black : Palette.blocked)
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent).buttonBorderShape(.roundedRectangle(radius: Self.radius - Self.space))
+                .controlSize(.extraLarge).tint(step.enabled ? Palette.on : .white.opacity(0.1)).disabled(!step.enabled)
+            }
+            if state.status.canOnlyTurnOff {
+                Button {
+                    model.perform(.off)
+                } label: {
+                    Text(Self.turnOff()).frame(maxWidth: .infinity)
+                }
+                .buttonStyle(Cell(chosen: false)).modifier(Track()).disabled(state.busy)
+            }
         }
     }
 
@@ -217,38 +214,23 @@ struct PanelView: View {
         }
     }
 
-    private var footer: some View {
-        HStack(spacing: 0) {
-            ForEach(state.status.vitals.filter { $0 != state.quoted }, id: \.title) { reading in
-                HStack(spacing: 5) {
-                    reading.symbol.view(17)
-                    Text(reading.short).font(Font(Self.note)).monospacedDigit().fixedSize()
-                }
-                .foregroundStyle(reading.alert ? Palette.alert : Palette.quiet)
-                .help("\(reading.title) \(reading.full)")
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(reading.title), \(reading.full)")
-                .padding(.trailing, Self.apart)
-            }
-            Spacer(minLength: 0)
-            gear
-        }
-        .frame(height: Self.line)
-    }
-
     private var gear: some View {
-        let title = state.updateFound ? tr("설정 · 업데이트 있음", "Settings · Update available") : Self.settings()
-        return Button {
+        Button {
             model.perform(.settings(state.updateFound ? .general : nil))
         } label: {
-            Icon.gear.view(19).foregroundStyle(Palette.quiet)
-                .overlay(alignment: .topTrailing) {
-                    if state.updateFound { Circle().fill(Palette.alert).frame(width: 7, height: 7).offset(x: 1, y: -1) }
+            HStack(spacing: 8) {
+                if state.updateFound {
+                    Text(tr("Update available", "업데이트 있음")).font(.system(size: 12, weight: .medium)).foregroundStyle(
+                        Palette.on
+                    ).fixedSize()
                 }
-                .frame(width: Self.control, height: Self.control).contentShape(.circle)
+                Icon.gear.view(16).foregroundStyle(state.updateFound ? Palette.on : .white)
+                    .frame(width: 28, height: 28).background(Palette.button, in: .circle)
+            }
+            .contentShape(.rect)
         }
         .buttonStyle(Bare())
-        .padding(-7)
-        .help(title).accessibilityLabel(title)
+        .accessibilityLabel(state.updateFound ? tr("Settings, update available", "설정, 업데이트 있음") : Self.settings())
+        .help(Self.settings())
     }
 }

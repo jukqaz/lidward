@@ -19,6 +19,7 @@ final class AppModel {
     private lazy var wifi = WiFiKeeper(preferences)
     private var notices = Notices()
     private var timeUp = TimeUp()
+    private var cues = Cues()
     private var trace = Trace<Around>()
     private var options = Options() {
         didSet {
@@ -72,7 +73,7 @@ final class AppModel {
         updates.start { [weak self] recheck in
             guard let self, self.screen.onConsole, !self.busy, self.saving == 0, NSApp.modalWindow == nil,
                 !NSApp.windows.contains(where: { $0.attachedSheet != nil })
-            else { return tr("진행 중인 작업을 기다리는 중", "Waiting for another action") }
+            else { return tr("Waiting for another action", "진행 중인 작업을 기다리는 중") }
             return self.waitReason(recheck ? DaemonStatus.load() : self.status, \.updateWaitReason)
         }
         NotificationCenter.default.addObserver(
@@ -144,6 +145,7 @@ final class AppModel {
     private func announce() {
         let news = notices.next(status, options)
         if !panelVisible { news.forEach(Notifier.show) }
+        if let cue = cues.next(status), options.sounds, screen.onConsole { Sound.play(cue) }
         guard timeUp.happened(status) else { return }
         let idle = ScreenController.idle()
         let away = screen.onConsole && idle >= 60
@@ -338,6 +340,7 @@ final class AppModel {
         options = next
         AppLog.note("options", String(describing: next))
         if next.alerts != previous.alerts { askForNotices() }
+        if next.sounds, !previous.sounds { Sound.play(.on) }
     }
 
     private func exportLog() {
@@ -393,7 +396,7 @@ final class AppModel {
     private func waitReason(_ current: DaemonStatus, _ reason: KeyPath<DaemonStatus, String?>) -> String? {
         if let reason = current[keyPath: reason] { return reason }
         return screen.canHandOff(lidClosed: current.lidClosed)
-            ? nil : tr("화면 밝기를 조절하는 중", "Adjusting the screen")
+            ? nil : tr("Adjusting the screen", "화면 밝기를 조절하는 중")
     }
 
     private func installService() {
@@ -431,8 +434,8 @@ final class AppModel {
                 if item.status != .requiresApproval { try item.register() }
                 if item.status == .requiresApproval {
                     Dialogs.allowInSettings(
-                        tr("로그인 시 실행 허용 필요", "Allow Lidward to open at login"),
-                        tr("시스템 설정 › 로그인 항목에서 Lidward를 켜세요.", "Turn on Lidward in System Settings › Login Items."),
+                        tr("Allow Lidward to open at login", "로그인 시 실행 허용 필요"),
+                        tr("Turn on Lidward in System Settings › Login Items.", "시스템 설정 › 로그인 항목에서 Lidward를 켜세요."),
                         open: SMAppService.openSystemSettingsLoginItems)
                 }
             }

@@ -34,34 +34,37 @@ struct Notices {
         guard let last else { return [] }
         var list: [Notice] = []
         if alerts.paused, let pause = s.pause, last.pause == nil {
-            list.append(Notice(kind: .paused, title: pause.title, body: pause.note))
+            list.append(
+                Notice(
+                    kind: .paused, title: pause.title,
+                    body: [pause.cause, pause.resume].compactMap { $0.map { $0 + "." } }.joined(separator: " ")))
         }
         if warmer, let celsius = s.celsius {
             list.append(
                 Notice(
-                    kind: .heat, title: tr("닫은 Mac의 배터리 \(celsius)°C", "Battery at \(celsius)°C with the lid closed"),
-                    body: tr("\(s.heatLimit)°C가 되면 중지합니다.", "It pauses at \(s.heatLimit)°C.")))
+                    kind: .heat, title: tr("Battery at \(celsius)°C with the lid closed", "닫은 Mac의 배터리 \(celsius)°C"),
+                    body: tr("It pauses at \(s.heatLimit)°C.", "\(s.heatLimit)°C가 되면 중지합니다.")))
         }
         let known = warned.map { $0.until == s.choice.until && $0.before <= alerts.ending } ?? false
         if let left, soon, !known, last.choice.until == s.choice.until, let next = s.next(options.ending) {
             let title =
                 switch next {
-                case .nothing: tr("\(left)분 뒤 꺼집니다", "Turns off in \(left) min")
-                case .screen: tr("\(left)분 뒤 화면이 꺼집니다", "The screen turns off in \(left) min")
-                case .sleep: tr("\(left)분 뒤 절전됩니다", "Your Mac sleeps in \(left) min")
+                case .nothing: tr("Turns off in \(left) min", "\(left)분 뒤 꺼집니다")
+                case .screen: tr("The screen turns off in \(left) min", "\(left)분 뒤 화면이 꺼집니다")
+                case .sleep: tr("Your Mac sleeps in \(left) min", "\(left)분 뒤 절전됩니다")
                 }
             list.append(
                 Notice(
                     kind: .ending, title: title,
-                    body: tr("더 쓰려면 켜 둘 시간을 다시 고르세요.", "To keep it on, choose a time again.")))
+                    body: tr("To keep it on, choose a time again.", "더 쓰려면 켜 둘 시간을 다시 고르세요.")))
         }
         if limited, !told, let closing = s.closedMinutesLeft {
             list.append(
                 Notice(
-                    kind: .limit, title: tr("\(closing)분 뒤 중지됩니다", "Pauses in \(closing) min"),
+                    kind: .limit, title: tr("Pauses in \(closing) min", "\(closing)분 뒤 중지됩니다"),
                     body: tr(
-                        "덮개를 닫고 배터리로 쓴 지 \(s.choice.closedHours)시간이 됩니다. 전원을 연결하면 계속 켜집니다.",
-                        "That makes \(s.choice.closedHours) hr closed on battery. Connect power to keep it on.")))
+                        "That makes \(s.choice.closedHours) hr closed on battery. Connect power to keep it on.",
+                        "덮개를 닫고 배터리로 쓴 지 \(s.choice.closedHours)시간이 됩니다. 전원을 연결하면 계속 켜집니다.")))
         }
         return list
     }

@@ -1,117 +1,139 @@
-# Lidward 설계
+# Design
 
-## 실행 구조
+What the code can't tell you: the behaviour that has to stay, and the reasons behind it.
 
-- [메뉴 앱](../app/Lidward/Stores/AppModel.swift)이 상태 파일을 감시하고 현재 로그인 세션의 내장 화면 밝기를 관리한다. 앱 없이도 서비스는 고른 대로 동작한다. 앱 내부의 역할은 [앱 구조](#앱-구조)에 있다.
-- [서비스](../src/daemon.rs) `io.github.jukqaz.lidward`는 로그인 전부터 root로 실행된다. 보통 1초마다 전원·덮개·배터리를 읽고 [흔들리는 값을 걸러](../src/sense.rs) [전원 정책](../src/state.rs)을 [macOS](../src/macos.rs)에 적용한다.
-- [감시 작업](../src/guard.rs) `io.github.jukqaz.lidward.guard`는 매분 응답을 확인하고 재시작을 시도한다. 서비스가 끝난 채 배터리로 쓰거나, 서비스가 풀다 만 유지가 있으면 대신 푼다. 서비스와 같은 잠금을 쓰며, 다른 계정이 먼저 잡지 못하게 root만 연다. 재시작한 시각을 저장하지 못하면 재시작하지 않는다. 디스크가 가득 차면 정상인 서비스도 보고하지 못하는데, 매분 다시 시작하면 발열과 시간을 처음부터 세기 때문이다. 멈춘 서비스는 30초 뒤 스스로 끝난다.
-- [CLI](../src/cli.rs) `/usr/local/bin/lidward`는 `/usr/local/libexec/lidward`를 가리킨다. 상태와 기록은 `status`와 `logs`로 확인하고 선택은 `set`으로 바꾼다. `others`는 절전을 막는 다른 앱을 보여 준다. `install`과 `uninstall`은 관리자 승인이 필요하다.
-- [사용자의 선택](../src/conditions.rs)은 `/Library/Application Support/lidward/control/conditions.json`에 둔다. 켜 둘 시간(`until`·`unlimited`), 끈 시각(`off_at`), 전원 연결 시 자동으로 켜기, 전원이 끊긴 뒤 더 켜 둘 시간(`power_wait`), 덮개·화면·발열·배터리 기준만 적는다. 항목과 허용 범위는 코드에 있다. 이 폴더는 관리자 그룹만 쓸 수 있고, 앱과 `lidward set`이 암호 없이 바꾼다. 서비스는 매초 읽기만 하며 링크와 4KiB가 넘는 파일을 거부한다. 파일이 없으면 아무것도 켜지 않는다. 한 번 읽지 못하면 3초까지 마지막 값을 쓴다. 잘못된 파일은 전원 연결 시 자동으로 켜고 열 때 잠그는 것으로 본다. 파일로 과열 중지와 배터리 10% 하한을 끌 수는 없다.
-- 앱은 실행될 때 자기 위치와 폴더의 파일 번호를 `control/app`에 적는다. 파일 번호는 같은 볼륨에서 옮기거나 이름을 바꿔도 그대로여서, 서비스는 그 자리에 앱이 없으면 번호로 지금 위치를 찾는다. 응용 프로그램 폴더에 있던 앱이 10분 동안 휴지통에 있거나 어디에도 없고, 실행 중인 앱도 없고, 덮개가 1분 넘게 열려 있으면 [서비스](../src/sense.rs)는 끄고 자기 파일과 작업을 지운다. 지우기 직전에 한 번 더 확인한다. 응답하지 않는 네트워크 위치가 적혀 있어도 보호가 멈추지 않도록 따로 확인한다. 앱 없이 남은 서비스는 끌 방법이 없고 닫은 화면도 어두워지지 않기 때문이다. 닫혀 있으면 원격으로 쓰는 중일 수 있어 기다린다. 관리자는 이 파일로 서비스를 지우게 할 수 있지만, 이미 암호 없이 끌 수 있으므로 얻는 권한은 없다.
-- 서비스는 네트워크와 전원 모드(저전력·고성능)를 조작하지 않는다. Wi-Fi 다시 연결은 권한이 없는 메뉴 앱이 맡는다.
+## Parts
 
-## 유지와 해제
+- The [app](../app/Lidward/Stores/AppModel.swift) shows the state and handles the brightness of the built-in screen, notifications, sounds and Wi-Fi. Without it the service still does what was chosen.
+- The [service](../src/daemon.rs) `io.github.jukqaz.lidward` runs as root from before login. About once a second it reads power, lid and battery, [filters out flicker](../src/sense.rs) and applies the [power policy](../src/state.rs) through [macOS](../src/macos.rs). It never touches the network or the power mode.
+- The [guard](../src/guard.rs) `io.github.jukqaz.lidward.guard` checks every minute that the service answers, and restarts it. If the service is gone on battery, or left a release half done, the guard releases instead. Both use one lock that only root can open, so no other account can take it first. If the guard can't save the time of a restart, it doesn't restart: on a full disk even a healthy service can't report, and a restart every minute would count heat and time from zero. A stuck service ends itself after 30 seconds.
+- The [CLI](../src/cli.rs) `/usr/local/bin/lidward` points to `/usr/local/libexec/lidward`. Only `install` and `uninstall` need an administrator's password.
 
-사용자의 선택이 항상 우선한다. 서비스는 안전장치로 잠시 멈출 뿐 선택을 바꾸지 않는다. 안전장치는 어떤 선택에서도 보고되므로, 앱은 고른 동작을 실제로 막을 때만 ‘중지’로 표시하고 알린다.
+The [choices](../src/conditions.rs) are in `/Library/Application Support/lidward/control/conditions.json`. Only the admin group can write there, so the app and `lidward set` need no password. The service only reads the file, and refuses links and anything over 4 KiB. Without the file nothing turns on. After a failed read the last choices count for up to 3 seconds. A broken file means: on while plugged in, lock on opening. No file can turn off the heat stop, or lower the battery limit below 10%.
 
-| 조건 | 동작 |
+The app writes its path and file number to `control/app`. The number survives a move or a new name on the same volume, so the service can find the app again. If an app that was in an Applications folder has been in the Trash or nowhere for 10 minutes, none is running, and the lid has been open for over a minute, the [service](../src/sense.rs) looks once more, turns off and removes itself: without the app nothing would turn it off or dim the closed screen. A closed Mac may be in remote use, so it waits. It looks from another thread, because a network volume that doesn't answer must not hold up the protections. An administrator could use this file to remove the service, but gains nothing: they can turn it off without a password anyway.
+
+## On and off
+
+The user's choice always comes first. Protections pause it and never change it. They are reported whatever was chosen, so the app shows a pause only when one really stops what was chosen.
+
+| Case | Behaviour |
 |---|---|
-| 직접 켜기 | 고른 시각까지, 또는 끌 때까지 전원과 관계없이 유지한다. 시간이 끝났을 때 전원이 연결돼 있고 자동으로 켜기를 골랐으면 이어서 켜 둔다. 시계가 뒤로 바뀌어도 24시간을 넘기지 않는다. |
-| 끄기 | 직접 켠 것을 끝낸다. 자동으로 켜기는 전원이 끊겼다가 다시 연결될 때까지 세지 않는다. 서비스가 `power_muted`로 기억하며 재시동해도 이어진다. 직접 켜거나 자동으로 켜기를 다시 고르면 바로 센다. |
-| 자동으로 켜기 | 고른 경우에만 외부 전원이 연결된 동안 유지한다. |
-| 화면 | 유지하는 동안 화면 자동 꺼짐도 막는다. macOS에 맡기도록 골랐으면 잠자기만 막는다. |
-| 외부 전원 | 공급원 조회는 최대 30초간 재사용한다. 충전기 연결 값이 바뀌면 즉시, 서로 어긋나면 다음 주기에도 재조회한다. UPS도 외부 전원으로 본다. |
-| 배터리 | 직접 켰으면 유지한다. 아니면 자체 유지를 해제한다. 해제했고 덮개가 닫혀 있으면 전원·덮개·잠자기 허용과 덮개 정책을 재확인하고 잠자기를 요청한다. 최근 입력과 관계없이 1분 간격으로 총 3회까지 시도한다. 실제 잠자기 후에는 반복하지 않는다. 한 번도 켠 적이 없으면 요청하지 않는다. |
-| 전원이 끊긴 뒤 | 고른 시간(기본 20초, 0~10분)만큼 더 유지한다. 그 안에 다시 연결하면 이어진다. 끊긴 시간은 더해 세고, 1분 이상 연결돼 있으면 다시 0부터 센다. 전원이 자주 끊겼다 이어져도 끝없이 켜 두지 않도록, 다시 연결된 것을 확인하기까지의 시간도 센다. 끄거나 배터리·발열로 중지되면 기다리지 않는다. |
-| 시간이 끝난 뒤 | 화면 끄기와 절전하기는 앱이 맡는다. 1분 넘게 입력이 없고 다른 이유로 켜져 있지 않을 때만 한 번 한다. 끝나기 직전에라도 직접 껐거나 다른 앱이 절전을 막고 있으면 하지 않는다. 덮개가 닫혀 있으면 서비스가 배터리와 같은 방법으로 재운다. 외부 전원과 외장 화면을 함께 쓰는 동안은 macOS도 닫힌 Mac을 켜 두므로 재우지 않는다. |
-| 덮개를 닫을 때 | 켜 두거나, 닫은 동안만 유지를 멈춰 절전되게 한다. 절전하도록 골랐어도 다시 열면 이어서 켠다. |
-| 덮개를 열 때 | 잠그도록 골랐으면, 닫은 채 깨어 있던 Mac이 열릴 때 화면을 꺼 잠근다. 그 사이 서비스가 재시작돼도 한다. 닫힌 동안 덮개를 0.2초마다 확인한다. 2초 안에 잠기지 않으면 한 번 더 시도하고 실패를 기록한다. 실제로 잠든 Mac은 macOS가 잠그므로 건너뛴다. 서비스가 유지하지 않고 외장 화면 때문에 켜져 있던 Mac도 macOS에 맡긴다. |
-| 판독 실패 | 새 유지·잠자기를 보류한다. 이미 시작된 해제와 발열 보호는 계속한다. 다른 주체의 방지는 해제하지 않는다. |
-| 배터리 보호 | 방전 중 잔량이 기준(기본 20%, 10~50%) 미만이거나 읽히지 않으면 자체 유지를 해제한다. 외부 전원에서는 30초간 방전을 확인한다. 보통 충전 중이 아닌 −150mA 이하가 기준이다. 기준 미만에서는 충전 표시와 관계없이 음수 전류를 보며, 전류가 없고 충전 표시도 없으면 잔량 하락을 확인한다. macOS는 공급원을 읽지 못해도 외부 전원이라고 답한다. 그래서 충전기가 없고 충전 중이 아니며 전류가 음수면 배터리로 본다. |
-| 배터리 회복 | 공급원을 확인하고 잔량이 기준보다 5%p 이상 높거나 외부 전원에서 5초간 충전 또는 0mA 이상을 확인해야 한다. 음수 전류는 충전 표시보다 우선한다. |
-| 발열 보호 | 덮개를 닫고 배터리 온도가 고른 온도(기본 50°C, 40~55°C) 이상이거나 macOS 열 압력이 3 이상인 상태가 60초 이어지면 중지한다. 배터리에서는 가방 안일 수 있어 5°C와 한 단계 일찍 중지한다. 덮개가 열려 있거나, 온도가 기준보다 3°C 넘게 낮고 열 압력도 기준 아래인 상태가 5초 이어지면 보호를 푼다. 온도를 읽지 못하면 마지막 값을 5분까지 쓰고, 그 뒤에는 열 압력만 본다. |
-| 닫힘 시간 제한 | 배터리로 덮개를 닫고 유지한 시간이 합계 기준(기본 4시간, 1~12시간 또는 제한 없음)에 이르면 해제한다. 잠든 시간은 세지 않는다. 외장 화면을 써도 같다. 덮개를 열거나 외부 전원을 연결한 상태가 5초 이어지면 0부터 다시 센다. 재시작해도 이어서 센다. |
+| Turned on | Stays on until the chosen time, or until turned off, on any power. If the time ends on external power and "turn on while plugged in" is chosen, it goes on. A clock set back can't make it longer than 24 hours. |
+| Turned off | Ends what was turned on. "Turn on while plugged in" doesn't count until power is connected anew. The service remembers this as `power_muted`, also after a restart of the Mac. Turning on, or choosing the option again, makes it count at once. |
+| Display | Also kept on, unless left to macOS. |
+| External power | The source is read at most every 30 seconds, but at once when the charger value changes, and again in the next round when the two disagree. A UPS counts as external power. |
+| On battery | Stays on if turned on by hand. Otherwise it lets go, and with the lid closed it checks power, the lid, its choice and that sleep is allowed again, then asks for sleep: up to 3 times, a minute apart, whatever the recent input. Never again after a real sleep, and never if it wasn't on before. |
+| Unplugged | Stays on for the chosen wait (20 seconds, 0 to 10 minutes). Power back within it changes nothing. Cuts add up until power has stayed for a minute, and the time until the return is confirmed counts too, so a loose plug can't keep the Mac on forever. Turning off and protections don't wait. |
+| Time is up | The app turns off the screen or sleeps, once, and only after a minute without input and if nothing else keeps the Mac on. Not if the user turned it off just before the end, or another app blocks sleep. With the lid closed the service puts the Mac to sleep, except on external power with an external display, where macOS keeps it on too. |
+| Lid closes | Stays on, or pauses while closed so that the Mac sleeps, and goes on when it opens. |
+| Lid opens | If locking is chosen, the screen of a Mac that stayed awake while closed is turned off to lock it, also when the service restarted meanwhile. The closed lid is checked every 0.2 seconds. If it isn't locked within 2 seconds, it tries once more and logs the failure. macOS locks a Mac that really slept, and one that only an external display kept on. |
+| Unreadable | No new hold or sleep. A release that has begun and the heat protection go on. What others hold is left alone. |
+| Low battery | Lets go when the level drops below the limit (20%, 10 to 50%) or can't be read while draining. On external power it has to drain for 30 seconds: normally −150 mA or less and not charging. Below the limit any negative current counts, and without a current or a charging flag a falling level does. macOS reports external power even when it can't read the source, so no charger, no charging and a negative current mean battery. |
+| Battery is back | At least 5 points above the limit, or 5 seconds of charging or 0 mA and more on external power. A negative current outweighs the charging flag. |
+| Heat | With the lid closed, pauses after 60 seconds at the chosen battery temperature (50 °C, 40 to 55 °C) or at macOS heat level 3. On battery the Mac may be in a bag, so 5 °C and one level sooner. Ends after 5 seconds with the lid open, or more than 3 °C below and under the level. A temperature that can't be read stays valid for 5 minutes, then only the level counts. |
+| Closed on battery | Lets go after 4 hours in all (1 to 12, or no limit), with an external display too. Sleep doesn't count. 5 seconds with the lid open or on external power start it from zero. A restart doesn't. |
 
-보호 진입을 판단할 때 센서 누락은 최대 5초, 반대 신호는 최대 2초까지 누적을 잠시 멈춘다. 긴 중단이나 실제 잠자기는 누적을 지운다. 확정된 보호는 같은 부팅에서 서비스가 재시작돼도 이어진다. 마지막 온도는 저장하지 않으므로, 재시작 직후 온도를 읽지 못하면 다시 읽을 때까지 열 압력만으로 판단한다. 진입을 확인하는 동안에만 5초마다 누적 시간을 기록한다. 재시작 때 10초 이내의 기록만 이어받고 중단 시간과 이전 회복 시간은 제외한다.
+While a protection is being confirmed, a missing reading (up to 5 seconds) or an opposite one (up to 2 seconds) only halts the count. A longer gap or a real sleep clears it. A protection in force outlasts a restart of the service, but not of the Mac. The last temperature isn't saved, so until the next reading only the heat level counts. The count is saved every 5 seconds, and a restarted service takes over only one that is at most 10 seconds old, without the gap.
 
-## 관찰과 복구
+## Records
 
-- `/var/run/lidward/status.json`의 `owned`는 관리 책임, `pending_sleep_disabled`는 아직 확인하지 못한 요청, `sleep_disabled`는 커널 실측값이다. 재시작 후에도 미완료 해제를 재시도한다.
-- `display_requested`와 `display_held`를 비교한다. 깨어날 때와 유지 중 10초마다 화면 유지 요청을 확인한다. 유실되면 다시 요청하고 판독 실패 시 기존 ID를 보존한다.
-- [밝기 관리](../app/Lidward/Services/BrightnessSession.swift)는 1초마다, 또는 상태가 바뀔 때 점검한다. 미사용 때는 고른 최소 밝기까지만 낮추고, 이미 더 어두우면 그대로 둔다. 다시 쓰거나 닫았다 열면 낮추기 전 밝기로 되돌린다. macOS가 닫기 직전의 낮춘 밝기를 먼저 되살려도 새로 고른 값으로 보지 않는다. 닫힌 동안 화면을 이미 돌려준 경우도 같다. 앱이 꺼진 사이에 바뀐 밝기는 새로 고른 값으로 본다. 서비스가 덮개를 읽지 못하면 마지막 값을 쓴다. 닫힌 동안에는 항상 0%로 두고, 그동안 바뀐 밝기는 기억하지 않는다. 충전기를 꽂으면 macOS가 입력 없이도 6%로 올리는데, 원격으로 쓰는 중이면 직접 고른 값과 구별할 수 없다. 열면 닫기 전 밝기로 돌아온다. macOS가 여는 순간 먼저 밝혀 놓았어도 같다. 밝기 쓰기 직후 값이 없으면 한 번 더 읽는다. 두 번 다 실패하면 쓰기 전 값과 시각을 보존한다. 이후 입력이 없고 적용 도중의 값이면 새로 고른 값으로 보지 않고 다시 쓴다.
-- `readings`는 화면에 보여 줄 값이다. 10초마다 읽으며, 판단에는 배터리 온도만 쓴다. 읽지 못한 값은 화면에서 뺀다. 미리 알리는 온도는 앱이 이 값으로 직접 판단한다.
-- 서비스는 `/var/log/lidward/lidward.jsonl`에, [앱](../app/Lidward/Support/AppLog.swift)은 `~/Library/Logs/Lidward/app.jsonl`에 같은 형식으로 기록한다. `lidward logs`는 둘을 시간순으로 합친다. 서비스는 1MiB 단위로 압축해 [40개, 총 16MiB, 180일](../src/logging.rs)까지, 앱은 1MiB 파일 두 개까지 남긴다. 어디로도 보내지 않으며 암호, 네트워크 이름, 사용자 폴더는 적지 않는다.
-- 요청과 결과를 따로 적어 서로 맞춰 볼 수 있게 한다. 요청은 `holding`·`sleep`·`lid_opened`·`choice`, 결과는 `changed`(전원·덮개·잠자기 설정의 실측값이 바뀜)·`system_sleep`·`locked`·`mac`(화면과 Mac이 실제로 꺼지고 켜짐)·`displays`(외장 화면 수)·`network`(연결 방식과 끊김)이다. 서비스는 15분마다 배터리와 온도도 남긴다. 덮개·전원·외장 화면이 바뀌거나 Mac이 깨어나면 앱은 [2분 동안 열 번](../app/Lidward/Models/Trace.swift) `trace`에 실제 밝기, 화면, 충전 전력과 서비스 상태를 남긴다. 새 동작을 넣으면 [판정 스크립트](../scripts/logreport.py)가 확인할 수 있는 결과도 함께 기록한다.
-- [내보낸 파일](../app/Lidward/Services/LogExport.swift)은 최근 7일의 기록과 `pmset -g log`의 Sleep·Wake·DarkWake 줄을 시간순으로 합친 것이다. 다른 줄에는 앱 이름이, 충전기 정보에는 일련번호가 있어 넣지 않는다. 읽지 못한 기록이 있으면 알리고 파일에도 적는다.
-- 상태 탭의 최근 7일 통계는 따로 모으지 않고 [서비스 기록](../app/Lidward/Models/LogEvent.swift)에서 더한다. 20분 넘게 기록이 없던 시간과 잠든 시간은 세지 않는다. 최근 기록의 ‘켜짐’은 요청한 때가 아니라 macOS에서 실제로 켜진 것을 확인한 때다. 기록 파일이 바뀌었거나 1분이 지났을 때만 다시 읽는다.
+- In `/var/run/lidward/status.json`, `owned` is what Lidward is responsible for, `pending_sleep_disabled` is asked for but not confirmed, and `sleep_disabled` is what the kernel says. An unfinished release is tried again after a restart.
+- `display_requested` is compared with `display_held` on waking and every 10 seconds. A lost request is made again. If it can't be read, the old ID is kept.
+- `readings` are for display only, except the battery temperature. The app decides on its own when to warn about it.
+- The service logs to `/var/log/lidward/lidward.jsonl` ([up to 40 compressed files, 16 MiB, 180 days](../src/logging.rs)), the [app](../app/Lidward/Support/AppLog.swift) to `~/Library/Logs/Lidward/app.jsonl` (two files of 1 MiB). `lidward logs` merges them. Nothing is sent anywhere, and passwords, network names and user folders are never logged.
+- Requests (`holding`, `sleep`, `lid_opened`, `choice`) and results (`changed`, `system_sleep`, `locked`, `mac`, `displays`, `network`) are logged apart, so that they can be compared. After a change of lid, power, displays or a wake, the app logs what it really sees [ten times in 2 minutes](../app/Lidward/Models/Trace.swift) as `trace`. A new behaviour needs a result that the [report script](../scripts/logreport.py) can check.
+- The [exported file](../app/Lidward/Services/LogExport.swift) adds only the Sleep, Wake and DarkWake lines of `pmset -g log`: other lines name apps, and charger details have serial numbers. If a part can't be read, the app says so, and so does the file.
+- The [last 7 days](../app/Lidward/Models/LogEvent.swift) are added up from the service's log, without sleep and without gaps over 20 minutes. "Turned on" is when macOS confirmed it, not when it was asked for.
 
-## macOS에서 알아 둘 것
+## What macOS does
 
-- 유휴 잠자기 방지 요청만으로는 덮개를 닫을 때의 잠자기를 막지 못한다. 그래서 켜져 있는 동안 `pmset -a disablesleep 1`을 쓴다. 여러 앱이 함께 쓰는 값이라 누가 바꿨는지 알 수 없으므로, 직접 설정한 값만 해제한다.
-- 닫은 동안 화면을 끄면 잠겨서 원격 접속이 끊길 수 있어 밝기만 0%로 낮춘다. 그동안은 잠기지 않는다. 닫은 Mac에 나중에 외장 화면을 연결하면 바탕 화면이 보인다.
-- 화면을 잠그는 공개 API는 없다. 비공개 `SACLockScreenImmediate`나 키 입력 대신 `pmset displaysleepnow`로 화면을 끈다. macOS가 암호를 ‘즉시’ 요구할 때만 잠기므로 앱이 `sysadminctl -screenLock status`로 확인해 알리고, 서비스는 `ioreg`의 `IOConsoleLocked`로 실제로 잠겼는지 확인한다.
-- [Wi-Fi 다시 연결](../app/Lidward/Services/WiFi.swift)은 공개 API인 CoreWLAN과 Network만 쓴다. 연결 여부는 macOS가 알려 주는 값을 쓰고 확인용 요청을 보내지 않는다. 원격 접속이 언제 가능했는지 알 수 있게, 이 옵션이 꺼져 있어도 연결과 끊김은 기록한다. 네트워크 이름·암호·위치는 읽지 않고 접속은 macOS에 맡긴다. macOS가 ‘연결 없음’으로 확정할 때만 움직인다. 끄기 전에 시각을 저장하고 다시 켜진 것을 확인한 뒤 지우므로, 앱이 중간에 끝나도 다음 실행 때 켠다. 1시간이 지난 기록은 사용자가 직접 껐을 수 있어 따르지 않는다.
-- 밝기는 비공개 `DisplayServices`로 바꾼다. 공개 API는 닫은 Apple Silicon에서 화면을 찾지 못한다. 쓸 수 없는 Mac에서도 절전 방지는 동작한다. 처음부터 2% 이하면 손대지 않는다.
-- 발열 기준은 배터리 온도다. macOS의 열 압력(0~4)은 단계일 뿐 몇 도인지 알려 주지 않고, 칩 온도는 비공개 API로만 읽을 수 있다. 배터리 온도는 0.01°C 단위이며 macOS 27부터는 `AppleSmartBattery`가 아니라 `AppleSmartBatteryPack`의 `BatteryData`에 있다. 역대 최고 온도는 그 안의 `LifetimeData`에 1°C 단위로 있다.
-- 전원을 빼도 닫힌 Mac이 깨어 있을 수 있어 `pmset sleepnow`를 요청한다. 전원이 돌아오거나 잠들었다 깬 뒤 다시 켜질 때는 `caffeinate -u -t 30`으로 사용자 활동을 알린다. 일부만 깨어난 Mac은 네트워크에 다시 연결하지 않기 때문이다.
-- macOS 26부터 창 크기를 내용의 제한에 맡기면 창이 줄지 않거나 앱이 죽는다. 그래서 [패널](../app/Lidward/Views/PanelWindow.swift)은 크기를 직접 정한다. 메뉴 막대 아이콘을 누른 것도 바깥 클릭으로 들어온다. 그때 패널을 닫으면 아이콘이 곧바로 다시 열므로 넘긴다.
-- 덮개를 닫으면 내장 화면이 화면 목록에서 빠질 수 있다. 마지막 ID를 기억하되, CoreGraphics가 아직 내장 화면이라고 답할 때만 밝기를 쓴다.
-- 앱에 든 CLI의 이름은 `lidward-cli`다. `lidward`는 대소문자를 구분하지 않는 볼륨에서 `Lidward`와 겹친다.
-- 서비스는 상태 파일을 새 파일로 바꿔 놓으므로 앱은 그 폴더를 감시한다. 기록의 시각은 `Date.ISO8601FormatStyle`로 읽는다. `ISO8601DateFormatter`는 50배 오래 걸린다. 남은 시간은 화면이 모두 꺼져 있으면 그리지 않고, 켜지면 1초 안에 맞춘다.
+- A request against idle sleep doesn't stop the sleep of a closing lid, so Lidward uses `pmset -a disablesleep 1`. All apps share this value and nobody can tell who set it, so Lidward clears only what it set.
+- Turning the screen off while closed can lock the Mac and cut remote access, so the brightness goes to 0% instead. The Mac isn't locked then: an external display connected later shows the desktop.
+- There is no public call to lock the screen. Instead of the private `SACLockScreenImmediate` or key strokes, `pmset displaysleepnow` turns the screen off. That locks only if macOS requires the password immediately: the app checks this with `sysadminctl -screenLock status`, and the service checks the lock itself with `IOConsoleLocked` from `ioreg`.
+- [Wi-Fi](../app/Lidward/Services/WiFi.swift) uses the public CoreWLAN and Network frameworks, sends no probes, reads no name, password or location, and leaves joining to macOS. It acts only when macOS is sure there is no connection. The time is saved before Wi-Fi goes off and cleared once it is on again, so an app that quits in between turns it on at the next start. After an hour the user may have turned it off, so it is left alone. Drops are logged even with the option off, to tell when the Mac could be reached.
+- Brightness needs the private `DisplayServices`: the public call doesn't find the screen of a closed Apple Silicon Mac. Where it is missing, everything else works. A screen at 2% or less from the start is left alone.
+- macOS gives heat as a level from 0 to 4, not as a temperature, and the chip's temperature is private. So the limit is the battery's temperature, in 0.01 °C. From macOS 27 it is in `BatteryData` of `AppleSmartBatteryPack`, no longer in `AppleSmartBattery`, with the highest ever in `LifetimeData`, in 1 °C.
+- A closed Mac can stay awake after unplugging, hence `pmset sleepnow`. When power returns, or a hold starts again after sleep, `caffeinate -u -t 30` reports user activity: a Mac that woke only partly doesn't reconnect to the network.
+- From macOS 26, a window sized by its content doesn't shrink, or crashes the app. The [panel](../app/Lidward/Views/PanelWindow.swift) sets its own size. A click on the menu bar icon also arrives as a click outside, and is ignored there, or the icon would open the panel again at once.
+- The built-in screen can leave the list of displays when the lid closes. Its last ID is kept, and used only while CoreGraphics still calls it built-in.
+- The CLI in the app is called `lidward-cli`, because `lidward` equals `Lidward` on most volumes.
+- The service replaces the status file, so the app watches the folder. Log times are read with `Date.ISO8601FormatStyle`, as `ISO8601DateFormatter` is 50 times slower.
 
-## 서비스 코드의 이유
+## Brightness
 
-- macOS는 `SleepDisabled`를 쓰고 잠시 뒤에 적용한다. 명령의 성공은 적용의 증거가 아니므로 커널 값을 다시 읽어 확인하고, 그때까지는 다른 앱이 바꾼 것으로 보지 않는다. 시간이 초과된 명령도 뒤늦게 적용될 수 있어, 시작하지 못했거나 거부되고 값도 그대로인 명령만 없던 일로 한다. 다른 앱과 끝없이 번갈아 바꾸지 않도록 쓰는 횟수를 제한한다.
-- 값을 쓰기 전에 `owner.json`에 책임을 먼저 적는다. 그 사이 서비스가 죽어도 다음 서비스나 감시 작업이 풀 수 있다. 저장하지 못하면 새로 켜지 않지만, 해제는 막지 않는다. 상태 파일은 책임이 없다는 증거로만 쓴다.
-- 시스템 설정의 ‘백그라운드 앱 활동’에서 서비스를 끄면 macOS는 서비스를 끝내기만 하고, `SleepDisabled`는 재시동해도 1로 남는다. 그래서 서비스는 끝날 때 자기가 켠 값을 푼다. 곧 다시 시작될 때만 남긴다. 닫힌 Mac이 그 사이 잠들면 원격 접속이 끊기기 때문이다. 설치·제거·감시 작업은 서비스를 멈추는 동안 `restart.lock`을 쥐고, Mac의 종료와 재시동은 `kern.willshutdown`으로 안다. 파일 대신 잠금을 쓰면 설치가 중간에 죽어도 표시가 남지 않는다. 앱은 `SMAppService.statusForLegacyPlist`로 스위치가 꺼진 것을 알아보고 그 화면을 연다. 이때 다시 설치하면 재시동 뒤에 또 꺼진다.
-- 끝날 때의 해제도 책임을 먼저 적고, 실패하면 한 번 더 한다. launchd는 20초 뒤 강제로 끝내므로 두 번까지만 한다. 끝난 시각도 적어, 60초가 지나 다시 시작된 서비스는 앞선 닫힘과 전원 유예를 이어받지 않는다. 이어받으면 스위치를 한참 뒤에 다시 켰을 때 이유 없이 잠근다. 시각이 없으면 죽은 것이므로 이어받는다.
-- 충전기를 뽑은 직후에도 macOS가 잠시 외부 전원이라고 알릴 수 있다. 설치와 `status --json`도 서비스처럼 배터리의 충전 상태로 다시 확인한다.
-- `SleepDisabled`가 1이면 macOS가 `pmset sleepnow`를 거부한다. 그래서 0을 읽은 뒤에만 잠자기를 요청하고, 값을 읽지 못하면 풀린 것으로 보지 않는다.
-- 화면 유지 요청은 powerd에서 사라져도 ID가 남는다. 이 프로세스의 목록에 없다고 확인될 때만 다시 요청하고, 해제에 실패한 ID는 잊지 않는다.
-- 마감과 값의 나이는 잠든 동안에도 가는 시계로, 쌓는 시간은 깨어 있을 때만 가는 시계로 잰다. 벽시계는 사용자가 고른 시각에만 쓴다. 감시 작업은 시계가 뒤로 바뀌어 미래가 된 기록을 믿지 않는다.
-- launchd는 깨어난 직후 서비스의 첫 주기보다 감시 작업을 먼저 실행할 수 있어, 두 주기를 기다린 뒤 판단한다. 멈춘 서비스는 잠금을 계속 쥐고 있으므로 다시 시작해야 한다. 외부 전원에서는 5분에 한 번만, 배터리에서는 기다리지 않고 한다.
-- 작은 파일은 임시 파일에 쓴 뒤 이름을 바꿔 반쯤 쓴 내용이 읽히지 않게 한다. 일반 파일만 연다. 파이프를 열면 쓰는 쪽을 기다리다 멈추고, 링크는 다른 곳으로 이어진다. 해제를 적는 일은 새 공간이 필요 없어 디스크가 가득 차도 된다.
-- 외부 명령에는 모두 시간 제한이 있다. 자식이 출력을 물려받아 계속 쥘 수 있으므로 출력도 같은 때에 닫는다.
-- 지난 기록의 이름은 `lidward-<UTC 시각>-<순번>.jsonl.zst`라 이름순이 시간순이다. 압축은 서비스의 주기를 막지 않게 다른 스레드에서 한다. 압축을 마치고 원본을 지우기 전에 꺼지면 둘 다 남으므로, 읽을 때는 압축본만 센다. 감시 작업은 한 번의 쓰기로 한 줄을 덧붙여 서비스의 줄과 섞이지 않는다.
-- 서비스와 감시 작업은 `eprintln!` 대신 `complain!`을 쓴다. 디스크가 가득 차 stderr에 쓰지 못하면 `eprintln!`이 프로세스를 끝내기 때문이다.
-- `Cargo.toml`의 린트는 기본값에 더해, 숫자가 조용히 잘리거나 부호가 바뀌는 변환과 이유 없는 `unsafe`, 남은 디버그 코드를 막는다.
+[BrightnessSession](../app/Lidward/Services/BrightnessSession.swift) checks every second and on every change.
 
-## 앱 구조
+- Without input it dims to the chosen minimum, and leaves a darker screen alone. Input, or closing and opening the lid, brings back the level from before.
+- While closed it is always 0%, and changes meanwhile are not remembered: macOS raises it to 6% when a charger is connected, which can't be told from a remote user's choice. Opening brings back the level from before closing, even if macOS lit the screen first or restored the dimmed level.
+- A level changed while the app wasn't running is the user's.
+- If the value is missing right after a write, it is read once more. If that fails too, the level and time from before the write are kept, and a value found halfway without any input is written again, not taken for a choice.
+- If the service can't read the lid, the last state counts. If its reports stop on a dark screen while it is being replaced, the app waits up to 10 seconds, otherwise 1.
 
-한 방향으로 흐른다. 읽은 값이 [AppModel](../app/Lidward/Stores/AppModel.swift)에 모여 [MenuSnapshot](../app/Lidward/Models/Snapshot.swift) 하나로 화면에 전달되고, 화면은 `MenuCommand`만 돌려보낸다.
+## Inside the service
 
-| 폴더 | 맡는 일 |
-|---|---|
-| `Models` | 상태와 규칙, 문구. 상태 파일을 읽는 `DaemonStatus.load` 말고는 파일과 화면에 손대지 않아 그대로 시험한다. |
-| `Stores` | 상태 감시, 화면 밝기, Wi-Fi, 업데이트와 이를 잇는 `AppModel`. |
-| `Services` | macOS·CLI·파일과 직접 만나는 코드와 그 규칙. |
-| `Views` | 패널, 설정 창, 확인 창. 마지막에 본 설정 탭만 기억한다. |
-| `Support` | 색, 아이콘, 언어, 저장한 설정, 앱의 기록. |
+- macOS applies `SleepDisabled` a moment after it is written, so success of the command proves nothing: the kernel value is read back, and until then no other app is blamed. A command that timed out may still take effect. Only one that never started, or was refused and left the value as it was, counts as not done. The number of writes is limited, so two apps can't take turns forever.
+- `owner.json` is written before the value, so that the next service or the guard can release it after a crash. If that fails, nothing new is turned on, but a release goes ahead. The status file only ever proves that Lidward is *not* responsible.
+- Switching the service off in System Settings only ends it, and `SleepDisabled` would stay at 1 even after a restart of the Mac. So the service releases what it set when it ends, unless it is about to start again: a closed Mac that slept in between would lose its remote connection. Install, uninstall and the guard hold `restart.lock` meanwhile, a lock and not a file, so that a crash leaves no trace. `kern.willshutdown` tells a shutdown. The app sees the switch with `SMAppService.statusForLegacyPlist` and opens that page. Installing again wouldn't help, as it would be off after the next restart.
+- That release is tried twice at most, since launchd kills after 20 seconds. The time of the end is saved: a service that starts over 60 seconds later doesn't take over the closed lid or the wait after unplugging, or it would lock the Mac for no reason. No time means a crash, and it takes over.
+- Right after unplugging, macOS may still report external power. `install` and `status --json` check the charging state too, like the service.
+- macOS refuses `pmset sleepnow` while `SleepDisabled` is 1, so sleep is asked for only after reading 0. Unreadable isn't 0.
+- A display request keeps its ID even after powerd has lost it. It is made again only if this process's list doesn't have it, and an ID that couldn't be released isn't forgotten.
+- Deadlines and ages are measured with a clock that runs during sleep, counts with one that doesn't. The wall clock is only for the time the user chose. The guard doesn't trust records from the future.
+- After a wake launchd may run the guard before the service's first round, so the guard waits two rounds. A stuck service keeps its lock and has to be restarted: every 5 minutes at most on external power, at once on battery.
+- Small files are written aside and renamed, so nobody reads half of one. Only regular files are opened: a pipe would block, and a link leads elsewhere. Recording a release needs no new space, so it works on a full disk.
+- Every external command has a time limit, for its output too, as a child process can keep that open.
+- Old logs are named `lidward-<UTC time>-<number>.jsonl.zst`, so they sort by time. They are compressed in another thread. If the Mac stops before the original is deleted, only the compressed one is read. The guard appends a line in one write, so it can't mix with the service's.
+- The service and the guard use `complain!`, as `eprintln!` ends the process when the disk is full.
+- The lints in `Cargo.toml` also refuse conversions that silently cut a number or change its sign, `unsafe` without a reason, and leftover debug code.
 
-바뀐 설정만 저장한다. 사용자가 건드리지 않은 항목은 새 버전의 기본값을 따른다. 고른 값은 바로 보여 주되, 5초 안에 서비스 보고로 확인되지 않으면 되돌린다.
+## Interface
 
-## 화면
+Everything read ends up in [AppModel](../app/Lidward/Stores/AppModel.swift), which gives the views one [MenuSnapshot](../app/Lidward/Models/Snapshot.swift). They send back only a `MenuCommand`. `Models` holds the rules and texts and touches neither files nor screens, so it is tested as it is. Only settings that were changed are saved, so the others follow the defaults of a new version. A choice shows at once, and goes back if the service doesn't confirm it within 5 seconds.
 
-- 처음에는 저절로 켜지는 것이 없다. 패널의 조작은 스위치와 켜 둘 시간 여섯 개다. 스위치는 사용자가 원하는 상태를, 큰 글자는 실제 상태나 남은 시간을 보여 준다. 보호 기능으로 중지되어도 스위치는 켜져 있다.
-- 메뉴 막대에는 [아이콘 하나](../app/Lidward/Support/MenuBarIcon.swift)만 둔다. 켜지면 맥북이 채워지고 눈을 뜨며, 꺼지면 선만 남고 눈을 감는다. 눈 자리에는 전원 연결 동안이면 플러그, 중지되면 두 줄, 확인할 일이 있으면 느낌표가 들어간다. 모든 상태의 크기가 같다. 설정에서 켜면 그 옆에 남은 시간을 초까지 센다. 초가 바뀐 직후에 맞춰 갱신하며, 닫힌 창은 매초 다시 그리지 않는다.
-- 시간은 30분, 1·2·5시간, 무제한, 전원 연결 동안이다. 이전 버전에서 고른 다른 시간은 새로 고를 때까지 그 자리에 남는다. 시간을 고르면 바로 켜진다. ‘전원 연결 동안’은 전원 연결 시 자동으로 켜기도 함께 켜며, 배터리로 쓸 때는 새로 고를 수 없다. 스위치는 마지막에 고른 시간으로 켜고, 자동으로 켜기를 골랐고 전원이 연결돼 있으면 ‘전원 연결 동안’으로 켠다.
-- 패널에는 매일 쓰는 것만, 나머지는 설정 창에 둔다. 이전 버전의 서비스가 켜져 있거나 잠시 중지한 상태면, 업데이트하기 전에도 끌 수 있게 끄기 단추만 더 보여 준다. 배터리 잔량과 덮개는 패널에만, 다른 앱의 목록과 기록은 ‘상태’ 탭에만 둔다. 설정으로 가는 길은 톱니 하나다. 늘 다크 모드다.
-- 앱 아이콘, 메뉴 막대, 패널, 설정 탭, 기록은 모두 눈 뜬 맥북을 쓴다. 나머지 기호도 [직접 그린 한 벌](../app/Lidward/Support/Icon.swift)이다. 배터리 기호는 전원이 연결되면 번개, 아니면 잔량만큼 채운다. 그림과 색으로 보여 주는 상태는 글자로도 말한다.
-- 아이콘이 메뉴 막대에 보이지 않아도 앱을 다시 열면 패널이 나온다.
-- 비율은 [패널](../app/Lidward/Views/PanelView.swift) 맨 위의 값에서만 정한다. 큰 글자는 한글과 숫자가 같은 높이로 보이고 스위치보다 높지 않게 한다. 설정 창은 표준 양식을 따르고 조작부의 오른쪽 끝과 줄 높이만 맞춘다.
-- [색](../app/Lidward/Support/Palette.swift)은 두 가지다. 노랑은 켜짐과 다음 할 일, 빨강은 확인이 필요한 상태다. 노랑은 앱의 강조색이기도 하다. 설정 창의 바탕과 묶음은 정해 둔 어두운 남색 두 가지고, 나머지는 흰색의 농도와 시스템 색을 쓴다. 유리 위의 글자는 밝은 배경에서도 4.5:1 이상이 되도록 유리 아래를 어둡게 한다.
-- Liquid Glass는 패널 바탕 한 장에만 쓴다. 설정은 바로 적용한다.
-- 기능은 ‘절전 방지’, 상태는 ‘켜짐·꺼짐·중지됨’, 덮개는 ‘닫다·열다’, 전원은 ‘연결·끊김’으로만 부른다. 기준은 측정할 수 있는 숫자와 단위로 쓰고, ‘뜨거움’이나 ‘중요한 것’처럼 사람마다 다르게 읽는 말은 쓰지 않는다. ‘과열’은 macOS가 경고할 때만 쓴다. 패널은 큰 글자나 시간 단추에 이미 보이는 말을 그 아래에서 되풀이하지 않는다. 중지 이유에 측정값이 나오면 그 값을 이유에서만 색으로 보여 주고 아랫줄에서 뺀다. 나오지 않으면 아랫줄에서 색으로 보여 준다. 여러 곳에서 쓰는 말은 `Words`에 한 번만 적는다. 큰 글자는 지금 상태, 다음 줄은 언제 바뀌는지다. 중지의 이름은 알림·기록·VoiceOver에서, 이유는 패널과 알림에서 같은 말을 쓴다.
-- 기다리는 동안에는 단추 자리에 진행 표시를, 그 옆에 하는 일을 적는다. 끝을 아는 다운로드만 %로 보여 준다. 기록을 읽는 동안에는 같은 크기의 빈 줄을 두어 읽은 뒤에 화면이 움직이지 않는다. 비어 있으면 언제 채워지는지, 읽지 못하면 언제 다시 확인하는지 쓴다. 서비스를 설치하는 동안에는 암호 창을 눌러도 패널이 닫히지 않는다. 암호 창이 닫혀도 초점은 돌아오지 않으므로, 누를 수 있는 단추가 꺼져 보이지 않게 패널은 늘 활성 상태로 그린다. 설정 창을 보면서 앱을 업데이트하면 새 앱이 설정 창을 다시 연다.
-- 설정은 한 항목에 메뉴 하나로 끝낸다. 세부 항목은 켰을 때만 바로 아래에 나온다.
-- 확인 창은 닫은 채 바로 절전되는 선택, 켜진 채 종료에만 쓴다.
+**Panel**
 
-## 업데이트 복구
+- Nothing turns on by itself at first. The panel has what is used every day: the switch, the times and the gear at the top right. Everything else is in the settings.
+- The switch shows what the user wants, the text and the MacBook what the Mac does. During a pause the switch stays on. The MacBook is awake too when another app or an external display keeps the Mac on.
+- The title says what is true now, the line below when it changes. Neither repeats what the chosen time already says. The battery appears only when the Mac runs on it.
+- The switch uses the last time chosen, or "If Plugged In" if that option is on and power is connected. "If Plugged In" also turns the option on, and can't be newly chosen on battery. A time chosen in an older version keeps its place until another is chosen.
+- An older service that is on or paused can be turned off before it is updated.
+- It stays open under the password window, and always looks active, because the focus doesn't come back from there. Opening the app again shows the panel, in case the menu bar has no room for the icon.
 
-[앱](../app/Lidward/Stores/UpdateController.swift)은 계정이나 토큰 없이 공개 릴리스를 HTTPS로 받는다. 설치 여부는 앱에 고정된 검증 키로 ZIP의 서명을 확인해 정한다. 다운로드 전후에 서비스 보고와 실제 전원·덮개·잠자기 상태를 비교한다. 닫힌 상태는 자체 잠자기 방지와 화면 유지를 확인한다. 새 앱이 시작되면 기존 앱은 확인된 밝기 기록을 남기고 종료한다. 일반 종료는 복원한다. 기존 앱은 휴지통에 두지 않고 지운다. 고른 설정을 저장하는 중이면 끝날 때까지 교체하지 않는다. 설치된 앱이 검사를 통과하지 못하면(사용자 아이콘, 색 태그, 실행 중 이동, 받는 동안 다른 버전으로 바뀜) 새 버전을 막지 않고 1시간 뒤 다시 확인한다.
+**Settings**
 
-[설치기](../src/install.rs)는 관리자 승인 후 상태를 다시 확인한다. 서비스 실행 파일은 root로 실행되므로, 그 파일이나 `/usr/local`·`/usr/local/libexec`가 root 소유가 아니거나 그룹·기타 사용자가 쓸 수 있으면 아무것도 쓰지 않고 거부하며 고치는 명령을 알려 준다. `/usr/local` 자체는 시스템 무결성 보호가 켜져 있으면 root도 바꾸지 못하므로, 복구 모드에서 보호를 끄고 고친 뒤 다시 켠다. 닫힌 상태에서는 열 압력 3 미만과 잔량 20% 이상을 확인한다. 이전 서비스가 설정 오류를 보고해도 외부 전원에 연결하고 덮개를 열면 새 앱에서 서비스를 교체할 수 있다. 기존 화면 유지 요청을 이어받아 새 서비스 시작 또는 복구까지 유지한다.
+- Changes apply at once. One item is one menu, and its details appear below only when it is on. What the lid does is chosen from three pictures.
+- A limit sits on a scale next to the value now, and is sent when the drag ends.
+- A dialog appears only for a choice that puts a closed Mac to sleep at once, and for quitting while on.
 
-서비스를 업데이트하면 이전 버전은 모두 없애고 설정만 남긴다. 실행 파일과 작업 파일을 새것으로 바꾸고 이전 서비스를 멈춘 뒤, 자기 폴더에서 설정(`conditions.json`)·앱 위치(`app`)와 이어서 유지하는 데 필요한 기록(`owner.json`, `runstate.json`) 말고는 모두 지우고 새 서비스를 시작한다. 먼저 지우고 설치하지 않는 이유는, 실행 파일이 잠깐이라도 없으면 앱이 닫힌 화면을 다시 밝히기 때문이다. 관리자도 쓸 수 있는 폴더이므로 링크와 하위 폴더는 따라가지 않는다. 동작 기록은 남긴다. 앱은 서비스 교체 중 어두운 화면에서 보고가 끊기면 최대 10초, 평소에는 1초 기다린다.
+**Look**
 
-첫 실행 실패 후 이전 앱으로 교체를 마친 경우에만 같은 버전의 수동 재설치를 허용한다. 파일을 다시 받아 검증한다. 교체 복구까지 실패하면 임시 폴더를 보존하고 관리자 작업과 업데이트를 멈춘다. [복구 절차](../CONTRIBUTING.md#장애-확인과-복구)
+- Always dark. Amber is for on and the next step, red for what needs a look. The rest is white in several strengths, and system colours in the settings. The accent colour is a light grey, so that amber keeps its meaning.
+- Liquid Glass is only the background of the panel, darkened so that text keeps 4.5:1 on any wallpaper.
+- The [menu bar](../app/Lidward/Support/MenuBarIcon.swift) has one icon of one size: open eyes for on, closed for off, a plug while it depends on power, two bars for a pause, "!" for what needs a look. The time left beside it is optional, and isn't drawn while all screens are off.
+- The [MacBook](../app/Lidward/Views/MacView.swift) moves by short HEIC clips in `Resources/Mac`, and stands still with Reduce Motion. It repeats only in the open panel before the installation.
+- [Sounds](../app/Lidward/Models/Cue.swift) for on, off, paused and closing the lid while on are off by default.
+- Whatever a picture or a colour says is also there as text for VoiceOver.
+- While waiting, the button gives way to progress and the text says what is going on. Only a download has a percentage. A log being read shows blank rows of the same size, an empty one says when it fills, and an unreadable one when it is read again.
+
+**Words**
+
+- The feature is Keep Awake (절전 방지). It is on, off or paused (켜짐, 꺼짐, 중지됨). The lid opens and closes (열다, 닫다). Power is plugged in or unplugged (연결, 끊김).
+- Limits are numbers with units, not words like "hot". "Overheating" (과열) is only for macOS's own warning.
+- A pause has the same name in notifications, the log and VoiceOver, and the same cause everywhere.
+
+## Updates and recovery
+
+The [app](../app/Lidward/Stores/UpdateController.swift) downloads public releases over HTTPS, without an account or a token, and installs a ZIP only if its signature matches the key built in.
+
+- Before and after the download it compares the service's report with the real power, lid and sleep state. A closed Mac needs its own hold on sleep and display. It waits while a choice is being saved.
+- The old app leaves the confirmed brightness to the new one and is deleted, not put in the Trash. Quitting normally restores the brightness.
+- If the installed app fails the check (a custom icon, a colour tag, moved while running, replaced meanwhile), the version isn't blocked and is tried again in an hour.
+- If the new app doesn't start, the old one comes back, and only then may the same version be installed again by hand, from a new download. If that fails too, the temporary folder is kept, and updates and administrator tasks stop. See [recovery](../CONTRIBUTING.md#when-something-goes-wrong).
+
+The [installer](../src/install.rs) checks everything again after the password.
+
+- The service runs as root. If its file, `/usr/local` or `/usr/local/libexec` isn't owned by root, or others can write to it, the installer writes nothing and shows the command that repairs it. With System Integrity Protection on, even root can't change `/usr/local` itself: turn it off in Recovery, repair, and turn it on again.
+- With the lid closed it needs a heat level below 3 and 20% battery. With the lid open on external power, a service that can't read its settings can be replaced too.
+- The display request is taken over until the new service runs or the old one is back.
+- An update leaves only the settings (`conditions.json`), the app's place (`app`), what is needed to go on (`owner.json`, `runstate.json`) and the logs. It swaps the files first and cleans up after, because the app would light the closed screen if the service's file were missing for a moment. Administrators can write to this folder, so links and subfolders aren't followed.

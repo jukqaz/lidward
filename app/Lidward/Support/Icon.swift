@@ -28,24 +28,23 @@ struct Drawing {
 }
 
 enum Icon: Hashable {
-    case open, closed, temperature
+    case open, closed
     case battery(Int)
     case powered
-    case unlimited, power
-    case gear, pause, gauge, apps, tool, log
+    case gear, pause, gauge, tool, log
     case paused, trouble, slept, woke, update, display
 
     private static var cache: [Icon: NSImage] = [:]
 
     var image: NSImage {
         if let image = Self.cache[self] { return image }
-        let image = self == .temperature ? drawing.image(x: 5, width: 10) : drawing.image()
+        let image = drawing.image()
         Self.cache[self] = image
         return image
     }
 
     func view(_ height: CGFloat) -> some View {
-        Image(nsImage: image).resizable().frame(width: height * image.size.width / image.size.height, height: height)
+        Image(nsImage: image).resizable().frame(width: height, height: height)
     }
 
     var drawing: Drawing {
@@ -61,11 +60,6 @@ enum Icon: Hashable {
                 fill: deck
                     + "M1 11.4a1.9 1.9 0 0 1 1.9-1.9h14.2a1.9 1.9 0 0 1 1.9 1.9.35.35 0 0 1-.35.35H1.35A.35.35 0 0 1 1 11.4z",
                 line: "M3.25 7.25V4.5A1.75 1.75 0 0 1 5 2.75h10a1.75 1.75 0 0 1 1.75 1.75v2.75", opacity: 0.4)
-        case .temperature:
-            Drawing(
-                fill:
-                    "M7 4.25a3 3 0 0 1 6 0v6.13a4.4 4.4 0 1 1-6 0zM8.5 4.25v4.5a1.5 1.5 0 0 0 3 0v-4.5a1.5 1.5 0 0 0-3 0z"
-            )
         case .battery(let level):
             Drawing(
                 fill: box(3.75, 7.25, max(2.2, 10.5 * Double(min(level, 100)) / 100), 5.5, 1.1),
@@ -76,14 +70,6 @@ enum Icon: Hashable {
                     + "a.45.45 0 0 0 .8.34l3.61-4.7a.5.5 0 0 0-.39-.8H9.73a.2.2 0 0 1-.19-.23z",
                 line: "M6.81 5.25H4.5A2.75 2.75 0 0 0 1.75 8v4a2.75 2.75 0 0 0 2.75 2.75h1.37"
                     + "M12.13 5.25h1.37A2.75 2.75 0 0 1 16.25 8v4a2.75 2.75 0 0 1-2.75 2.75h-2.31M18.75 8.9v2.2")
-        case .unlimited:
-            Drawing(
-                line: "M10 10C8.1 7.5 6.8 6.2 5.1 6.2a3.8 3.8 0 0 0 0 7.6C6.8 13.8 8.1 12.5 10 10s3.2-3.8 4.9-3.8"
-                    + "a3.8 3.8 0 0 1 0 7.6C13.2 13.8 11.9 12.5 10 10z", weight: 1.9)
-        case .power:
-            Drawing(
-                line: "M17.5 7h-3.83M17.5 13h-3.83M13.67 3.4v13.2M13.67 4.9h-2.3a5.1 5.1 0 0 0 0 10.2h2.3M6.27 10H2.5",
-                weight: 1.9)
         case .gear:
             Drawing(
                 line:
@@ -99,11 +85,6 @@ enum Icon: Hashable {
             Drawing(
                 fill: "M9 9.45l3.73-2.41a.65.65 0 0 1 .93.84l-2.01 3.96A1.85 1.85 0 1 1 9 9.45z",
                 line: "M5.34 16.55a7.25 7.25 0 1 1 9.32 0")
-        case .apps:
-            Drawing(
-                fill: box(11.5, 2.5, 6, 6, 2),
-                line: box(2.75, 2.75, 5.5, 5.5, 1.75) + box(2.75, 11.75, 5.5, 5.5, 1.75)
-                    + box(11.75, 11.75, 5.5, 5.5, 1.75))
         case .tool: Drawing(line: box(1.75, 3.75, 16.5, 12.5, 2.75) + "M5.5 7.5 8 10l-2.5 2.5M10.5 12.5H14")
         case .log: Drawing(line: box(3.75, 1.75, 12.5, 16.5, 2.75) + "M7.25 6.5h5.5M7.25 10h5.5M7.25 13.5h3")
         case .paused: Drawing(fill: box(2, 2, 16, 16, 8) + box(7, 6.5, 2, 7, 1) + box(11, 6.5, 2, 7, 1))

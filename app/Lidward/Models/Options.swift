@@ -5,9 +5,9 @@ enum UpdateMode: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .never: tr("확인 안 함", "Don’t Check")
-        case .notify: tr("알리기만", "Tell Me")
-        case .install: tr("자동 설치", "Install Automatically")
+        case .never: tr("Don’t Check", "확인 안 함")
+        case .notify: tr("Tell Me", "알리기만")
+        case .install: tr("Install Automatically", "자동 설치")
         }
     }
 }
@@ -28,9 +28,9 @@ enum Ending: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .nothing: tr("절전 방지만 끄기", "Only Turn Off Keep Awake")
-        case .screen: tr("화면 끄기", "Turn Off the Screen")
-        case .sleep: tr("절전하기", "Sleep")
+        case .nothing: tr("Only Turn Off Keep Awake", "절전 방지만 끄기")
+        case .screen: tr("Turn Off the Screen", "화면 끄기")
+        case .sleep: tr("Sleep", "절전하기")
         }
     }
 }
@@ -38,6 +38,7 @@ enum Ending: String, CaseIterable {
 struct Options: Equatable {
     var updates = UpdateMode.notify
     var countdown = false
+    var sounds = false
     var alerts = Alerts()
     var ending = Ending.nothing
 

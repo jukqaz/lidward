@@ -1,13 +1,4 @@
 #!/usr/bin/env python3
-"""Tells from the logs whether Lidward did what it was asked to.
-
-Compares every request in `lidward logs` with what followed from it, and lists
-each warning and error; --since leaves out the older ones. The numbers are those
-of docs/FIELD-TESTS.ko.md. It only reads: nothing changes and nothing is sent.
-
-    python3 scripts/logreport.py [--since 7d] [path/to/lidward | saved.log]
-"""
-
 import json
 import math
 import re
@@ -32,7 +23,7 @@ def text(e):
 
 def parse_duration(length):
     if not re.fullmatch(r"(\d+[smhd])+|\d+", length):
-        sys.exit(f"--since {length}: 30m, 12h, 7d처럼 적어 주세요.")
+        sys.exit(f"--since {length}: write it like 30m, 12h or 7d.")
     return sum(int(n) * dict(s=1, m=60, h=3600, d=86400)[unit or "m"] for n, unit in re.findall(r"(\d+)(\D?)", length))
 
 
@@ -100,11 +91,11 @@ class Log:
         for e in self.events[i:]:
             late = e["t"] - since
             if late > seconds:
-                return since, False, f"{note} {seconds}초 안에 확인되지 않음".strip()
+                return since, False, f"{note} not seen within {seconds} s".strip()
             if e["event"] == "stop":
                 return None
             if happened(e):
-                return since, True, f"{note} {max(late, 0):.0f}초 뒤".strip()
+                return since, True, f"{note} after {max(late, 0):.0f} s".strip()
             if e["event"] in ("start", "system_sleep") or unless(e):
                 return None
         return None
@@ -133,13 +124,13 @@ def lasted(log, state):
             seconds += max(0, min(b["t"], fell, a["t"] + GAP) - max(a["t"], log.since))
     minutes = seconds / 60
     if minutes:
-        yield log.events[-1]["t"], True, f"모두 {minutes / 60:.1f}시간" if minutes >= 60 else f"모두 {minutes:.0f}분"
+        yield log.events[-1]["t"], True, f"{minutes / 60:.1f} h in all" if minutes >= 60 else f"{minutes:.0f} min in all"
 
 
 def stayed_awake(log):
     for i, e, was in log.all("system_sleep"):
         if closed_on(was):
-            yield e["t"], False, f"{at(e['t'] - e['slept_s'])}부터 켜 둔 채 {e['slept_s']}초 잠듦. 직접 재웠다면 정상"
+            yield e["t"], False, f"slept {e['slept_s']} s from {at(e['t'] - e['slept_s'])} while on. Fine if you did it"
     yield from lasted(log, closed_on)
 
 
@@ -149,7 +140,7 @@ def display_stayed_on(log):
 
     for i, e, was in log.all("mac", "the displays turned off"):
         if kept(was):
-            yield e["t"], False, "닫은 채 켜 둔 동안 화면이 꺼짐. 원격 연결이 막혔을 수 있음"
+            yield e["t"], False, "the display turned off while closed and on. Remote access may have failed"
     yield from lasted(log, kept)
 
 
@@ -160,9 +151,9 @@ def slept(log):
         for later in log.events[i:]:
             fell = later["t"] - later.get("slept_s", 0) - e["t"]
             if later["event"] in ("system_sleep", "Sleep") and fell <= 150:
-                yield e["t"], True, f"{max(fell, 0):.0f}초 뒤 잠듦"
+                yield e["t"], True, f"asleep after {max(fell, 0):.0f} s"
             elif later["t"] - e["t"] > 150 and "by" not in later:
-                yield e["t"], False, "요청했지만 150초 안에 잠들지 않음"
+                yield e["t"], False, "asked, but not asleep within 150 s"
             elif later["now"].get("lid") == "closed" and later["now"].get("phase") not in HOLDS:
                 continue
             break
@@ -182,14 +173,14 @@ def power_cut(log):
         told = re.search("for (.+) more", text(e))
         wait = parse_duration(told[1].replace(" ", "")) if told else int(now.get("chosen", {}).get("power_wait", 20))
         yield log.expect(i, wait + 15, lambda e: e["now"]["power"] == "AC" or e["now"]["phase"] not in HOLDS,
-                         lambda e: e["event"] == "conditions", f"유예 {wait}초 ·")
+                         lambda e: e["event"] == "conditions", f"{wait} s wait:")
 
 
 def paused(name, value):
     def check(log):
         for i, e, was in log.all(name):
             if e["level"] == "WARN" and was.get("owned") == "yes":
-                note = f"{e.get(value)}{'%' if value == 'pct' else '°C' if value == 'celsius' else ''} ·"
+                note = f"{e.get(value)}{'%' if value == 'pct' else '°C' if value == 'celsius' else ''}:"
                 yield log.expect(i, 15, lambda e: e["now"].get("owned") == "no", note=note)
     return check
 
@@ -204,10 +195,10 @@ def dimmed(log):
     for i, e, was in log.all("changed"):
         if was.get("lid") == "open" and e["now"]["lid"] == "closed" and was.get("app"):
             done = log.expect(i, 10, lambda e: e["now"].get("dimmed") == "0.0",
-                              lambda e: e["now"]["lid"] != "closed" or e["now"]["phase"] not in HOLDS, "어둡게")
+                              lambda e: e["now"]["lid"] != "closed" or e["now"]["phase"] not in HOLDS, "dimmed")
             yield done if done and (done[1] or was.get("dimmed")) else None
         if was.get("lid") == "closed" and e["now"]["lid"] == "open" and was.get("app") and was.get("dimmed"):
-            yield log.expect(i, 10, lambda e: not e["now"].get("dimmed"), lambda e: e["now"]["lid"] != "open", "복원")
+            yield log.expect(i, 10, lambda e: not e["now"].get("dimmed"), lambda e: e["now"]["lid"] != "open", "restored")
     for i, e, _ in log.all("brightness"):
         if "unconfirmed" in text(e):
             yield log.expect(i, 60, lambda e: "recovered" in text(e), note=text(e))
@@ -217,11 +208,11 @@ def dimmed(log):
         if not 3 <= after <= 10 or not isinstance(level, int) or seen.get("phase") not in HOLDS:
             continue
         if lid == "closed":
-            yield e["t"], level <= (0 if was.get("dimmed") else LIT), f"닫고 {after}초 뒤 실제 밝기 {level}%"
+            yield e["t"], level <= (0 if was.get("dimmed") else LIT), f"{level}% {after} s after closing"
         elif lid == "open" and e["t"] - was.get("returned", 0) <= 12:
             meant = was.get("meant", level) if after == 3 else level
             same = level > 0 and abs(level - meant) <= SAME
-            yield e["t"], same, f"열고 {after}초 뒤 실제 밝기 {level}%" + ("" if same else f", 닫기 전 {meant}%. 직접 바꿨다면 정상")
+            yield e["t"], same, f"{level}% {after} s after opening" + ("" if same else f", {meant}% before. Fine if you changed it")
 
 
 def idle_dimmed(log):
@@ -233,7 +224,7 @@ def idle_dimmed(log):
 def time_up(log):
     for i, e, was in log.all("time_up", "the chosen time"):
         if e.get("then") == "nothing" or not e.get("away") or (e["then"] == "screen" and was.get("screen") == "off"):
-            yield e["t"], True, f"{e.get('then')}, 입력 없이 {e.get('idle_s')}초"
+            yield e["t"], True, f"{e.get('then')}, {e.get('idle_s')} s without input"
         else:
             ends = "to sleep" if e["then"] == "sleep" else "off"
             yield log.expect(i, 30, lambda e: e["event"] == "mac" and ends in text(e), note=e["then"])
@@ -272,36 +263,36 @@ def running(log):
                 yield e["t"], False, text(e)
     for i, e, was in log.all("app_start"):
         if was.get("app") and not was.get("booted"):
-            yield e["t"], False, "앱이 종료 기록 없이 다시 시작됨"
+            yield e["t"], False, "the app started again without having quit"
     service = [e for e in log.events if "by" not in e]
     for a, b in zip(service, service[1:]):
         if b["t"] - a["t"] > GAP and a["event"] != "stop" and b["event"] not in ("system_sleep", "start"):
-            yield b["t"], False, f"서비스 기록이 {(b['t'] - a['t']) / 60:.0f}분 동안 없음"
+            yield b["t"], False, f"no entries from the service for {(b['t'] - a['t']) / 60:.0f} min"
     for name in ("start", "app_start"):
         for i, e, _ in log.all(name):
-            yield e["t"], True, f"{'앱' if name == 'app_start' else '서비스'} {e.get('version')}"
+            yield e["t"], True, f"{'app' if name == 'app_start' else 'service'} {e.get('version')}"
 
 
 CHECKS = [
-    ("A1", "켜면 절전이 막힘", turned_on),
-    ("A3 A8", "끄면 절전이 풀림", turned_off),
-    ("A1", "닫은 채 깨어 있음", stayed_awake),
-    ("A1", "닫은 동안 화면 유지", display_stayed_on),
-    ("A2", "덮개에 맞춘 밝기", dimmed),
-    ("A3", "전원이 끊긴 뒤 유예", power_cut),
-    ("A3 A9 A14", "닫힌 채 끝나면 절전", slept),
-    ("A6", "입력이 없을 때 어둡게", idle_dimmed),
-    ("A8", "고른 시간에 끝남", time_ended),
-    ("A8", "끝난 뒤 동작", time_up),
-    ("A10", "배터리 잔량에서 중지", paused("battery_low", "pct")),
-    ("A11 A12", "열 때 잠금", locked),
-    ("A13", "Wi-Fi 다시 연결", wifi),
-    ("A15", "배터리 온도에서 중지", paused("thermal", "celsius")),
-    ("-", "닫은 시간 한도에서 중지", paused("closed_limit", "pct")),
-    ("A10", "알림", notices),
-    ("B12", "앱 업데이트", updated),
-    ("-", "앱을 버리면 서비스도 제거", removed),
-    ("B12", "서비스와 앱 실행", running),
+    ("A1", "Turning on blocks sleep", turned_on),
+    ("A3 A8", "Turning off allows sleep", turned_off),
+    ("A1", "Stays awake while closed", stayed_awake),
+    ("A1", "Display stays on while closed", display_stayed_on),
+    ("A2", "Brightness follows the lid", dimmed),
+    ("A3", "Waits after unplugging", power_cut),
+    ("A3 A9 A14", "Sleeps when it ends while closed", slept),
+    ("A6", "Dims without input", idle_dimmed),
+    ("A8", "Ends at the chosen time", time_ended),
+    ("A8", "Acts when the time is up", time_up),
+    ("A10", "Pauses at the battery level", paused("battery_low", "pct")),
+    ("A11 A12", "Locks on opening", locked),
+    ("A13", "Restarts Wi-Fi", wifi),
+    ("A15", "Pauses at the battery temperature", paused("thermal", "celsius")),
+    ("-", "Pauses at the closed time limit", paused("closed_limit", "pct")),
+    ("A10", "Notifications", notices),
+    ("B12", "App updates", updated),
+    ("-", "Service goes with the app", removed),
+    ("B12", "Service and app keep running", running),
 ]
 
 
@@ -333,26 +324,26 @@ def main():
     events = [e for e in log.events if e["t"] >= since]
     partly = partly or any(e["event"] == "export" and e.get("level") == "WARN" for e in events)
     if all("by" in e for e in events):
-        sys.exit(f"{at(since) + '부터 ' if since else ''}{'.'.join(map(str, FIRST))} 이후 서비스의 기록이 없습니다. (전체 {len(lines)}줄)")
-    print(f"판정 기간 {at(max(since, log.events[0]['t']))} ~ {at(events[-1]['t'])} · {len(events)}줄\n")
+        sys.exit(f"No entries from a service since {'.'.join(map(str, FIRST))}{' after ' + at(since) if since else ''} ({len(lines)} lines read).")
+    print(f"{at(max(since, log.events[0]['t']))} to {at(events[-1]['t'])}, {len(events)} lines\n")
     failed = 0
     for number, title, found in judge(log):
         bad = [v for v in found if not v[1]]
         failed += len(bad)
-        word = "문제  " if bad else "정상  " if found else "미확인"
-        count = f"{len(found)}번 중 {len(bad)}번 문제" if bad else f"{len(found)}번 · 최근 {at(found[-1][0])} {found[-1][2]}" if found else ""
-        print(f"{word}  {title} ({number})  {count}")
+        word = "PROBLEM" if bad else "OK" if found else "NOT SEEN"
+        count = f"{len(bad)} of {len(found)}" if bad else f"{len(found)}, last {at(found[-1][0])} {found[-1][2]}" if found else ""
+        print(f"{word:<9} {title} ({number})  {count}".rstrip())
         for t, _, note in bad[-5:]:
             print(f"          {at(t)}  {note}")
     trouble = [e for e in events if e.get("level") in ("WARN", "ERROR")]
     kinds = defaultdict(list)
     for e in trouble:
         kinds[e["level"], e["event"], re.sub(r"\d+", "N", e.get("error") or text(e))].append(e["t"])
-    print(f"\n경고와 오류 {len(trouble)}줄")
+    print(f"\n{len(trouble)} warnings and errors")
     for (level, event, what), times in sorted(kinds.items(), key=lambda kind: -len(kind[1])):
-        print(f"  {len(times):>3}번  {level:<5} {event}: {what[:140]}  (최근 {at(max(times))})")
+        print(f"  {len(times):>4}x {level:<5} {event}: {what[:140]}  (last {at(max(times))})")
     if partly or log.unread:
-        print(f"\n읽지 못한 기록이 있음 ({log.unread}줄). 위 판정에서 빠졌습니다.")
+        print(f"\nPart of the log could not be read ({log.unread} lines) and is not judged above.")
     sys.exit(1 if failed or partly or log.unread else 0)
 
 

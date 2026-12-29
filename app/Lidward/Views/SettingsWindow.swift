@@ -34,8 +34,6 @@ final class SettingsWindow: NSWindow, NSWindowDelegate {
     static func dress(_ window: NSWindow) {
         window.toolbarStyle = .preference
         window.appearance = .lidward
-        window.backgroundColor = NSColor(Palette.window)
-        window.titlebarAppearsTransparent = true
     }
 
     func present(_ pane: SettingsPane?) {
