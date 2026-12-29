@@ -1,12 +1,13 @@
 import Foundation
 
 enum SafetyStop {
-    case heat, battery, time
+    case heat, battery, unreadBattery, time
 
     var title: String {
         switch self {
         case .heat: tr("Paused: Heat", "발열로 중지됨")
         case .battery: tr("Paused: Low Battery", "배터리 부족으로 중지됨")
+        case .unreadBattery: tr("Paused: Battery Unreadable", "배터리를 못 읽어 중지됨")
         case .time: tr("Paused: Time Limit", "시간 제한으로 중지됨")
         }
     }
@@ -103,7 +104,7 @@ extension DaemonStatus {
                 ? tr("Resumes when charging starts", "충전이 시작되면 다시 켜짐")
                 : tr("Resumes when plugged in", "전원을 연결하면 다시 켜짐")
             guard battery != nil else {
-                return (tr("Paused: Battery Unreadable", "배터리를 못 읽어 중지됨"), nil, resume)
+                return (SafetyStop.unreadBattery.title, nil, resume)
             }
             return (
                 SafetyStop.battery.title, tr("Battery below \(choice.floor)%", "배터리 \(choice.floor)% 미만"), resume

@@ -182,6 +182,13 @@ let pauses = LogEvent.read(
 check(
     "a pause explains why it turned off, and only then",
     pauses.events.map(\.title) == ["Turned off", "Turned on", "Paused: Low Battery", "Turned on"])
+let unreadPause = [
+    line("holding", 1), line("battery_low", 2).replacing("{", with: #"{"pct":-1,"#), line("released", 3),
+]
+check(
+    "a pause without a battery level is called that in the log too",
+    LogEvent.read(unreadPause.joined(separator: "\n")).events.map(\.title)
+        == ["Paused: Battery Unreadable", "Turned on"])
 let folded = LogEvent.read([line("sleep", 7), line("sleep", 6), line("system_sleep", 8)].joined(separator: "\n"))
 check("a request to sleep isn’t sleep yet", folded.events.map(\.title) == ["Woke up", "Asked to sleep"])
 let tie = LogEvent.read([line("released", 2), line("holding", 2)].joined(separator: "\n"))
@@ -770,7 +777,11 @@ let unread = status { $0.sleepDisabled = nil }
 check("a pause sounds before the Mac can sleep, and once", heard(ready, pausing, hot) == [.paused])
 check("off sounds while another app keeps it on", heard(ready, foreign) == [.off])
 check("no sound for a reading that failed", heard(ready, unread, ready).isEmpty)
-check("on sounds once macOS stops refusing", heard(dark, refused, ready) == [.on] && heard(refused, ready) == [.on])
+check(
+    "on sounds once macOS stops refusing, not when the service sets it again",
+    heard(dark, refused, ready) == [.on] && heard(ready, pending, ready).isEmpty)
+let blind = status { ($0.phase, $0.sleepDisabled) = ("thermal", nil) }
+check("a pause sounds even if the setting can't be read", heard(ready, blind, hot) == [.paused])
 check(
     "nothing at the first report, for no change, or for a lid closed while off",
     heard(ready, ready, status { $0.fresh = false }, ready).isEmpty && heard(dark, shut).isEmpty)

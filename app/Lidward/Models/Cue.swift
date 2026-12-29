@@ -4,7 +4,7 @@ struct Cues {
     private var last: DaemonStatus?
 
     mutating func next(_ s: DaemonStatus) -> Cue? {
-        guard s.running, s.sleepDisabled != nil else { return nil }
+        guard s.holding || (s.running && !s.wantsHold) else { return nil }
         defer { last = s }
         guard let last else { return nil }
         if s.holding != last.holding { return s.holding ? .on : s.pause == nil ? .off : .paused }
