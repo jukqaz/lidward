@@ -74,7 +74,7 @@ extension UpdateController {
         }
         retryInstallAfter = .now.advanced(by: .seconds(60))
         for _ in 0..<60 { tick() }
-        precondition(!busy && message == "Trying again shortly" && rechecks == 0)
+        precondition(!busy && message == "Update 0.5.0 available. Trying again shortly" && rechecks == 0)
         waitReason = { _ in "Connect power" }
         tick()
         precondition(!busy && message == "Update 0.5.0 available. Connect power")
@@ -116,7 +116,7 @@ extension UpdateController {
         failed(AppUpdate.Failure.restore)
         let warning = note
         precondition(!ready && recoveryRequired && !canRunAdminTools)
-        precondition(warning?.contains("Reinstall") == true)
+        precondition(warning == AppUpdate.Failure.restore.message)
         tick()
         action()
         mode = .notify

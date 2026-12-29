@@ -20,7 +20,8 @@ extension MenuSnapshot {
     var pose: MacPose {
         let lid = status.lidClosed == true ? MacPose.Lid.closed : .open
         if status.pause != nil { return MacPose(face: .paused, lid: lid) }
-        let staysAnyway = status.running && !status.wanted && (status.externalHold || status.clamshellSleeps == false)
+        let staysAnyway =
+            status.externalHold || (status.running && !status.wanted && status.clamshellSleeps == false)
         return MacPose(face: status.holding || staysAnyway ? .awake : .asleep, lid: lid)
     }
 }
@@ -98,7 +99,7 @@ struct PanelView: View {
         }
         .fixedSize()
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(state.spoken).accessibilityValue(state.spokenCountdown)
+        .accessibilityLabel(state.spokenInPanel).accessibilityValue(state.spokenCountdown)
     }
 
     private var toggle: some View {

@@ -135,7 +135,9 @@ struct SettingsView: View {
                 note: tr("The time you chose, or closed on battery", "켜 둘 시간, 덮개를 닫고 배터리로 쓰는 시간")
             ) { $0 == 0 ? Self.never() : tr("\($0) min", "\($0)분") }
             menu(
-                tr("Battery temperature while closed", "닫은 Mac의 배터리 온도"), option(\.alerts.heat), [0] + Alerts.heats
+                tr("Battery temperature while closed", "닫은 Mac의 배터리 온도"), option(\.alerts.heat), [0] + Alerts.heats,
+                note: state.options.alerts.heat > 0
+                    ? tr("\(Choice.sooner)°C lower on battery", "배터리로 쓸 때는 \(Choice.sooner)°C 낮음") : nil
             ) { $0 == 0 ? Self.never() : Self.degrees(state.status.choice.heat - $0, over: true) }
             if !state.noticesAllowed, state.options.alerts.isOn {
                 refused(tr("macOS blocks notifications from Lidward", "macOS가 Lidward 알림을 막고 있습니다"), .notices)
@@ -277,7 +279,7 @@ struct SettingsView: View {
             StopScale(
                 title: tr("Battery level", "배터리 잔량"), stop: { tr("Pauses below \($0)%", "\($0)% 미만이면 중지") },
                 saved: chosen(\.floor), range: Choice.floors, step: 5, shown: 0...100, above: false,
-                now: state.status.battery, peak: nil, unit: "%")
+                now: reading.battery, peak: nil, unit: "%")
             menu(
                 tr("Closed on battery", "덮개를 닫고 배터리로 쓰면"), chosen(\.closedHours), Choice.hours,
                 note: tr("Even with an external display", "외장 화면을 써도 적용")
@@ -291,9 +293,9 @@ struct SettingsView: View {
                 title: tr("Battery temperature", "배터리 온도"),
                 stop: { tr("Pauses at \($0)°C", "\($0)°C 이상이면 중지") }, saved: chosen(\.heat), range: Choice.heats,
                 step: 1,
-                shown: 20...60, above: true, now: state.status.celsius, peak: state.status.celsiusMax, unit: "°C")
+                shown: 20...60, above: true, now: reading.celsius, peak: reading.celsiusMax, unit: "°C")
             LabeledContent {
-                Text(heatLevel.map { tr("Level \($0)", "\($0)단계") } ?? Self.unknown()).monospacedDigit()
+                Text(reading.thermalPressure.map { tr("Level \($0)", "\($0)단계") } ?? Self.unknown()).monospacedDigit()
             } label: {
                 Text(tr("macOS heat level", "macOS 발열 단계"))
                 Text(tr("Pauses at 3 of 4", "4단계 중 3단계부터 중지"))
@@ -312,7 +314,7 @@ struct SettingsView: View {
         .disabled(!state.canChoose)
     }
 
-    private var heatLevel: Int? { state.status.running ? state.status.thermalPressure : nil }
+    private var reading: DaemonStatus { state.status.running ? state.status : DaemonStatus() }
 
     @ViewBuilder private var status: some View {
         Section {
@@ -620,6 +622,10 @@ private struct StopScale: View {
     let unit: String
     @State private var draft: Int?
     private var value: Int { draft ?? saved }
+    private var nowText: String {
+        now.map { tr("Now \($0)\(unit)", "지금 \($0)\(unit)") } ?? tr("Now unknown", "지금 값 모름")
+    }
+    private var peakText: String? { peak.map { tr("Highest \($0)\(unit)", "최고 \($0)\(unit)") } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
@@ -664,14 +670,8 @@ private struct StopScale: View {
                     if let peak { Capsule().fill(.white).frame(width: 2, height: 12).offset(x: at(peak) - 1, y: 4) }
                     Capsule().fill(.white).shadow(color: .black.opacity(0.4), radius: 1.5, y: 0.5)
                         .frame(width: 8, height: 20).offset(x: at(value) - 4)
-                    if let now {
-                        mark(tr("Now \(now)\(unit)", "지금 \(now)\(unit)"), at(now), width)
-                    } else {
-                        mark(tr("Now unknown", "지금 값 모름"), 0, width)
-                    }
-                    if let peak, let now, abs(peak - now) > 8 {
-                        mark(tr("Highest \(peak)\(unit)", "최고 \(peak)\(unit)"), at(peak), width)
-                    }
+                    mark(nowText, now.map(at) ?? 0, width)
+                    if let peak, let peakText, let now, abs(peak - now) > 8 { mark(peakText, at(peak), width) }
                 }
                 .contentShape(.rect)
                 .gesture(
@@ -687,7 +687,8 @@ private struct StopScale: View {
             .frame(height: 38)
         }
         .padding(.vertical, 2)
-        .accessibilityElement(children: .ignore).accessibilityLabel(title).accessibilityValue(stop(value))
+        .accessibilityElement(children: .ignore).accessibilityLabel(title)
+        .accessibilityValue([stop(value), nowText, peakText].compactMap { $0 }.joined(separator: ", "))
         .accessibilityAdjustableAction { way in
             saved = kept(saved + (way == .increment ? step : -step))
         }

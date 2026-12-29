@@ -178,7 +178,7 @@ def report(lines, since, live=False, code=0):
 HOUR = START + [line(10, "io", "too early", "ERROR"), snapshot(900, ON), snapshot(1800, ON),
                 line(1810, "service", "the service is silent", "WARN", **APP)]
 seen = report(HOUR, 600)
-assert seen.stdout.partition("~")[2] == report(HOUR, 600, live=True).stdout.partition("~")[2], (
+assert seen.stdout.partition(" to ")[2] == report(HOUR, 600, live=True).stdout.partition(" to ")[2] != "", (
     "what came before the period is needed too")
 assert seen.returncode == 0 and "the service is silent" in seen.stdout, "a warning is shown, but isn't a problem"
 assert "too early" not in seen.stdout and "20 min in all" in seen.stdout, f"counts what came before: {seen.stdout}"

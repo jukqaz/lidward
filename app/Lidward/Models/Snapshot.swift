@@ -90,7 +90,8 @@ struct MenuSnapshot: Equatable {
                         tr("Paused\nby heat", "발열로\n중지됨")
                     }
                 case "battery-low":
-                    tr("Paused at\n\(status.battery ?? 0)% battery", "배터리 \(status.battery ?? 0)%라\n중지됨")
+                    status.battery.map { tr("Paused at\n\($0)% battery", "배터리 \($0)%라\n중지됨") }
+                        ?? tr("Paused, battery\nunreadable", "배터리를 못 읽어\n중지됨")
                 default: tr("Paused after\n\(limit) hr closed", "닫은 지 \(limit)시간\n지나 중지됨")
                 }
             return (title, [pause.resume])
@@ -117,8 +118,8 @@ struct MenuSnapshot: Equatable {
             }
             return (stays, charge + [tr("Pauses below \(status.choice.floor)%", "\(status.choice.floor)% 미만이면 중지")])
         }
-        if status.wanted, !status.keepsAwake { return (tr("Turns on when\nthe lid opens", "덮개를 열면\n켜짐"), []) }
         if status.externalHold { return (stays, [tr("Another app keeps it on", "다른 앱이 절전 방지 중")]) }
+        if status.wanted, !status.keepsAwake { return (tr("Turns on when\nthe lid opens", "덮개를 열면\n켜짐"), []) }
         if status.clamshellSleeps == false { return (stays, [tr("External display connected", "외장 화면 연결됨")]) }
         guard status.choice.onPower else { return (sleeps, []) }
         return (
@@ -145,6 +146,14 @@ struct MenuSnapshot: Equatable {
                 [status.title] + shown
             }
         return parts.filter { !$0.isEmpty }.map(\.oneLine).joined(separator: ", ")
+    }
+
+    var spokenInMenuBar: String { status.graceSeconds == nil ? spoken : spoken + ", " + spokenCountdown }
+
+    var spokenInPanel: String {
+        let lid =
+            status.running ? status.lidClosed.map { $0 ? tr("Lid closed", "덮개 닫힘") : tr("Lid open", "덮개 열림") } : nil
+        return [spoken, lid].compactMap { $0 }.joined(separator: ", ")
     }
 
     var menuTime: String? {

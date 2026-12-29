@@ -100,7 +100,9 @@ extension DaemonStatus {
         case "battery-low":
             return (
                 SafetyStop.battery.title,
-                tr("Battery below \(choice.floor)%", "배터리 \(choice.floor)% 미만"),
+                battery == nil
+                    ? tr("Battery level unreadable", "배터리 잔량을 읽지 못함")
+                    : tr("Battery below \(choice.floor)%", "배터리 \(choice.floor)% 미만"),
                 power == "AC"
                     ? tr("Resumes when charging starts", "충전이 시작되면 다시 켜짐")
                     : tr("Resumes when plugged in", "전원을 연결하면 다시 켜짐")

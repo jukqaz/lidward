@@ -141,6 +141,10 @@ enum Samples {
                 ($0.status.thermalPressure, $0.status.celsius) = (2, 38)
             },
             Item("low", .pause, "Paused at 19% battery", "Resumes when plugged in") { paused("battery-low", &$0) },
+            Item("low-unread", .pause, "Paused, battery unreadable", "Resumes when plugged in") {
+                paused("battery-low", &$0)
+                $0.status.battery = nil
+            },
             Item("low-weak", .pause, "Paused at 19% battery", "Resumes when charging starts") {
                 paused("battery-low", &$0)
                 $0.status.power = "AC"
@@ -160,6 +164,11 @@ enum Samples {
                 released(&$0)
                 $0.status.choice.onPower = false
                 $0.status.sleepDisabled = true
+            },
+            Item("other-closed", .alert, "Stays on with the lid closed", "Another app keeps it on") {
+                released(&$0)
+                ($0.status.lidClosed, $0.status.sleepDisabled) = (true, true)
+                ($0.status.choice.unlimited, $0.status.choice.awakeClosed) = (true, false)
             },
             Item("both", .onPower, "Stays on with the lid closed", "") { $0.status.owned = false },
             Item("display", .off, "Stays on with the lid closed", "External display connected") {

@@ -238,7 +238,8 @@ enum PanelTests {
         let poses: [(String, MacPose)] = [
             ("off", .init(face: .asleep)), ("timer-off", .init(face: .awake)),
             ("power-cut", .init(face: .awake, lid: .closed)), ("open-only-closed", .init(face: .asleep, lid: .closed)),
-            ("other", .init(face: .awake)), ("display", .init(face: .awake)),
+            ("other", .init(face: .awake)), ("other-closed", .init(face: .awake, lid: .closed)),
+            ("display", .init(face: .awake)),
             ("heat", .init(face: .paused, lid: .closed)), ("low", .init(face: .paused)),
             ("install", .init(face: .asleep)), ("old", .init(face: .awake)),
         ]
@@ -249,6 +250,8 @@ enum PanelTests {
         let timed = Samples.named("timer-off")
         let said = [
             timed.spoken == "Keep Awake On, Off at \(timed.status.clock ?? "")", cut.spoken.contains("Unplugged"),
+            cut.spokenInMenuBar.hasSuffix("Unplugged, turning off, 20 seconds"),
+            cut.spokenInPanel.hasSuffix("Lid closed"),
             cut.spokenCountdown == "20 seconds", Samples.named("off").spokenCountdown.isEmpty,
             Samples.named("heat").spoken == "Paused: Heat, Battery at 46°C, Resumes below 42°C",
             Samples.named("install").spoken == "Setup Needed, Needs an admin password once",

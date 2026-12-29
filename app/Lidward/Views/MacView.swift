@@ -81,7 +81,7 @@ struct MacView: View {
 
     private struct Cause: Hashable {
         let pose: MacPose
-        let enters, tour: Bool
+        let enters, tour, calm: Bool
     }
 
     var body: some View {
@@ -93,7 +93,7 @@ struct MacView: View {
             }
         }
         .accessibilityHidden(true)
-        .task(id: Cause(pose: pose, enters: enters, tour: tour)) {
+        .task(id: Cause(pose: pose, enters: enters, tour: tour, calm: calm)) {
             let old = shown
             shown = pose
             guard !calm else { return }
