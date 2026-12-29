@@ -374,8 +374,9 @@ final class AppModel {
     private func quit() {
         let (asked, older) = (shown, status.canOnlyTurnOff)
         guard older || (status.canChoose && asked.asksBeforeQuitting) else {
-            if status.canChoose || status.starting { _ = stopService() }
-            return NSApp.terminate(nil)
+            guard status.canChoose || status.starting else { return NSApp.terminate(nil) }
+            work = .quitting
+            return run(LidwardCLI.stopService) { _ in self.leave(true) }
         }
         switch Dialogs.askLeaving(asked, options.ending) {
         case .stay: break
@@ -384,21 +385,20 @@ final class AppModel {
             guard !status.sleepsAtOnce || asked.sleepsAtOnce || Dialogs.confirmSleep() else { return }
             work = .quitting
             save(["--for", "off"], older: older) { result in
-                self.work = nil
-                if result.ok, older || self.stopService() {
-                    NSApp.terminate(nil)
-                } else {
-                    self.publish()
-                    Dialogs.notSaved()
+                guard result.ok, !older else { return self.leave(result.ok) }
+                self.run(LidwardCLI.stopService) { result in
+                    if !result.ok { AppLog.note("service", "can't stop it: \(result.output)", .error) }
+                    self.leave(result.ok)
                 }
             }
         }
     }
 
-    private func stopService() -> Bool {
-        let stopped = cli.sync { LidwardCLI.stopService() }
-        if !stopped { AppLog.note("service", "can't stop it", .error) }
-        return stopped
+    private func leave(_ done: Bool) {
+        work = nil
+        if done { return NSApp.terminate(nil) }
+        publish()
+        Dialogs.notSaved()
     }
 
     private func waitReason(_ current: DaemonStatus, _ reason: KeyPath<DaemonStatus, String?>) -> String? {

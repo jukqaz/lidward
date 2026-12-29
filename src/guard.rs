@@ -7,6 +7,7 @@ use crate::macos;
 use crate::sense::{confirm_power, DISCHARGE_MA, TICK_MS};
 use crate::state::Power;
 use serde_json::{Map, Value};
+use std::fs::File;
 use std::time::Duration;
 
 const APP_GONE_S: i64 = 600;
@@ -15,7 +16,7 @@ const APP_GONE_S: i64 = 600;
 struct GuardState {
     last_kick: i64,
     last_warn: i64,
-    app_gone: Option<i64>,
+    app_gone: Option<(i64, i64)>,
 }
 
 impl GuardState {
@@ -33,29 +34,38 @@ impl GuardState {
     }
 }
 
-fn gone_since(before: Option<i64>, quit_at: i64, now: i64) -> i64 {
+fn gone_since(before: Option<(i64, i64)>, quit_at: i64, now: i64) -> i64 {
     before
-        .filter(|t| (quit_at..=now).contains(t))
-        .unwrap_or(now)
+        .filter(|&(quit, since)| quit == quit_at && since <= now)
+        .map_or(now, |(_, since)| since)
+}
+
+fn ended() -> Option<File> {
+    let lock = files::daemon_lock().ok()?;
+    let owned = files::load_owner().ok()?.owned;
+    (!owned && files::quit_at().is_some()).then_some(lock)
 }
 
 fn follow_app(quit_at: i64) {
     let now = files::now_s();
     let mut gs = GuardState::load();
-    let since = files::app_gone().then(|| gone_since(gs.app_gone, quit_at, now));
-    if since.is_some_and(|t| now - t >= APP_GONE_S) {
-        let removed = install::remove_service(files::LABEL);
-        let (level, text) = match &removed {
-            Ok(()) => ("INFO", "the app is gone: the service is removed".into()),
-            Err(e) => ("ERROR", format!("can't remove the service: {e}")),
-        };
-        logging::append_line(&files::log_dir(), level, "removed", &text, Map::new());
-        if removed.is_ok() && macos::unload(files::GUARD_LABEL).is_ok() {
-            std::thread::sleep(Duration::from_secs(10));
+    let gone = files::app_gone().then(|| (quit_at, gone_since(gs.app_gone, quit_at, now)));
+    if gone.is_none_or(|(_, since)| now - since < APP_GONE_S) {
+        if gone != gs.app_gone {
+            gs.app_gone = gone;
+            let _ = gs.save();
         }
-    } else if since != gs.app_gone {
-        gs.app_gone = since;
-        let _ = gs.save();
+        return;
+    }
+    let Some(_lock) = ended() else { return };
+    let removed = install::remove_service(files::LABEL);
+    let (level, text) = match &removed {
+        Ok(()) => ("INFO", "the app is gone: the service is removed".into()),
+        Err(e) => ("ERROR", format!("can't remove the service: {e}")),
+    };
+    logging::append_line(&files::log_dir(), level, "removed", &text, Map::new());
+    if removed.is_ok() && macos::unload(files::GUARD_LABEL).is_ok() {
+        std::thread::sleep(Duration::from_secs(10));
     }
 }
 
@@ -76,9 +86,7 @@ pub fn run() -> i32 {
         return 0;
     }
     let quit = files::quit_at();
-    if let (Some(at), Ok(_lock), Ok(Owner { owned: false, .. })) =
-        (quit, files::daemon_lock(), files::load_owner())
-    {
+    if let Some(at) = quit.filter(|_| ended().is_some()) {
         follow_app(at);
         return 0;
     }
@@ -233,9 +241,14 @@ mod tests {
     #[test]
     fn a_missing_app_is_timed_anew_after_each_quit() {
         assert_eq!(gone_since(None, 100, 200), 200);
-        assert_eq!(gone_since(Some(150), 100, 200), 150);
-        assert_eq!(gone_since(Some(50), 100, 200), 200, "from an earlier quit");
-        assert_eq!(gone_since(Some(300), 100, 200), 200, "the clock went back");
+        assert_eq!(gone_since(Some((100, 150)), 100, 200), 150);
+        assert_eq!(gone_since(Some((50, 150)), 100, 200), 200, "earlier quit");
+        assert_eq!(
+            gone_since(Some((100, 300)), 100, 200),
+            200,
+            "clock set back"
+        );
+        assert_eq!(gone_since(Some((900, 150)), 900, 200), 150);
     }
 
     #[test]

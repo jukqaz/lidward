@@ -225,9 +225,9 @@ impl Daemon {
         LAST_TICK.store(now.up, Ordering::Relaxed);
         let slept = self.compare_clocks(now);
         let seen = self.read_machine(slept);
+        self.quitting = files::quit_at().is_some();
         let mut wanted = self.read_choice(now, seen.percent());
         self.leaving = self.is_abandoned(now, seen.lid);
-        self.quitting = files::quit_at().is_some();
         if self.leaving || self.quitting {
             wanted = Conditions {
                 until: None,
