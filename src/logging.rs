@@ -454,6 +454,7 @@ pub fn read_lines(path: &Path) -> io::Result<(Vec<String>, bool)> {
 pub fn files_newest_first(dir: &Path) -> Vec<PathBuf> {
     let mut files = vec![dir.join(CURRENT)];
     files.extend(archives(dir).into_iter().rev().map(|(p, _)| p));
+    files.retain(|p| !p.with_extension("jsonl.zst").exists());
     existing(files)
 }
 
@@ -737,6 +738,7 @@ mod tests {
         }
         prune(tmp.path(), Limits { keep: 2, ..small() });
         assert_eq!(archives(tmp.path()).len(), 3);
+        assert_eq!(files_newest_first(tmp.path()).len(), 2);
     }
 
     #[test]

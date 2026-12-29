@@ -6,6 +6,7 @@ use crate::guard;
 use crate::install;
 use crate::logging::{self, Filter, Level};
 use crate::macos;
+use crate::sense::confirm_power;
 use clap::builder::BoolishValueParser;
 use clap::{Args, Parser, Subcommand};
 use std::fs::{self, File};
@@ -351,14 +352,15 @@ fn status(json: bool) -> i32 {
         .as_ref()
         .is_some_and(|s| files::status_is_fresh(s, now));
     if json {
+        let battery = macos::battery();
         let out = serde_json::json!({
             "running": running,
             "daemon": daemon,
             "live": {
-                "power": macos::power().label(),
+                "power": confirm_power(macos::power(), battery).label(),
                 "lid_closed": macos::lid_closed(),
                 "sleep_disabled": macos::sleep_disabled(),
-                "battery_percent": macos::battery().percent,
+                "battery_percent": battery.percent,
             }
         });
         println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());

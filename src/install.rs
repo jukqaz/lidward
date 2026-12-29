@@ -200,15 +200,14 @@ fn install_files() -> io::Result<Status> {
     if bin.exists() || files::plist_path().exists() {
         let status = files::fresh_status();
         let lid = macos::lid_closed();
-        if lid == Some(true)
-            && !stable_for_handoff(macos::thermal_pressure(), macos::battery().percent)
-        {
+        let battery = macos::battery();
+        if lid == Some(true) && !stable_for_handoff(macos::thermal_pressure(), battery.percent) {
             return Err(io::Error::other(
                 "wait for normal thermal pressure and at least 20% battery",
             ));
         }
         if !can_replace_service(
-            macos::power_source(true),
+            sense::confirm_power(macos::power_source(true), battery),
             lid,
             macos::sleep_disabled(),
             status.as_ref(),
