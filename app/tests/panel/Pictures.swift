@@ -101,12 +101,12 @@ import SwiftUI
     }
 
     static func save(to folder: String) {
-        for (korean, language) in [(true, "ko"), (false, "en")] {
+        for (korean, language) in [(false, "en"), (true, "ko")] {
             Language.korean = korean
             var windows: [(NSWindow, String)] = []
             windows.append((board(Panels()), "panel-\(language)"))
             windows.append((board(Pair()), "readme-\(language)"))
-            if language == "ko" {
+            if !korean {
                 let window = Still(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
                 window.contentView = bar()
                 window.setContentSize(window.contentView?.fittingSize ?? .zero)
@@ -131,7 +131,7 @@ import SwiftUI
                     "downloading", .general,
                     {
                         ($0.updateBusy, $0.updatePercent) = (true, 62)
-                        $0.updateNote = tr("0.18.0 받는 중 · 62%", "Downloading 0.18.0 · 62%")
+                        $0.updateNote = tr("Downloading 0.18.0, 62%", "0.18.0 받는 중, 62%")
                     }
                 ),
                 ("loading", .status, { $0.recent = nil }), ("exporting", .status, { $0.exporting = true }),
@@ -149,7 +149,8 @@ import SwiftUI
                 edit(&state.state)
                 windows.append(
                     (
-                        board(SettingsView(pane: pane, model: state).background(Palette.window)),
+                        board(
+                            SettingsView(pane: pane, model: state).background(Color(nsColor: .windowBackgroundColor))),
                         "wait-\(language)-\(name)"
                     ))
             }
@@ -157,6 +158,6 @@ import SwiftUI
             for (window, name) in windows { shoot(window, "\(folder)/\(name).png") }
             for (window, _) in windows { window.orderOut(nil) }
         }
-        Language.korean = true
+        Language.korean = false
     }
 }

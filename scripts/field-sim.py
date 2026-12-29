@@ -1,18 +1,4 @@
 #!/usr/bin/env python3
-"""Field scenarios without touching the Mac.
-
-Each scenario runs its own `lidward daemon --dry-run` under a private
-LIDWARD_ROOT and drives it through `<run dir>/simulate` (power, lid,
-battery, thermal, celsius) and `<run dir>/simulate-once` (another tool
-clearing the flag, a wake from sleep). Dry runs change nothing on the
-system: actions are only logged as "would run".
-
-    python3 scripts/field-sim.py [path/to/lidward] [scenario ...]
-
-SPEED=5 in the environment runs the clocks of the scenarios and of the service
-five times faster (fast-clock.c).
-"""
-
 import json
 import os
 import resource
@@ -267,8 +253,7 @@ def manual_and_off(s):
 
 
 def heat_choice(s):
-    """The chosen temperature stops a closed Mac after a minute, and it goes on 3 degrees below.
-    It is measured every 10 seconds."""
+    """The chosen temperature stops a closed Mac after a minute, and it goes on 3 degrees below."""
     s.conditions(on_power=True, heat_stop=45)
     s.start("power=ac lid=closed celsius=44")
     s.wait("holding", lambda: holding(s, "ac"), 5)

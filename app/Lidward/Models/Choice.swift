@@ -5,9 +5,9 @@ enum LidAction: CaseIterable {
 
     var title: String {
         switch self {
-        case .stay: tr("켜 두기", "Stay Awake")
-        case .lock: tr("켜 두고, 열 때 잠그기", "Stay Awake, Lock on Opening")
-        case .sleep: tr("절전하기", "Sleep")
+        case .stay: tr("Stay awake", "켜 두기")
+        case .lock: tr("Stay awake, lock on opening", "켜 두고, 열 때 잠그기")
+        case .sleep: tr("Sleep", "절전하기")
         }
     }
 }

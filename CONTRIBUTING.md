@@ -1,51 +1,55 @@
-# Lidward 유지보수
+# Contributing
 
-[작업 원칙](AGENTS.md)과 [서비스 동작](docs/DESIGN.md)을 확인한다.
+Read the [ground rules](AGENTS.md) and the [design](docs/DESIGN.md) first.
 
-## 검증 방법
+## Checks
 
-Apple Silicon Mac에서 Rust와 Xcode Command Line Tools를 사용한다. 저장소 루트에서 변경 범위에 맞춰 실행한다. 문서는 경로·링크·명령을 대조하고 `git diff --check`로 확인한다.
+You need an Apple Silicon Mac with Rust and the Xcode Command Line Tools. From the root of the repository:
 
 ```sh
 sh scripts/check.sh
 ```
 
-모든 검사를 함께 실행하고 실패한 것의 출력만 남긴다. 모의 시험은 다섯 배 빠른 시계로 돌고, CI가 매주 한 번 같은 시험을 실제 속도로 다시 실행한다. 고치는 동안에는 필요한 것만 실행한다.
+This runs every check at once and keeps only the output of those that fail. The simulations use a clock five times faster, and CI repeats them once a week at real speed. While you work, run only what you need:
 
 ```sh
 cargo test --locked
 cargo build --locked && SPEED=5 python3 -B scripts/field-sim.py target/debug/lidward power_wait
-sh app/tests/run.sh --panel <폴더> pictures
+sh app/tests/run.sh --panel <folder> pictures
 ```
 
-- `cargo test --locked -- --ignored`는 실제 화면 유지 요청을 잠시 생성·해제한다. 로그인한 Mac에서 `sh app/tests/handoff.sh`는 시험 앱의 교체와 복원을 검사한다. 설치판 검증은 별도다.
-- 화면 문구는 `tr("한국어", "English")`로 두 언어를 함께 쓴다. [사용 안내](README.ko.md)를 바꾸면 [영어판](README.md)도 맞춘다.
-- 코드에는 주석을 두지 않는다. 코드만으로 알 수 없는 이유는 [설계](docs/DESIGN.md)에, 바꾼 까닭은 커밋에 적는다. `unsafe`가 안전한 근거와 실행 결과에 출력되는 설명은 남긴다.
-- 상태 필드를 바꾸면 [앱 파서](app/Lidward/Models/DaemonStatus.swift)와 [스냅샷](src/snapshots/)을 함께 검토한다. `app/tools/update-sign.swift`는 키체인 접근에 영향을 줄 수 있어 일괄 서식 변경에서 제외한다.
+- For documents, check paths, links and commands, and run `git diff --check`.
+- `cargo test --locked -- --ignored` briefly makes a real request to keep the display on. `sh app/tests/handoff.sh` replaces and restores a test app, and needs a logged-in Mac. Neither tests the installed version.
 
-## 화면 확인
+`--panel` puts simulated states into the real panel and settings window, checks them, and saves pictures in both languages. It doesn't touch the installed app or service. Opening the app you built does control the real service and screen, so follow the [field tests](docs/FIELD-TESTS.md).
 
-`sh app/tests/run.sh --panel <폴더>`는 실제 패널과 설정 창에 모의 상태를 넣어 검사하고, 두 언어의 그림을 폴더에 저장한다. 설치된 앱과 서비스는 건드리지 않는다. 빌드한 앱을 직접 열면 실제 서비스와 화면을 제어하므로 [실기기 절차](docs/FIELD-TESTS.ko.md)를 따른다. 앱 아이콘과 강조색은 `Resources`에 만들어 둔 파일이다. [AppIcon.svg](app/tools/AppIcon.svg)나 색을 바꾸면 `app/`에서 [make-icon.swift](app/tools/make-icon.swift)로 다시 만든다. 이때만 Xcode가 필요하다.
+## Code and texts
+
+- English comes first: `tr("English", "한국어")`. The [Korean guide](README.ko.md) is the only document in Korean. Keep it equal to the [README](README.md).
+- No comments in the code. What the code can't say goes into the [design](docs/DESIGN.md), and why it changed into the commit. Only the reasons why `unsafe` is safe and texts that a command prints stay.
+- If you change a field of the status, check the [app's parser](app/Lidward/Models/DaemonStatus.swift) and the [snapshots](src/snapshots/) together.
+- Leave `app/tools/update-sign.swift` out of bulk formatting: a change can cost it access to the keychain.
+- The app icon and the accent colour in `Resources` are generated from [AppIcon.png](app/tools/AppIcon.png), [AppIcon.svg](app/tools/AppIcon.svg) for the small sizes, and [make-icon.swift](app/tools/make-icon.swift). Only this needs Xcode. From `app/`:
 
 ```sh
-swiftc -parse-as-library Lidward/Support/Palette.swift tools/make-icon.swift -o /tmp/make-icon
-/tmp/make-icon tools/AppIcon.svg Lidward/Resources
+swiftc -parse-as-library tools/make-icon.swift -o /tmp/make-icon
+/tmp/make-icon tools/AppIcon.png tools/AppIcon.svg Lidward/Resources
 ```
 
-## 장애 확인과 복구
+## When something goes wrong
 
-`python3 scripts/logreport.py --since 1d`로 어긋난 요청과 오류의 시각을 찾는다. 다른 Mac의 기록은 설정 › 상태에서 내보낸 `.log` 파일의 경로를 넘긴다. 이어서 [상태와 최근 기록](README.ko.md#명령어)에서 그 시각, 앱·CLI·실행 중인 서비스 버전, 전원·덮개, 요청과 실제 결과, 복구 여부를 대조한다. `daemon.updated_at`이 갱신되는지 확인한다.
+`python3 scripts/logreport.py --since 1d` finds the requests that failed and when. For another Mac, add the path of the `.log` file exported in Settings › Status. Then look at that time in the [status and the log](README.md#command-line): versions of the app, the CLI and the running service, power and lid, what was asked for, what happened, and whether it recovered. Check that `daemon.updated_at` moves on.
 
-- 앱과 서비스는 따로 교체된다. 새 앱 실행 실패 시 이전 앱으로 되돌리기를 시도한다. 복원까지 실패하면 자동 업데이트를 반복하지 말고 검증한 이전 앱을 현장에서 다시 설치한다.
-- 서비스 교체 실패 시 설치기는 이전 실행 파일과 두 launchd 작업을 복구한다. 중단을 확인할 수 없다면 파일을 보존한다. 이전 서비스가 필요하면 설정 호환성을 확인하고 승인된 소스에서 `cargo build --release --locked` 후 `sudo ./target/release/lidward install`을 실행한다. 버전·상태 갱신과 원격 입력을 다시 확인한다.
+- The app and the service are replaced separately. If a new app doesn't start, the old one is put back. If that fails too, don't repeat the update: install a verified older app at the Mac itself.
+- If replacing the service fails, the installer restores the old file and both launchd jobs. If you can't tell where it stopped, keep the files. To go back to an older service, check that it can read the settings, build it from approved source with `cargo build --release --locked`, and run `sudo ./target/release/lidward install`. Then confirm the version, the status updates and remote input again.
 
-## 검사와 배포
+## Pull requests and releases
 
-짧은 `fix/…`, `feat/…`, `ci/…` 브랜치에서 작업하고 PR은 CI와 자동 코드 리뷰가 모두 끝나고 지적을 처리한 뒤 `main`에 스쿼시 병합한다. PR과 `main`에서 [전체 CI](.github/workflows/ci.yml)가 같은 검사를 실행한다. 문서·라이선스·게시 워크플로만 변경하면 전체 CI를 생략하므로, 이런 커밋을 배포하려면 `main`에서 `ci.yml`을 수동 실행한다.
+Work on a short `fix/…`, `feat/…` or `ci/…` branch. Squash into `main` once [CI](.github/workflows/ci.yml) and the automatic code review are done and the findings are dealt with. CI skips changes to documents, the license or the publish workflow only. To release such a commit, run `ci.yml` on `main` by hand.
 
-커밋에는 GitHub의 비공개 이메일(`…@users.noreply.github.com`)을 쓴다. 웹이나 `gh`로 병합하면 계정의 기본 이메일이 커밋에 남을 수 있으니 병합 전에 작성자 이메일을 확인한다.
+Commit with GitHub's private address (`…@users.noreply.github.com`). A merge on the web or with `gh` may use the account's main address, so check the author before merging.
 
-1. 서명용 Mac에서만 첫 빌드 전에 `sh app/tools/update-sign.sh init`으로 키를 준비한다. 개인 키는 옮기지 않는다. 이미 배포한 앱은 처음 키로 서명한 파일만 받으므로, 그 공개 키를 `verify-update.swift`에 고정해 두고 다른 키로 만든 파일은 게시하지 않는다. 서비스 코드·의존성이 바뀌면 `minimumServiceVersion`과 앱 테스트를 검토한다.
-2. `Cargo.toml`과 `Cargo.lock`의 버전을 `X.Y.Z`로 함께 올린다. 병합한 깨끗한 `main`에서 `sh app/build.sh && sh app/tools/update-sign.sh package && sh app/tools/release.sh verify`로 ZIP과 `.sig`를 만들고 검증한다. 그 뒤 CI가 실패해 코드를 고치면 버전도 올린다.
-3. 게시 승인 후 `sh app/tools/release.sh publish /path/to/notes.md`를 실행한다. `main`의 전체 CI를 기다린 뒤 [게시 작업](.github/workflows/publish.yml)을 요청하고, 태그의 커밋과 공개된 파일까지 확인한다. GitHub가 `vX.Y.Z` 태그를 만들므로 미리 푸시하지 않는다. 게시된 뒤 연결이 끊기거나 확인만 실패하면 `sh app/tools/release.sh check`만 다시 실행한다. 이미 배포한 버전의 수정은 새 버전으로 낸다.
-4. [교체와 복구 조건](docs/DESIGN.md#업데이트-복구)은 [B6 및 B10~B12](docs/FIELD-TESTS.ko.md#별도-시험-환경)로 확인한다. 파일 검증과 실행 중인 버전을 구분한다.
+1. **Key.** Once, on the signing Mac only and before the first build, run `sh app/tools/update-sign.sh init`. Never move the private key. Installed apps accept only files signed with the first key, so its public key stays fixed in `verify-update.swift`, and nothing signed with another key is published.
+2. **Version.** Raise `X.Y.Z` in both `Cargo.toml` and `Cargo.lock`. If the service or a dependency changed, review `minimumServiceVersion` and the app tests. From a clean, merged `main`, run `sh app/build.sh && sh app/tools/update-sign.sh package && sh app/tools/release.sh verify`. If CI fails afterwards and the code changes, raise the version again.
+3. **Publish**, once approved, with `sh app/tools/release.sh publish /path/to/notes.md`. It waits for CI on `main`, starts the [publish workflow](.github/workflows/publish.yml), and checks the commit of the tag and the public files. GitHub creates the tag `vX.Y.Z`, so don't push it. If only the connection or the last check fails, run `sh app/tools/release.sh check`. A published version is only ever fixed by a new one.
+4. **Confirm** the [update and recovery](docs/DESIGN.md#updates-and-recovery) with [B6 and B10 to B12](docs/FIELD-TESTS.md#on-a-separate-mac). A verified file isn't yet a running version.

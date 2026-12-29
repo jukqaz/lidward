@@ -58,168 +58,175 @@ enum Samples {
         }
     }
 
-    private static let (on, off) = ("켜짐", "꺼짐")
-    private static let stopped = "중지됨"
-    private static let wait = "잠시 기다려 주세요"
-    private static let password = "관리자 암호 한 번 입력"
-    private static let installing = "암호를 입력하면 몇 초 안에 끝남"
+    private static let wait = "Just a moment"
+    private static let password = "Needs an admin password once"
+    private static let installing = "A few seconds after you enter the password"
 
     static var all: [Item] {
         [
-            Item("power", .onPower, on, "덮개를 닫아도 켜짐"),
-            Item("power-wait", .off, off, "전원을 연결하면 켜짐") {
+            Item("power", .onPower, "Stays on with the lid closed", ""),
+            Item("power-wait", .off, "Sleeps when the lid closes", "On when plugged in") {
                 released(&$0)
                 onBattery(&$0)
             },
-            Item("power-cut", .onPower, "0:20", "전원 끊김 · 끝나면 꺼짐") {
+            Item("power-cut", .onPower, "0:20", "Unplugged, turning off") {
                 onBattery(&$0)
                 ($0.status.lidClosed, $0.status.graceSeconds) = (true, 20)
             },
-            Item("power-cut-long", .onPower, "4:12", "전원 끊김 · 끝나면 꺼짐") {
+            Item("power-cut-long", .onPower, "4:12", "Unplugged, turning off") {
                 onBattery(&$0)
                 ($0.status.choice.powerWait, $0.status.graceSeconds) = (300, 252)
             },
-            Item("power-off", .off, off, "전원을 다시 연결하면 켜짐") {
+            Item("power-off", .off, "Sleeps when the lid closes", "On when plugged in again") {
                 released(&$0)
                 $0.status.powerMuted = true
             },
-            Item("open-only", .on, on, "덮개를 닫으면 절전") {
+            Item("open-only", .on, "Sleeps when the lid closes", "Stays on while open") {
                 ($0.status.choice.unlimited, $0.status.choice.awakeClosed) = (true, false)
             },
-            Item("open-only-closed", .off, off, "덮개를 열면 켜짐") {
+            Item("open-only-closed", .off, "Turns on when the lid opens", "") {
                 released(&$0)
                 ($0.status.lidClosed, $0.status.choice.unlimited, $0.status.choice.awakeClosed) = (true, true, false)
             },
-            Item("unlimited", .on, on, "덮개를 닫아도 켜짐") { $0.status.choice.unlimited = true },
-            Item("unlimited-battery", .on, on, "배터리 20% 미만이면 중지") {
+            Item("unlimited", .on, "Stays on with the lid closed", "") { $0.status.choice.unlimited = true },
+            Item("unlimited-battery", .on, "Stays on with the lid closed", "Battery 64%, 6h 12m, Pauses below 20%") {
                 onBattery(&$0)
                 $0.status.choice.unlimited = true
             },
-            Item("off", .off, off, "덮개를 닫으면 절전") {
+            Item("off", .off, "Sleeps when the lid closes", "") {
                 released(&$0)
                 $0.status.choice.onPower = false
             },
-            Item("timer", .on, "42:18", "#에 꺼짐") {
+            Item("timer", .on, "42:18", "Off at #, Battery 64%, 6h 12m") {
                 onBattery(&$0)
                 timer(42 * 60 + 18, picked: 60, &$0)
             },
-            Item("timer-long", .on, "3:58:07", "# 이후에도 켜짐") {
+            Item("timer-long", .on, "3:58:07", "Stays on after #") {
                 timer(238 * 60 + 7, picked: 240, &$0)
             },
-            Item("timer-off", .on, "1:59:48", "#에 꺼짐") {
+            Item("timer-off", .on, "1:59:48", "Off at #") {
                 timer(2 * 3600 - 12, picked: 120, &$0)
                 $0.status.choice.onPower = false
             },
-            Item("timer-screen", .on, "11:59:59", "#에 화면 꺼짐") {
+            Item("timer-screen", .on, "11:59:59", "Screen off at #, Battery 64%, 6h 12m") {
                 onBattery(&$0)
                 timer(12 * 3600 - 1, picked: 720, &$0)
                 $0.options.ending = .screen
             },
-            Item("timer-closed", .on, "0:09", "#에 절전") {
+            Item("timer-closed", .on, "0:09", "Sleeps at #, Battery 64%, 6h 12m") {
                 onBattery(&$0)
                 timer(9, picked: 30, &$0)
                 $0.status.lidClosed = true
             },
-            Item("timer-over", .on, "0:00", "#에 꺼짐") {
+            Item("timer-over", .on, "0:00", "Off at #, Battery 64%, 6h 12m") {
                 onBattery(&$0)
                 timer(-1, picked: 60, &$0)
                 $0.secondsLeft = nil
                 $0.status.choice.onPower = false
             },
-            Item("timer-other", .on, "8:00:00", "#에 꺼짐") {
+            Item("timer-other", .on, "8:00:00", "Off at #") {
                 timer(8 * 3600, picked: 0, &$0)
                 $0.status.choice.onPower = false
             },
-            Item("heat", .pause, stopped, "배터리 46°C · 42°C 미만이면 켜짐") {
+            Item("heat", .pause, "Paused at 46°C", "Resumes below 42°C") {
                 paused("thermal", &$0)
                 $0.status.celsius = 46
             },
-            Item("heat-macos", .pause, stopped, "macOS 과열 경고 · 끝나면 켜짐") {
+            Item("heat-macos", .pause, "Paused by heat", "Resumes when the warning ends") {
                 paused("thermal", &$0)
                 ($0.status.thermalPressure, $0.status.celsius) = (3, 41)
             },
-            Item("heat-level", .pause, stopped, "macOS 발열 단계 2/4 · 1 이하면 켜짐") {
+            Item("heat-level", .pause, "Paused by heat", "Resumes at level 1") {
                 paused("thermal", &$0)
                 ($0.status.thermalPressure, $0.status.celsius) = (2, 38)
             },
-            Item("low", .pause, stopped, "배터리 20% 미만 · 전원을 연결하면 켜짐") { paused("battery-low", &$0) },
-            Item("low-weak", .pause, stopped, "배터리 20% 미만 · 충전이 시작되면 켜짐") {
+            Item("low", .pause, "Paused at 19% battery", "Resumes when plugged in") { paused("battery-low", &$0) },
+            Item("low-unread", .pause, "Paused, battery unreadable", "Resumes when plugged in") {
+                paused("battery-low", &$0)
+                $0.status.battery = nil
+            },
+            Item("low-weak", .pause, "Paused at 19% battery", "Resumes when charging starts") {
                 paused("battery-low", &$0)
                 $0.status.power = "AC"
             },
-            Item("low-off", .off, off, "덮개를 닫으면 절전") {
+            Item("low-off", .off, "Sleeps when the lid closes", "") {
                 paused("battery-low", &$0)
                 ($0.status.choice.unlimited, $0.status.choice.onPower) = (false, false)
             },
-            Item("low-power", .off, off, "전원을 연결하면 켜짐") {
+            Item("low-power", .off, "Sleeps when the lid closes", "On when plugged in") {
                 paused("battery-low", &$0)
                 $0.status.choice.unlimited = false
             },
-            Item("limit", .pause, stopped, "닫고 배터리로 4시간 · 덮개를 열면 켜짐") {
+            Item("limit", .pause, "Paused after 4 hr closed", "Resumes when the lid opens") {
                 paused("closed-limit", &$0)
             },
-            Item("other", .alert, off, "다른 앱이 절전 방지 중") {
+            Item("other", .alert, "Stays on with the lid closed", "Another app keeps it on") {
                 released(&$0)
                 $0.status.choice.onPower = false
                 $0.status.sleepDisabled = true
             },
-            Item("both", .onPower, on, "덮개를 닫아도 켜짐") { $0.status.owned = false },
-            Item("display", .off, off, "외장 화면 · 닫아도 켜짐") {
+            Item("other-closed", .alert, "Stays on with the lid closed", "Another app keeps it on") {
+                released(&$0)
+                ($0.status.lidClosed, $0.status.sleepDisabled) = (true, true)
+                ($0.status.choice.unlimited, $0.status.choice.awakeClosed) = (true, false)
+            },
+            Item("both", .onPower, "Stays on with the lid closed", "") { $0.status.owned = false },
+            Item("display", .off, "Stays on with the lid closed", "External display connected") {
                 released(&$0)
                 $0.status.choice.onPower = false
                 $0.status.clamshellSleeps = false
             },
-            Item("weak", .onPower, on, "전원 연결됨 · 배터리는 줄어드는 중") {
+            Item("weak", .onPower, "Stays on with the lid closed", "Using more than it charges") {
                 $0.status.discharging = true
                 $0.status.battery = 60
             },
-            Item("install", .alert, "설치 필요", password) { $0.status = DaemonStatus() },
-            Item("installing", .alert, "설치 중", installing) {
+            Item("install", .alert, "Setup Needed", password) { $0.status = DaemonStatus() },
+            Item("installing", .alert, "Installing", installing) {
                 $0.status = DaemonStatus()
                 ($0.busy, $0.installing) = (true, true)
             },
-            Item("silent", .alert, "다시 설치 필요", password) { $0.status.fresh = false },
-            Item("switched-off", .alert, "서비스 꺼짐", "시스템 설정에서 lidward를 모두 켜세요") {
+            Item("silent", .alert, "Reinstall Needed", password) { $0.status.fresh = false },
+            Item("switched-off", .alert, "Service Off", "Turn on both lidward items in Login Items") {
                 ($0.status.fresh, $0.status.switchedOff) = (false, true)
             },
-            Item("old", .alertOn, "업데이트 필요", password) { $0.status.version = "0.10.1" },
-            Item("old-battery", .alertOn, "업데이트 필요", "전원을 연결하세요") {
+            Item("old", .alertOn, "Update Needed", password) { $0.status.version = "0.10.1" },
+            Item("old-battery", .alertOn, "Update Needed", "Connect power") {
                 onBattery(&$0)
                 $0.status.version = "0.10.1"
             },
-            Item("old-paused", .alert, "업데이트 필요", "전원을 연결하세요") {
+            Item("old-paused", .alert, "Update Needed", "Connect power") {
                 paused("battery-low", &$0)
                 $0.status.version = "0.10.1"
             },
-            Item("old-off", .alert, "업데이트 필요", password) {
+            Item("old-off", .alert, "Update Needed", password) {
                 released(&$0)
                 $0.status.version = "0.10.1"
             },
-            Item("old-installing", .alertOn, "설치 중", installing) {
+            Item("old-installing", .alertOn, "Installing", installing) {
                 $0.status.version = "0.10.1"
                 ($0.busy, $0.installing) = (true, true)
             },
-            Item("unread", .alert, "상태를 알 수 없음", wait) { $0.status.sleepDisabled = nil },
-            Item("starting", .alert, "켜는 중", wait) {
+            Item("unread", .alert, "Status Unknown", wait) { $0.status.sleepDisabled = nil },
+            Item("starting", .alert, "Turning On", wait) {
                 $0.status.sleepDisabled = false
                 $0.status.pendingSleepDisabled = true
             },
-            Item("refused", .alert, "켜지 못함", "macOS가 거부함 · 다시 시도하는 중") {
+            Item("refused", .alert, "Couldn’t Turn On", "macOS refused, trying again") {
                 ($0.status.sleepDisabled, $0.status.refused) = (false, true)
             },
-            Item("ending", .alert, "끄는 중", wait) {
+            Item("ending", .alert, "Turning Off", wait) {
                 released(&$0)
                 $0.status.sleepDisabled = true
                 $0.status.pendingSleepDisabled = false
             },
-            Item("left", .alert, "끄는 중", wait) {
+            Item("left", .alert, "Turning Off", wait) {
                 released(&$0)
                 $0.status.sleepDisabled = true
                 $0.status.owned = true
             },
-            Item("lock", .alertOn, "화면이 꺼질 수 있음", wait) { $0.status.displayHeld = false },
-            Item("file", .alertOn, "설정을 읽지 못함", "아래에서 다시 고르세요") { $0.status.settingsError = "bad" },
-            Item("busy", .onPower, on, "덮개를 닫아도 켜짐") { $0.busy = true },
+            Item("lock", .alertOn, "Screen May Turn Off", wait) { $0.status.displayHeld = false },
+            Item("file", .alertOn, "Settings Unreadable", "Choose again below") { $0.status.settingsError = "bad" },
+            Item("busy", .onPower, "Stays on with the lid closed", "") { $0.busy = true },
         ]
     }
 
@@ -235,19 +242,19 @@ enum Samples {
             $0.options.alerts = Alerts(paused: true, ending: 5, heat: 5)
             $0.options.countdown = true
             $0.others = ["/System/Applications/Music.app", "/usr/bin/caffeinate"]
-            $0.updateNote = tr("최신 버전", "Up to date")
-            let events: [(LogEvent.Kind, String, String, Double)] = [
-                (.on, "켜짐", "Turned on", 40), (.power(connected: true), "전원 연결됨", "Plugged in", 40),
-                (.woke, "깨어남 (7시간 32분 절전)", "Woke up (asleep 7h 32m)", 41),
-                (.power(connected: false), "전원 끊김", "Unplugged", 495),
-                (.display, "외장 화면 끊김", "External display disconnected", 496),
-                (.lid(closed: true), "덮개 닫힘", "Lid closed", 498), (.off, "꺼짐", "Turned off", 500),
-                (.paused(.heat), "발열로 중지됨", "Paused: Heat", 1500),
+            $0.updateNote = tr("Up to date", "최신 버전")
+            let events: [(LogEvent.Kind, String, Double)] = [
+                (.on, tr("Turned on", "켜짐"), 40), (.power(connected: true), tr("Plugged in", "전원 연결됨"), 40),
+                (.woke, tr("Woke up (asleep 7h 32m)", "깨어남 (7시간 32분 절전)"), 41),
+                (.power(connected: false), tr("Unplugged", "전원 끊김"), 495),
+                (.display, tr("External display disconnected", "외장 화면 끊김"), 496),
+                (.lid(closed: true), tr("Lid closed", "덮개 닫힘"), 498), (.off, tr("Turned off", "꺼짐"), 500),
+                (.paused, SafetyStop.heat.title, 1500),
             ]
             $0.recent = .init(
                 events: events.map {
-                    LogEvent(date: Date(timeIntervalSinceNow: -$0.3 * 60), kind: $0.0, title: tr($0.1, $0.2))
-                }, complete: true, usage: .init(closed: 403_500, battery: 4_800, pauses: [.heat: 1, .battery: 2]))
+                    LogEvent(date: Date(timeIntervalSinceNow: -$0.2 * 60), kind: $0.0, title: $0.1)
+                }, complete: true, usage: .init(closed: 403_500, battery: 4_800, pauses: 3))
         }
     }
 }

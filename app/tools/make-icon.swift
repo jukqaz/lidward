@@ -3,8 +3,12 @@ import SwiftUI
 @main
 enum MakeIcon {
     @MainActor static func main() throws {
-        let (drawing, resources) = (CommandLine.arguments[1], CommandLine.arguments[2])
-        guard let icon = NSImage(contentsOfFile: drawing) else { fatalError("no drawing") }
+        let (picture, drawing, resources) = (
+            CommandLine.arguments[1], CommandLine.arguments[2], CommandLine.arguments[3]
+        )
+        guard let large = NSImage(contentsOfFile: picture), let small = NSImage(contentsOfFile: drawing) else {
+            fatalError("no drawing")
+        }
         let work = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID())")
         func folder(_ path: String) throws -> URL {
             let url = work.appendingPathComponent(path)
@@ -15,20 +19,18 @@ enum MakeIcon {
         let icons = try folder("AppIcon.iconset")
         for size in [16, 32, 128, 256] {
             for scale in [1, 2] {
-                let png = try draw(icon, size * scale)
+                let png = try draw(size * scale > 32 ? large : small, size * scale)
                 let name = "icon_\(size)x\(size)\(scale == 2 ? "@2x" : "").png"
                 try png.write(to: icons.appendingPathComponent(name))
             }
         }
         try run("iconutil", "-c", "icns", icons.path, "-o", "\(resources)/AppIcon.icns")
 
-        guard let on = NSColor(Palette.on).usingColorSpace(.sRGB) else { fatalError("no colour") }
-        let parts = [("red", on.redComponent), ("green", on.greenComponent), ("blue", on.blueComponent), ("alpha", 1)]
         let color: [String: Any] = [
             "idiom": "universal",
             "color": [
                 "color-space": "srgb",
-                "components": Dictionary(uniqueKeysWithValues: parts.map { ($0, String(format: "%.3f", $1)) }),
+                "components": ["red": "0.900", "green": "0.900", "blue": "0.910", "alpha": "1.000"],
             ] as [String: Any],
         ]
         let info: [String: Any] = ["author": "xcode", "version": 1]

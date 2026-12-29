@@ -39,7 +39,7 @@ enum MenuBarIcon {
             button.image = state.menuTime.map { image(state.glyph, time: $0) } ?? image(state.glyph)
             button.identifier = .init(look)
         }
-        let label = "Lidward, " + state.spoken
+        let label = "Lidward, " + state.spokenInMenuBar
         if button.accessibilityLabel() != label { button.setAccessibilityLabel(label) }
     }
 

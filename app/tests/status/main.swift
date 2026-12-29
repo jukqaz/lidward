@@ -1,6 +1,5 @@
 import Foundation
 
-Language.korean = true
 var failed = 0
 func check(_ name: String, _ ok: Bool) {
     if !ok { failed += 1 }
@@ -18,14 +17,14 @@ func status(_ change: (inout DaemonStatus) -> Void) -> DaemonStatus {
     return copy
 }
 
-check("confirmed hold", ready.holding && ready.title == "절전 방지 켜짐" && ready.updateWaitReason == nil)
-check("service absent", DaemonStatus().serviceAction == "설치" && !DaemonStatus().holding)
-check("a silent service hides the old state", status { $0.fresh = false }.title == "다시 설치 필요")
+check("confirmed hold", ready.holding && ready.title == "Keep Awake On" && ready.updateWaitReason == nil)
+check("service absent", DaemonStatus().serviceAction == "Install" && !DaemonStatus().holding)
+check("a silent service hides the old state", status { $0.fresh = false }.title == "Reinstall Needed")
 let switchedOff = status { ($0.fresh, $0.switchedOff) = (false, true) }
 check(
     "a service switched off in System Settings is turned on there, not reinstalled",
-    switchedOff.title == "서비스 꺼짐" && switchedOff.serviceAction == "시스템 설정" && !switchedOff.holding
-        && switchedOff.updateWaitReason == switchedOff.summary)
+    switchedOff.title == "Service Off" && switchedOff.serviceAction == "System Settings" && !switchedOff.holding
+        && switchedOff.updateWaitReason == "Turn on both lidward items in Login Items")
 let old = status { ($0.version, $0.power) = ("0.10.1", "battery") }
 check(
     "an older service needs its update, and can be turned off without it", old.needsServiceUpdate && old.canOnlyTurnOff)
@@ -42,14 +41,14 @@ let pending = status {
     $0.sleepDisabled = false
     $0.pendingSleepDisabled = true
 }
-check("a request alone is not a confirmed hold", !pending.holding && pending.issue == "켜는 중")
+check("a request alone is not a confirmed hold", !pending.holding && pending.issue == "Turning On")
 let refused = status {
     $0.sleepDisabled = false
     $0.refused = true
 }
 check(
     "a change macOS turned down doesn’t ask to wait",
-    refused.title == "켜지 못함" && refused.summary.contains("거부함"))
+    refused.title == "Couldn’t Turn On" && refused.issueNote.contains("refused"))
 check("an earlier refusal says nothing about a hold that works", status { $0.refused = true }.title == ready.title)
 let effective = status { $0.owned = false }
 check(
@@ -62,14 +61,14 @@ let foreign = status {
 }
 check(
     "external hold after release explains the conflict",
-    !foreign.holding && foreign.summary.contains("다른 앱") && foreign.updateWaitReason?.contains("다른 앱") == true)
+    !foreign.holding && foreign.externalHold && foreign.updateWaitReason == "Turn off the other app")
 let overheated = status {
     $0.phase = "thermal"
     $0.sleepDisabled = false
     $0.displayRequested = false
     $0.displayHeld = false
 }
-check("heat has priority", overheated.title == "발열로 중지됨" && overheated.issue == nil)
+check("heat has priority", overheated.title == "Paused: Heat" && overheated.issue == nil)
 let pausing = status {
     $0.phase = "battery-low"
     $0.choice.unlimited = true
@@ -78,8 +77,8 @@ let pausing = status {
 }
 check(
     "the reason for a pause is known before the release is confirmed",
-    pausing.title == "끄는 중" && pausing.pause?.title == "배터리 부족으로 중지됨"
-        && pausing.pause?.note == "배터리 20% 미만 · 전원을 연결하면 켜짐")
+    pausing.title == "Turning Off" && pausing.pause?.title == "Paused: Low Battery"
+        && pausing.pause?.cause == "Battery below 20%" && pausing.pause?.resume == "Resumes when plugged in")
 check(
     "a safety stop pauses only what the user chose",
     [(false, "AC"), (true, "battery")].allSatisfy { trigger, power in
@@ -93,11 +92,11 @@ let releasing = status {
     $0.phase = "thermal"
     $0.pendingSleepDisabled = false
 }
-check("unconfirmed release", releasing.title == "끄는 중")
+check("unconfirmed release", releasing.title == "Turning Off")
 let failedDisplay = status { $0.displayHeld = false }
-check("separate display failure", failedDisplay.holding && failedDisplay.title == "화면이 꺼질 수 있음")
+check("separate display failure", failedDisplay.holding && failedDisplay.title == "Screen May Turn Off")
 let noPower = status { $0.power = "?" }
-check("unknown power is not battery", noPower.title == "상태를 알 수 없음")
+check("unknown power is not battery", noPower.title == "Status Unknown")
 let closed = status { $0.lidClosed = true }
 check("closed on AC with service and display holds", closed.updateWaitReason == nil && closed.serviceWaitReason == nil)
 for (thermal, percent, ok) in [
@@ -137,12 +136,12 @@ check(
     status {
         $0.lidClosed = true
         $0.power = "battery"
-    }.updateWaitReason == "전원을 연결하세요")
+    }.updateWaitReason == "Connect power")
 let docked = status {
     ($0.lidClosed, $0.clamshellSleeps, $0.phase) = (true, false, "released")
     ($0.sleepDisabled, $0.owned, $0.displayHeld, $0.displayRequested) = (false, false, false, false)
 }
-check("closed and off it says what the update waits for", docked.updateWaitReason == "덮개를 여세요")
+check("closed and off it says what the update waits for", docked.updateWaitReason == "Open the lid")
 let blocked = [
     DaemonStatus(), status { $0.fresh = false }, noPower, status { $0.lidClosed = nil },
     status {
@@ -168,12 +167,12 @@ let many = (0..<150).map { line($0 % 2 == 0 ? "holding" : "released", $0) }.join
 let logs = LogEvent.read(many)
 check(
     "only the latest changes, newest first",
-    logs.complete && logs.events.count == LogEvent.limit && logs.events.first?.title == "꺼짐")
+    logs.complete && logs.events.count == LogEvent.limit && logs.events.first?.title == "Turned off")
 check("no raw output on screen", logs.events.allSatisfy { !$0.title.contains("private") })
 let repeated = ["holding", "start", "holding", "power", "holding"].enumerated().map { line($1, $0) }
 check(
     "a restarted service is not a new change",
-    LogEvent.read(repeated.joined(separator: "\n")).events.map(\.title) == ["켜짐"])
+    LogEvent.read(repeated.joined(separator: "\n")).events.map(\.title) == ["Turned on"])
 let pauses = LogEvent.read(
     [
         line("holding", 1), line("battery_low", 2), line("released", 3),
@@ -182,11 +181,18 @@ let pauses = LogEvent.read(
     ].joined(separator: "\n"))
 check(
     "a pause explains why it turned off, and only then",
-    pauses.events.map(\.title) == ["꺼짐", "켜짐", "배터리 부족으로 중지됨", "켜짐"])
+    pauses.events.map(\.title) == ["Turned off", "Turned on", "Paused: Low Battery", "Turned on"])
+let unreadPause = [
+    line("holding", 1), line("battery_low", 2).replacing("{", with: #"{"pct":-1,"#), line("released", 3),
+]
+check(
+    "a pause without a battery level is called that in the log too",
+    LogEvent.read(unreadPause.joined(separator: "\n")).events.map(\.title)
+        == ["Paused: Battery Unreadable", "Turned on"])
 let folded = LogEvent.read([line("sleep", 7), line("sleep", 6), line("system_sleep", 8)].joined(separator: "\n"))
-check("a request to sleep isn’t sleep yet", folded.events.map(\.title) == ["깨어남", "절전 요청"])
+check("a request to sleep isn’t sleep yet", folded.events.map(\.title) == ["Woke up", "Asked to sleep"])
 let tie = LogEvent.read([line("released", 2), line("holding", 2)].joined(separator: "\n"))
-check("keep original sequence for equal timestamps", tie.events.map(\.title) == ["켜짐", "꺼짐"])
+check("keep original sequence for equal timestamps", tie.events.map(\.title) == ["Turned on", "Turned off"])
 func moment(_ event: String, _ minute: Int, _ phase: String, _ power: String, _ lid: String, slept: Int = 0) -> String {
     let time = String(format: "%02d:%02d", 1 + minute / 60, minute % 60)
     return #"{"timestamp":"2026-12-01T\#(time):00.000Z","event":"\#(event)","message":"","phase":"\#(phase)","#
@@ -207,7 +213,8 @@ let trip = [
 check(
     "lid, power, displays and real sleep are in the list, each once",
     titles(trip) == [
-        "덮개 열림", "전원 연결됨", "깨어남 (28분 절전)", "외장 화면 끊김", "꺼짐", "전원 끊김", "덮개 닫힘", "켜짐",
+        "Lid opened", "Plugged in", "Woke up (asleep 28m)", "External display disconnected", "Turned off", "Unplugged",
+        "Lid closed", "Turned on",
     ])
 check(
     "a reading that is missing for a moment is no change",
@@ -218,8 +225,8 @@ check(
 func woke(_ minute: Int, _ slept: Int) -> String { moment("system_sleep", minute, "", "", "", slept: slept * 60) }
 check(
     "a night with moments awake is one sleep, a morning awake is not",
-    titles([woke(60, 55), woke(121, 60), woke(300, 120)]) == ["깨어남 (2시간 절전)", "깨어남 (1시간 55분 절전)"])
-func usage(_ lines: [String], minute: Int) -> (closed: Int, battery: Int, pauses: [SafetyStop: Int]) {
+    titles([woke(60, 55), woke(121, 60), woke(300, 120)]) == ["Woke up (asleep 2h)", "Woke up (asleep 1h 55m)"])
+func usage(_ lines: [String], minute: Int) -> (closed: Int, battery: Int, pauses: Int) {
     let now = ISO8601DateFormatter().date(from: "2026-12-01T01:00:00Z") ?? .distantPast
     let u = LogEvent.read(lines.joined(separator: "\n"), now: now.addingTimeInterval(Double(minute * 60))).usage
     return (Int(u.closed / 60), Int(u.battery / 60), u.pauses)
@@ -230,47 +237,47 @@ let day = [
     moment("thermal", 30, "thermal", "battery", "closed"), moment("released", 30, "thermal", "battery", "closed"),
     moment("snapshot", 45, "thermal", "battery", "closed"),
 ]
-check("the week adds up", usage(day, minute: 60) == (25, 5, [.heat: 1]))
+check("the week adds up", usage(day, minute: 60) == (25, 5, 1))
 check(
     "it counts up to now, but not hours without a line",
-    usage(Array(day.prefix(4)), minute: 35) == (30, 10, [:])
-        && usage(Array(day.prefix(4)), minute: 600) == (40, 20, [:]))
+    usage(Array(day.prefix(4)), minute: 35) == (30, 10, 0)
+        && usage(Array(day.prefix(4)), minute: 600) == (40, 20, 0))
 check(
     "neither sleep nor a stopped service counts",
     usage(
         [
             moment("holding", 0, "holding", "AC", "closed"),
             moment("system_sleep", 15, "holding", "AC", "closed", slept: 600), line("stop", 0),
-        ].map { $0.replacingOccurrences(of: "01:00:00.100", with: "01:20:00.000") }, minute: 90) == (10, 0, [:]))
+        ].map { $0.replacingOccurrences(of: "01:00:00.100", with: "01:20:00.000") }, minute: 90) == (10, 0, 0))
 check(
     "the time before a long sleep counts",
     usage(
         [
             moment("snapshot", 0, "holding", "AC", "closed"),
             moment("system_sleep", 40, "holding", "AC", "closed", slept: 1800),
-        ], minute: 40) == (10, 0, [:]))
+        ], minute: 40) == (10, 0, 0))
 func flagged(_ event: String, _ minute: Int, _ phase: String, sd: Int) -> String {
     moment(event, minute, phase, "battery", "closed").replacingOccurrences(
         of: #""event""#, with: #""sd":"\#(sd)","event""#)
 }
 let requested = flagged("holding", 0, "holding", sd: 0)
-check("nor does a hold that macOS turned down", usage([requested], minute: 10) == (0, 0, [:]))
+check("nor does a hold that macOS turned down", usage([requested], minute: 10) == (0, 0, 0))
 check(
     "a request is on only once macOS says so",
     titles([requested]).isEmpty && titles([requested, flagged("snapshot", 5, "holding", sd: 0)]).isEmpty
-        && titles([requested, flagged("changed", 1, "holding", sd: 1)]) == ["켜짐"]
+        && titles([requested, flagged("changed", 1, "holding", sd: 1)]) == ["Turned on"]
         && titles([requested, flagged("released", 1, "released", sd: 0), flagged("changed", 2, "released", sd: 1)])
-            == ["꺼짐"]
+            == ["Turned off"]
 )
 check(
     "so is one after another app turned it off",
-    titles([flagged("holding", 0, "holding", sd: 1), flagged("conflict", 20, "holding", sd: 0)]) == ["켜짐"]
+    titles([flagged("holding", 0, "holding", sd: 1), flagged("conflict", 20, "holding", sd: 0)]) == ["Turned on"]
         && titles([flagged("conflict", 20, "holding", sd: 0), flagged("changed", 21, "holding", sd: 1)])
-            == ["다른 앱이 꺼서 다시 켜짐"]
+            == ["Turned on again after another app"]
 )
 check(
     "a stop that changed nothing isn’t counted",
-    usage([line("battery_low", 1), line("closed_limit", 2)], minute: 5).pauses.isEmpty)
+    usage([line("battery_low", 1), line("closed_limit", 2)], minute: 5).pauses == 0)
 func stopped(_ minute: Int, restarts: Bool) -> String {
     moment("stop", minute, "holding", "battery", "closed").replacingOccurrences(
         of: #""event""#, with: #""restarts":\#(restarts),"event""#)
@@ -279,9 +286,9 @@ let held = flagged("holding", 0, "holding", sd: 1)
 let resumed = [flagged("snapshot", 30, "holding", sd: 0), flagged("changed", 30, "holding", sd: 1)]
 check(
     "switching the service off and on is off and on",
-    titles([held, stopped(10, restarts: false)]) == ["꺼짐", "켜짐"]
-        && titles([held, stopped(10, restarts: false)] + resumed) == ["켜짐", "꺼짐", "켜짐"])
-check("restarting it is neither", titles([held, stopped(10, restarts: true)] + resumed) == ["켜짐"])
+    titles([held, stopped(10, restarts: false)]) == ["Turned off", "Turned on"]
+        && titles([held, stopped(10, restarts: false)] + resumed) == ["Turned on", "Turned off", "Turned on"])
+check("restarting it is neither", titles([held, stopped(10, restarts: true)] + resumed) == ["Turned on"])
 let week = (0..<3_000).map { moment("snapshot", $0 % 1_200, "holding", "AC", "closed") }.joined(separator: "\n")
 let reading = Date()
 _ = LogEvent.read(week)
@@ -292,7 +299,7 @@ func started(_ version: String, _ second: Int) -> String {
 let versions = [started("0.6.0", 1), started("0.6.0", 2), started("0.7.0", 3), started("private", 4)]
 check(
     "only a new version of the service is worth a line",
-    LogEvent.read(versions.joined(separator: "\n")).events.map(\.title) == ["0.7.0 버전으로 업데이트"])
+    LogEvent.read(versions.joined(separator: "\n")).events.map(\.title) == ["Updated to 0.7.0"])
 check(
     "empty logs are distinct from failure", LogEvent.read("").complete && !LogEvent.read("", commandOK: false).complete)
 let partial = LogEvent.read(line("holding", 1) + "\nmalformed")
@@ -330,7 +337,7 @@ check(
         && !exported.joined().contains("Private"))
 check(
     "an exported log still reads like the log",
-    LogEvent.read(exported.joined(separator: "\n")).events.map(\.title) == ["꺼짐", "켜짐"])
+    LogEvent.read(exported.joined(separator: "\n")).events.map(\.title) == ["Turned off", "Turned on"])
 func missing(_ lines: [String]) -> [String] {
     lines.compactMap { text in
         let fields = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: String]
@@ -489,7 +496,7 @@ check(
     ])
 check(
     "durations read naturally",
-    [1, 60, 61, 240].map(DaemonStatus.duration) == ["1분", "1시간", "1시간 1분", "4시간"])
+    [1, 60, 61, 240].map(DaemonStatus.duration) == ["1m", "1h", "1h 1m", "4h"])
 check(
     "closing the lid matters only without an external display",
     closed.sleepsAtOnce && !ready.sleepsAtOnce
@@ -498,25 +505,13 @@ check(
             $0.clamshellSleeps = false
         }.sleepsAtOnce)
 
-let measured = status {
-    ($0.battery, $0.thermalPressure, $0.lidClosed) = (80, 0, true)
-    ($0.charging, $0.celsius) = (false, 31)
+func level(_ percent: Int, _ minutes: Int?, charging: Bool = false, on power: String = "battery") -> String? {
+    status { ($0.battery, $0.minutes, $0.charging, $0.power) = (percent, minutes, charging, power) }.charge
 }
-var unplugged = measured
-(unplugged.power, unplugged.discharging, unplugged.minutes) = ("battery", true, 200)
-(unplugged.battery, unplugged.thermalPressure, unplugged.celsius) = (19, 3, nil)
 check(
-    "measurements read naturally",
-    measured.vitals.map(\.short) == ["80%", "31°C", "닫힘"]
-        && measured.vitals.map(\.full) == ["80% · 전원 연결됨", "31°C", "닫힘"] && !measured.vitals.contains(where: \.alert))
-check(
-    "a limit that is reached stands out",
-    unplugged.vitals.map(\.full) == ["19% · 3시간 20분 남음", "macOS 과열 경고", "닫힘"]
-        && unplugged.vitals.map(\.short) == ["19% · 3시간 20분", "과열", "닫힘"]
-        && unplugged.vitals.map(\.alert) == [true, true, false])
-unplugged.power = "unknown"
-check("an unknown supply is not called plugged in", unplugged.vitals.first?.full == "19%")
-check("a silent service has no measurements", status { $0.fresh = false }.vitals.isEmpty)
+    "the battery is worth a line only while it drains",
+    level(19, 200) == "Battery 19%, 3h 20m" && level(64, nil) == "Battery 64%" && level(64, 65, on: "AC") == nil)
+check("the time to a full battery is not the time left", level(64, 65, charging: true) == "Battery 64%")
 
 let start = ContinuousClock.now
 var next = ready.choice
@@ -584,22 +579,23 @@ func stopped(_ celsius: Int, _ pressure: Int, on power: String) -> DaemonStatus 
         ($0.celsius, $0.thermalPressure, $0.power, $0.choice.unlimited) = (celsius, pressure, power, true)
     }
 }
-check("stopped by macOS just below the limit", stopped(48, 3, on: "AC").pause?.note == "배터리 48°C · 47°C 미만이면 켜짐")
+func reason(_ s: DaemonStatus) -> [String?] { [s.pause?.cause, s.pause?.resume] }
 check(
-    "a warning only once macOS itself warns, everywhere in the panel",
-    ["AC", "battery"].allSatisfy { power in
-        stopped(38, 3, on: power).pause?.note == "macOS 과열 경고 · 끝나면 켜짐"
-            && stopped(38, 3, on: power).vitals.contains { $0.short == "38°C" && $0.full == "38°C · macOS 과열 경고" }
+    "stopped by macOS just below the limit",
+    reason(stopped(48, 3, on: "AC")) == ["Battery at 48°C", "Resumes below 47°C"])
+check(
+    "a warning only once macOS itself warns",
+    ["AC", "battery"].allSatisfy {
+        reason(stopped(38, 3, on: $0)) == ["macOS heat warning", "Resumes when the warning ends"]
     })
 check(
     "on battery it stops one level sooner, and says at which",
-    stopped(38, 2, on: "battery").pause?.note == "macOS 발열 단계 2/4 · 1 이하면 켜짐"
-        && stopped(38, 2, on: "battery").vitals.contains { $0.short == "38°C" && $0.full == "38°C" && $0.alert })
+    reason(stopped(38, 2, on: "battery")) == ["macOS heat level 2", "Resumes at level 1"])
 check(
     "without a number it promises none",
-    [stopped(38, 1, on: "battery"), stopped(38, 2, on: "AC")].allSatisfy { $0.pause?.note == "온도가 내려가면 켜짐" })
-let justCut = status { ($0.power, $0.battery, $0.charging, $0.minutes) = ("battery", 64, true, 65) }
-check("the time to a full battery is not the time left", justCut.vitals.first?.full == "64%")
+    [stopped(38, 1, on: "battery"), stopped(38, 2, on: "AC")].allSatisfy {
+        reason($0) == [nil, "Resumes when it cools down"]
+    })
 
 func told(_ options: Options, _ states: DaemonStatus..., after: Double = 0) -> [Notice.Kind] {
     told(options, after: after, states)
@@ -698,10 +694,10 @@ func warnings(_ reports: (at: Double, before: Int)...) -> [String] {
         notices.next(s, Options(alerts: Alerts(ending: report.before)), now: now.addingTimeInterval(report.at))
     }.map(\.title)
 }
-check("the time that is really left", warnings((0, 1), (720, 1), (725, 10)) == ["3분 뒤 꺼집니다"])
+check("the time that is really left", warnings((0, 1), (720, 1), (725, 10)) == ["Turns off in 3 min"])
 check(
     "a later warning chosen after the first",
-    warnings((0, 10), (301, 10), (400, 1), (841, 1)) == ["10분 뒤 꺼집니다", "1분 뒤 꺼집니다"])
+    warnings((0, 10), (301, 10), (400, 1), (841, 1)) == ["Turns off in 10 min", "Turns off in 1 min"])
 check(
     "a paused time has no end to announce, until it goes on",
     told(every, paused, paused, paused, after: 10).isEmpty
@@ -767,6 +763,29 @@ var foreignly = dark
 foreignly.sleepDisabled = true
 check("another app keeps it on", ranOut((0, timing), (61, foreignly), (200, foreignly)) == 0)
 
+func heard(_ reports: DaemonStatus...) -> [Cue] {
+    var cues = Cues()
+    return reports.compactMap { cues.next($0) }
+}
+var lidDown = ready
+lidDown.lidClosed = true
+check(
+    "a sound for on, closing the lid while on, and off",
+    heard(dark, ready, lidDown, ready, dark) == [.on, .closed, .off])
+check("a pause has its own, and going on again sounds like on", heard(ready, hot, ready) == [.paused, .on])
+let unread = status { $0.sleepDisabled = nil }
+check("a pause sounds before the Mac can sleep, and once", heard(ready, pausing, hot) == [.paused])
+check("off sounds while another app keeps it on", heard(ready, foreign) == [.off])
+check("no sound for a reading that failed", heard(ready, unread, ready).isEmpty)
+check(
+    "on sounds once macOS stops refusing, not when the service sets it again",
+    heard(dark, refused, ready) == [.on] && heard(ready, pending, ready).isEmpty)
+let blind = status { ($0.phase, $0.sleepDisabled) = ("thermal", nil) }
+check("a pause sounds even if the setting can't be read", heard(ready, blind, hot) == [.paused])
+check(
+    "nothing at the first report, for no change, or for a lid closed while off",
+    heard(ready, ready, status { $0.fresh = false }, ready).isEmpty && heard(dark, shut).isEmpty)
+
 let suite = FileManager.default.temporaryDirectory.appending(path: "LidwardPreferencesTests.\(UUID().uuidString)").path
 let store = UserDefaults(suiteName: suite)!
 func preferences(_ old: [String: Any] = [:]) -> Preferences {
@@ -777,7 +796,7 @@ func preferences(_ old: [String: Any] = [:]) -> Preferences {
 check("a new user starts with nothing on", preferences().options == Options())
 let kept = preferences()
 let changed = Options(
-    updates: .install, countdown: true, alerts: Alerts(paused: true, ending: 1, heat: 10), ending: .sleep,
+    updates: .install, countdown: true, sounds: true, alerts: Alerts(paused: true, ending: 1, heat: 10), ending: .sleep,
     idleMinutes: 10, idleFloor: 0, wifiMinutes: 10)
 kept.options = changed
 kept.removeLeftovers()

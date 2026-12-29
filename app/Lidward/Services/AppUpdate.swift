@@ -14,19 +14,19 @@ enum AppUpdate {
         var message: String {
             switch self {
             case .network:
-                tr("GitHub에 연결하지 못했습니다. 잠시 후 다시 시도하세요.", "Couldn’t reach GitHub. Try again later.")
+                tr("Couldn’t reach GitHub. Try again later.", "GitHub에 연결하지 못했습니다. 잠시 후 다시 시도하세요.")
             case .format, .untrusted:
-                tr("파일을 믿을 수 없어 설치하지 않았습니다.", "Not installed: the download couldn’t be verified.")
+                tr("Not installed: the download couldn’t be verified.", "파일을 믿을 수 없어 설치하지 않았습니다.")
             case .incompatible:
-                tr("이 Mac에서 쓸 수 없는 버전입니다.", "This version can’t run on this Mac.")
+                tr("This version can’t run on this Mac.", "이 Mac에서 쓸 수 없는 버전입니다.")
             case .installed:
-                tr("앱에 붙인 아이콘이나 태그를 지우거나 앱을 다시 받으세요.", "Remove the app’s custom icon or tag, or download it again.")
+                tr("Remove the app’s custom icon or tag, or download it again.", "앱에 붙인 아이콘이나 태그를 지우거나 앱을 다시 받으세요.")
             case .file:
-                tr("설치하지 못했습니다. 저장 공간과 쓰기 권한을 확인하세요.", "Couldn’t install. Check free space and permissions.")
+                tr("Couldn’t install. Check free space and permissions.", "설치하지 못했습니다. 저장 공간과 쓰기 권한을 확인하세요.")
             case .launch:
-                tr("설치하지 못해 이전 버전으로 되돌렸습니다.", "The update failed, so the previous version was restored.")
+                tr("The update failed, so the previous version was restored.", "설치하지 못해 이전 버전으로 되돌렸습니다.")
             case .restore:
-                tr("Lidward를 다시 설치하세요.", "Please reinstall Lidward.")
+                tr("Please reinstall Lidward.", "Lidward를 다시 설치하세요.")
             }
         }
     }

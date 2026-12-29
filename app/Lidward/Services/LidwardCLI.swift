@@ -81,7 +81,7 @@ enum LidwardCLI {
                 "-e", "do shell script (item 1 of argv) with administrator privileges with prompt (item 2 of argv)",
                 "-e", "end run",
                 "\(path) install 2>&1",
-                tr("Lidward가 절전 방지에 필요한 구성 요소를 설치합니다.", "Lidward needs to install what keeps your Mac awake."),
+                tr("Lidward needs to install what keeps your Mac awake.", "Lidward가 절전 방지에 필요한 구성 요소를 설치합니다."),
             ], timeout: nil)
         r.cancelled = r.output.contains("(-128)")
         return r

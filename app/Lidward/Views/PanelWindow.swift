@@ -77,6 +77,7 @@ final class PanelWindow: NSPanel {
         self.button = button
         let corner = NSRect(x: screen.frame.maxX, y: screen.visibleFrame.maxY, width: 0, height: 0)
         origin = (Self.placed(bar.frame, on: screen.frame) ? bar.frame : corner, screen.frame)
+        model.panelOpen = true
         onVisibilityChange?(true)
         place()
         makeKeyAndOrderFront(nil)
@@ -115,6 +116,7 @@ final class PanelWindow: NSPanel {
         monitors.forEach(NSEvent.removeMonitor)
         monitors.removeAll()
         orderOut(nil)
+        model.panelOpen = false
         button?.highlight(false)
         onVisibilityChange?(false)
     }

@@ -37,18 +37,18 @@ final class UpdateController {
     var ready: Bool { waitReason != nil && !recoveryRequired }
     var buttonTitle: String {
         guard let pending else { return Words.checkForUpdates }
-        if retryAfterRollback { return tr("\(pending.version) 다시 설치", "Reinstall \(pending.version)") }
-        return automatic ? tr("다시 확인", "Check Again") : tr("\(pending.version) 설치", "Install \(pending.version)")
+        if retryAfterRollback { return tr("Reinstall \(pending.version)", "\(pending.version) 다시 설치") }
+        return automatic ? tr("Check Again", "다시 확인") : tr("Install \(pending.version)", "\(pending.version) 설치")
     }
-    private static var language: String { tr("ko", "en") }
-    private static var current: String { tr("최신 버전", "Up to date") }
+    private static var language: String { tr("en", "ko") }
+    private static var current: String { tr("Up to date", "최신 버전") }
 
     var note: String? {
         if !message.isEmpty { return message }
         guard !ready else { return nil }
         return key == nil
-            ? tr("업데이트를 지원하지 않는 빌드입니다", "This build doesn’t update itself")
-            : tr("응용 프로그램 폴더로 옮긴 뒤 다시 여세요", "Move Lidward to Applications and open it again")
+            ? tr("This build doesn’t update itself", "업데이트를 지원하지 않는 빌드입니다")
+            : tr("Move Lidward to Applications and open it again", "응용 프로그램 폴더로 옮긴 뒤 다시 여세요")
     }
 
     func start(waitReason: @escaping (_ recheck: Bool) -> String?) {
@@ -97,8 +97,8 @@ final class UpdateController {
             message = reason ?? AppUpdate.Failure.launch.message
             return
         }
-        let found = tr("업데이트 \(release.version) 있음", "Update \(release.version) available")
-        message = reason.map { "\(found) · \($0)" } ?? found
+        let found = tr("Update \(release.version) available", "업데이트 \(release.version) 있음")
+        message = reason.map { "\(found). \($0)" } ?? found
     }
 
     private func check(manual: Bool) {
@@ -125,7 +125,7 @@ final class UpdateController {
         if defaults.string(forKey: "blockedUpdate") == release.version {
             guard defaults.string(forKey: "rolledBackUpdate") == release.version else {
                 message = tr(
-                    "설치에 실패한 \(release.version) 버전은 건너뜀", "Skipping \(release.version), which failed to install")
+                    "Skipping \(release.version), which failed to install", "설치에 실패한 \(release.version) 버전은 건너뜀")
                 return
             }
             guard manual else {
@@ -146,7 +146,7 @@ final class UpdateController {
         defaults.set(pending == nil ? Self.language : nil, forKey: "updateLanguage")
     }
 
-    private var retryMessage: String { tr("잠시 후 다시 시도", "Trying again shortly") }
+    private var retryMessage: String { tr("Trying again shortly", "잠시 후 다시 시도") }
 
     private func install(_ release: AppUpdate.Release) {
         guard let key else { return }
@@ -204,8 +204,8 @@ final class UpdateController {
         self.percent = percent < 100 ? percent : nil
         message =
             percent < 100
-            ? tr("\(release.version) 받는 중 · \(percent)%", "Downloading \(release.version) · \(percent)%")
-            : tr("\(release.version) 설치 중", "Installing \(release.version)")
+            ? tr("Downloading \(release.version), \(percent)%", "\(release.version) 받는 중, \(percent)%")
+            : tr("Installing \(release.version)", "\(release.version) 설치 중")
         changed?()
     }
 

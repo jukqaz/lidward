@@ -15,7 +15,7 @@ enum PanelTests {
         alarm(180)
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.prohibited)
-        Language.korean = true
+        Language.korean = false
         MainActor.assumeIsolated {
             switch CommandLine.arguments.dropFirst().first {
             case "looks":
@@ -38,8 +38,8 @@ enum PanelTests {
     }
 
     static func inBoth(_ body: () -> Bool) -> Bool {
-        defer { Language.korean = true }
-        return [true, false].allSatisfy {
+        defer { Language.korean = false }
+        return [false, true].allSatisfy {
             Language.korean = $0
             return body()
         }
@@ -144,11 +144,11 @@ enum PanelTests {
         let icons = MenuBarIcon.Glyph.allCases.map { MenuBarIcon.image($0) }
         let drawings = Set(icons.compactMap(\.tiffRepresentation))
         let family: [Icon] = [
-            .open, .closed, .temperature, .battery(5), .battery(80), .powered, .unlimited, .power, .gear, .pause,
-            .gauge, .apps, .tool, .log, .paused, .trouble, .slept, .woke, .update, .display,
+            .open, .closed, .battery(5), .battery(80), .powered, .gear, .pause, .gauge, .tool, .log, .paused,
+            .trouble, .slept, .woke, .update, .display,
         ]
         let symbols = Set(family.map(\.image).filter(\.isTemplate).compactMap(\.tiffRepresentation))
-        check("symbols", symbols.count == family.count, "창 안의 기호 \(symbols.count)개가 모두 다르게 그려짐")
+        check("symbols", symbols.count == family.count, "all \(symbols.count) symbols are drawn, each differently")
         let model = AppState()
         let dark = [PanelWindow(model: model), SettingsWindow(model: model), Dialogs.sleeping().window]
             .allSatisfy { $0.effectiveAppearance.name == .darkAqua }
@@ -156,7 +156,7 @@ enum PanelTests {
             "appearance",
             dark && drawings.count == MenuBarIcon.Glyph.allCases.count
                 && icons.allSatisfy { $0.isTemplate && $0.size == MenuBarIcon.size },
-            "창 세 가지 모두 다크 · 서로 다른 템플릿 아이콘 \(drawings.count)개")
+            "three dark windows, \(drawings.count) different template icons")
 
         let times = [
             "off": nil, "timer-off": "1:59:48", "timer-closed": "0:09", "unlimited": nil, "power": nil,
@@ -176,27 +176,29 @@ enum PanelTests {
         }
         check(
             "menu bar", wrong.isEmpty,
-            wrong.isEmpty ? "남은 시간은 아이콘 옆에 초까지, 나머지는 모두 같은 크기의 아이콘 하나" : "\(wrong.keys.sorted())")
+            wrong.isEmpty
+                ? "the time left to the second next to the icon, everything else in one icon of the same size"
+                : "\(wrong.keys.sorted())")
 
         let text = contrast(Palette.on)
-        check("contrast", text >= 4.5, String(format: "강조색 위 검은 글자 %.1f∶1", text))
+        check("contrast", text >= 4.5, String(format: "black on the accent colour %.1f:1", text))
 
         let stand = Stand { PanelView(model: $0) }
         var sizes: [String: String] = [:]
         _ = inBoth {
             for item in Samples.all {
                 let size = stand.show(item.state)
-                let key = "\(Int(size.width))×\(Int(size.height))"
+                let key = "\(Int(size.width))x\(Int(size.height))"
                 if sizes[key] == nil { sizes[key] = "\(item.name) \(Language.korean ? "ko" : "en")" }
             }
             return true
         }
         stand.close()
         let all = sizes.keys.sorted()
-        let right = all.count == 3 && all.allSatisfy { $0.hasPrefix("320×") }
+        let right = all.count == 3 && all.allSatisfy { $0.hasPrefix("320x") }
         check(
             "size", right,
-            "상태 \(Samples.all.count)개 × 언어 2개 · 평소, 설치, 켜져 있는 이전 서비스 세 가지 크기 "
+            "\(Samples.all.count) states in 2 languages, three sizes: usual, setup, an older service that is on "
                 + all.map { right ? $0 : "\($0)(\(sizes[$0] ?? ""))" }.joined(separator: ", ") + "pt")
 
         let frame = NSSize(width: 320, height: 240)
@@ -209,93 +211,91 @@ enum PanelTests {
         let waiting =
             PanelWindow.placed(bar, on: screen)
             && !PanelWindow.placed(NSRect(origin: .zero, size: bar.size), on: screen)
-        check("placement", placed && waiting, "왼쪽 끝·가운데·오른쪽 끝에서 화면 안에 표시 · 아이콘이 자리 잡은 뒤 열림")
+        check(
+            "placement", placed && waiting, "on the screen at the left, middle and right, once the icon has its place")
     }
 
     static func words() {
-        let wrong = Samples.all.filter {
-            let end = $0.state.status.clock ?? ""
-            return $0.state.headline != $0.headline || $0.state.glyph != $0.glyph
-                || $0.state.note != $0.note.replacingOccurrences(of: "#", with: end)
+        let wrong = Samples.all.compactMap { item in
+            let (state, story) = (item.state, item.state.story)
+            let title = story.title.isEmpty ? state.countdown ?? "" : story.title.oneLine
+            let note = story.notes.map(\.oneLine).joined(separator: ", ")
+            let expected = item.note.replacingOccurrences(of: "#", with: state.status.clock ?? "")
+            return (title, note, state.glyph) == (item.headline, expected, item.glyph)
+                ? nil : "\(item.name): \(title) / \(note)"
         }
         check(
             "states", wrong.isEmpty,
-            wrong.isEmpty
-                ? "상태 \(Samples.all.count)개의 아이콘·큰 글자·설명"
-                : wrong.map { "\($0.name): \($0.state.headline) / \($0.state.note)" }.joined(separator: ", "))
+            wrong.isEmpty ? "icon, title and notes of \(Samples.all.count) states" : wrong.joined(separator: "\n\t"))
 
-        let lit: [(String, Span, String?)] = [
-            ("timer-off", .minutes(120), nil), ("timer-over", .minutes(60), nil), ("timer-other", .minutes(300), nil),
-            ("unlimited", .minutes(0), nil), ("power", .power, nil), ("heat", .minutes(0), "46°C"),
-            ("heat-macos", .minutes(0), nil), ("low-weak", .minutes(0), nil),
+        let spans: [(String, Span)] = [
+            ("timer-off", .minutes(120)), ("timer-over", .minutes(60)), ("timer-other", .minutes(300)),
+            ("unlimited", .minutes(0)), ("power", .power), ("heat", .minutes(0)),
         ]
-        let dark = lit.filter { name, span, quoted in
-            var state = Samples.named(name)
-            if name == "low-weak" {
-                (state.status.battery, state.status.choice.floor, state.status.minutes) = (5, 25, nil)
-            }
-            return state.span != span || state.quoted?.short != quoted
-        }
-        check("chosen", dark.isEmpty, dark.isEmpty ? "고른 시간과 이유에 나온 온도만 강조" : "\(dark.map(\.0))")
+        let strays = spans.filter { Samples.named($0.0).span != $0.1 }.map(\.0)
+        check("chosen", strays.isEmpty, strays.isEmpty ? "the chosen time is marked" : "\(strays)")
 
-        Language.korean = false
+        let poses: [(String, MacPose)] = [
+            ("off", .init(face: .asleep)), ("timer-off", .init(face: .awake)),
+            ("power-cut", .init(face: .awake, lid: .closed)), ("open-only-closed", .init(face: .asleep, lid: .closed)),
+            ("other", .init(face: .awake)), ("other-closed", .init(face: .awake, lid: .closed)),
+            ("display", .init(face: .awake)),
+            ("heat", .init(face: .paused, lid: .closed)), ("low", .init(face: .paused)),
+            ("install", .init(face: .asleep)), ("old", .init(face: .awake)),
+        ]
+        let unlike = poses.filter { Samples.named($0.0).pose != $0.1 }.map(\.0)
+        check("pose", unlike.isEmpty, unlike.isEmpty ? "the drawn MacBook looks like the real one" : "\(unlike)")
+
         let cut = Samples.named("power-cut")
+        let timed = Samples.named("timer-off")
+        var dim = cut
+        dim.status.displayHeld = false
         let said = [
-            Samples.named("timer-off").spoken.contains("Off at"), cut.spoken.contains("20 sec"),
+            timed.spoken == "Keep Awake On, Off at \(timed.status.clock ?? "")", cut.spoken.contains("Unplugged"),
+            cut.spokenInMenuBar.hasSuffix("Unplugged, turning off, 20 seconds"),
+            cut.spokenInPanel.hasSuffix("Lid closed"),
             cut.spokenCountdown == "20 seconds", Samples.named("off").spokenCountdown.isEmpty,
+            Samples.named("heat").spoken == "Paused: Heat, Battery at 46°C, Resumes below 42°C",
+            Samples.named("low-unread").spoken == "Paused: Battery Unreadable, Resumes when plugged in",
+            dim.spokenInMenuBar == dim.spoken && dim.spokenCountdown.isEmpty,
+            Samples.named("install").spoken == "Setup Needed, Needs an admin password once",
             [Span.minutes(30), .minutes(60), .minutes(120), .power].map(\.spoken)
                 == ["30 minutes", "1 hour", "2 hours", "If Plugged In"],
         ]
-        Language.korean = true
-        check("spoken", !said.contains(false), "VoiceOver에 끝나는 시각과 남은 유예, 풀어 쓴 시간 \(said)")
+        check("spoken", !said.contains(false), "VoiceOver says the end, the wait, the cause and whole units \(said)")
 
-        let inner = PanelView.width - 2 * PanelView.space
-        var tight: Set<String> = []
-        func fit(_ text: String, _ font: NSFont, _ room: CGFloat) {
-            if width(text, font) > room { tight.insert("\(text) \(Int(width(text, font)))>\(Int(room))") }
-        }
         let spoken = inBoth {
             Samples.all.allSatisfy { item in
-                let s = item.state
-                let button = s.serviceStep.map { width($0.title, PanelView.label) + 38 } ?? 74
-                if s.headline == s.countdown {
-                    fit(s.headline, PanelView.time, inner - button)
-                } else {
-                    fit(s.headline, PanelView.word, (inner - button) / PanelView.shrink)
-                }
-                fit(s.note, PanelView.note, inner)
-                let words = s.headline == s.countdown ? [] : [s.headline]
-                return (words + [s.status.title, s.status.summary, s.note, s.spoken]).allSatisfy {
-                    hangul($0) == Language.korean
-                }
+                let story = item.state.story
+                return ([story.title] + story.notes + [item.state.status.title, item.state.spoken])
+                    .allSatisfy { $0.isEmpty || hangul($0) == Language.korean }
+            }
+        }
+
+        var tight: Set<String> = []
+        func fit(_ text: String, _ size: CGFloat, _ weight: NSFont.Weight, _ room: CGFloat) {
+            for line in text.split(separator: "\n").map(String.init) {
+                let used = width(line, .systemFont(ofSize: size, weight: weight))
+                if used > room { tight.insert("\(line) \(Int(used))>\(Int(room))") }
             }
         }
         _ = inBoth {
-            for minutes in Options.times + [15, 720] {
-                fit(Span.minutes(minutes).title, PanelView.label, (inner - 3 * PanelView.gap) / 4 - 24)
+            for item in Samples.all {
+                let story = item.state.story
+                fit(story.title, 19, .semibold, 140)
+                let notes = story.notes.flatMap { $0.split(separator: "\n").map(String.init) }
+                for (i, note) in notes.enumerated() { fit(note, 12, .regular, i == notes.count - 1 ? 200 : 140) }
             }
-            for span in [Span.minutes(0), .power] {
-                fit(span.title, PanelView.label, (inner - PanelView.gap) / 2 - 24 - 20)
+            let cell = (PanelView.width - 2 * PanelView.space - 4 - PanelView.last) / 4
+            for minutes in Options.times + Options.earlierTimes {
+                fit(Span.minutes(minutes).title, 13, .semibold, cell - 6)
             }
-            fit(DaemonStatus.on, PanelView.label, inner - width(PanelView.turnOff(), PanelView.label) - 36)
+            fit(Span.minutes(0).title, 13, .semibold, PanelView.last - 6)
             return true
         }
-        check("fit", tight.isEmpty, tight.isEmpty ? "두 언어의 모든 상태에서 잘리는 문구 없음" : tight.sorted().joined(separator: " / "))
-
-        var worst = Samples.holding
-        (worst.battery, worst.thermalPressure, worst.celsius, worst.lidClosed) = (100, 3, 45, true)
-        (worst.power, worst.minutes) = ("battery", 12 * 60 + 45)
-        let vitals = inBoth {
-            let used = worst.vitals.reduce(19) {
-                let symbol = $1.symbol.image.size
-                return $0 + symbol.width * 17 / symbol.height + 5 + width($1.short, PanelView.note) + PanelView.apart
-            }
-            let texts = [worst, Samples.named("unlimited-battery").status].flatMap {
-                $0.vitals.dropFirst()
-            }
-            return used <= inner && texts.allSatisfy { hangul($0.title) == Language.korean }
-        }
-        check("vitals", vitals, "배터리·온도·덮개 한 줄이 두 언어에서 넘치지 않음")
+        check(
+            "fit", tight.isEmpty,
+            tight.isEmpty ? "no text meets the MacBook or leaves its cell" : tight.sorted().joined(separator: " / "))
 
         let labels = inBoth {
             let titles =
@@ -306,23 +306,21 @@ enum PanelTests {
                 + [PanelView.settings(), PanelView.keep(), PanelView.howLong(), PanelView.turnOff()]
             return titles.allSatisfy { hangul($0) == Language.korean }
         }
-        check("language", spoken && labels, "한국어·영어 상태 \(Samples.all.count)개와 단추 문구가 섞이지 않음")
+        check("language", spoken && labels, "\(Samples.all.count) states and every button in one language at a time")
     }
 
     @MainActor static func panel() {
         let stand = Stand { PanelView(model: $0) }
-        let right = PanelView.width - 1
-        let last = 2 * PanelView.space + PanelView.line + PanelView.control / 2
-        let first = last + PanelView.control + PanelView.gap
-        func head(_ height: CGFloat) -> CGFloat { height - PanelView.space - PanelView.line - PanelView.large / 2 }
-        func sweep(_ y: CGFloat, step: CGFloat = 12) -> [MenuCommand] {
-            stand.sweep(from: NSPoint(x: 20, y: y), to: NSPoint(x: right, y: y), step: step)
+        func sweep(_ y: CGFloat) -> [MenuCommand] {
+            stand.sweep(from: NSPoint(x: 20, y: y), to: NSPoint(x: PanelView.width - 1, y: y))
         }
+        func top(_ height: CGFloat) -> CGFloat { height - PanelView.space - 14 }
         func press(_ name: String, _ edit: (inout MenuSnapshot) -> Void = { _ in }) -> [MenuCommand] {
             var state = Samples.named(name)
             edit(&state)
             let height = stand.show(state).height
-            return [head(height), first, last].flatMap { sweep($0) }
+            let last = PanelView.space + PanelView.cell / 2 + 1
+            return [top(height), last + PanelView.cell + 8, last].flatMap(sweep)
         }
 
         func times(_ minutes: [Int] = Options.times, power: Bool = true) -> [MenuCommand] {
@@ -332,24 +330,28 @@ enum PanelTests {
             ("off", .on(.minutes(0)), true), ("unlimited", .off, true), ("timer-off", .off, true),
             ("unlimited-battery", .off, false), ("power", .off, true), ("power-off", .on(.power), true),
             ("power-wait", .on(.minutes(0)), false), ("power-cut", .off, true), ("heat", .off, false),
-        ].filter { (item: (String, MenuCommand, Bool)) in press(item.0) != [item.1] + times(power: item.2) }
+        ].filter { (item: (String, MenuCommand, Bool)) in
+            press(item.0) != [item.1, .settings(nil)] + times(power: item.2)
+        }
         check(
             "switch", wrongRows.isEmpty,
             wrongRows.isEmpty
-                ? "어떤 상태에서도 켜기/끄기와 시간 고르기 · 배터리로 쓸 때는 전원 연결 동안만 막음" : "\(wrongRows.map { "\($0.0) \(press($0.0))" })")
+                ? "on, off, settings and every time in any state, only If Plugged In is blocked on battery"
+                : "\(wrongRows.map { "\($0.0) \(press($0.0))" })")
 
         let earlier = [
             (15, [15, 60, 120, 300]), (240, [30, 60, 120, 240]), (720, [30, 60, 120, 720]), (60, Options.times),
         ]
         .filter { last, shown in
-            press("off") { $0.lastTime = last } != [.on(.minutes(last))] + times(shown)
+            press("off") { $0.lastTime = last } != [.on(.minutes(last)), .settings(nil)] + times(shown)
         }
-        check("earlier time", earlier.isEmpty, "이전 버전에서 고른 15분·4시간·12시간은 다른 시간을 고를 때까지 그 자리에 남음")
+        check(
+            "earlier time", earlier.isEmpty, "15m, 4h and 12h from earlier versions stay until another time is chosen")
 
         var wrong: [String] = []
         for item in Samples.all where item.state.serviceStep != nil {
             let height = stand.show(item.state).height
-            let got = [head(height), last].flatMap { sweep($0, step: 16) }
+            let got = stand.sweep(from: NSPoint(x: 100, y: height - 50), to: NSPoint(x: 100, y: 8), step: 8)
             let service: [MenuCommand] = item.state.serviceStep?.enabled == true ? [.service] : []
             let lower: [MenuCommand] = item.state.status.canOnlyTurnOff && !item.state.busy ? [.off] : []
             if got != service + lower {
@@ -365,19 +367,19 @@ enum PanelTests {
         }
         check(
             "service", wrong.isEmpty,
-            wrong.isEmpty ? "설치·다시 설치·업데이트 단추 · 이전 서비스는 배터리에서도 끄기 · 할 수 없을 때 차단" : wrong.joined(separator: ", "))
+            wrong.isEmpty
+                ? "install, reinstall and update, an older service can be turned off on battery, blocked when it can’t work"
+                : wrong.joined(separator: ", "))
 
-        let locked = ["busy"].allSatisfy { press($0).isEmpty }
-        let line = PanelView.space + PanelView.line / 2
+        let locked = press("busy") == [.settings(nil)]
         let gear = [false, true].map { found in
             var state = Samples.named("power")
             state.updateFound = found
-            stand.show(state)
-            return sweep(line)
+            return sweep(top(stand.show(state).height)).filter { $0 != .off }
         }
         check(
             "safety", locked && gear == [[.settings(nil)], [.settings(.general)]],
-            "작업 중이거나 버전을 모를 때 고르기 차단 · 톱니만 설정으로 이어짐")
+            "nothing to choose while busy, only the gear leads to the settings")
         stand.close()
     }
 
@@ -427,8 +429,8 @@ enum PanelTests {
 
         let update: [MenuCommand] = [.update, set { $0.updates = .never }]
         let rest: [MenuCommand] = [
-            .login(false), set { $0.countdown = false }, set { $0.alerts.paused = false }, set { $0.alerts.ending = 0 },
-            set { $0.alerts.heat = 0 },
+            .login(false), set { $0.countdown = false }, set { $0.sounds = true }, set { $0.alerts.paused = false },
+            set { $0.alerts.ending = 0 }, set { $0.alerts.heat = 0 },
         ]
         expect("general", .general, update + rest + [.quit])
         expect("updating", .general, rest + [.quit]) { $0.updateBusy = true }
@@ -440,7 +442,7 @@ enum PanelTests {
         expect("busy", .general, []) { $0.busy = true }
 
         let first = [chose { $0.onPower = false }, chose { $0.powerWait = 0 }, set { $0.ending = .screen }]
-        let lid = [chose { $0.lid = .stay }]
+        let lid = [chose { $0.lid = .sleep }]
         let wifi = [set { $0.wifiMinutes = 0 }]
         let idle = [set { $0.idleMinutes = 0 }]
         expect("awake", .awake, first + lid + wifi + idle)
@@ -459,22 +461,26 @@ enum PanelTests {
             "awake bare", .awake,
             [
                 chose { ($0.onPower, $0.awakeClosed) = (true, false) }, first[2],
-                chose { ($0.onPower, $0.lid) = (false, .stay) },
+                chose { ($0.onPower, $0.lid) = (false, .sleep) },
             ]
                 + idle
         ) { $0 = bare }
 
-        expect("safety", .safety, [chose { $0.closedHours = 1 }])
+        expect("safety", .safety, [chose { $0.floor = 50 }, chose { $0.closedHours = 1 }, chose { $0.heat = 55 }])
         expect("status", .status, [.export])
         expect("status busy", .status, []) { $0.busy = true }
         check(
             tested.rawValue, wrong.isEmpty,
-            wrong.isEmpty ? "조작 \(count)번이 모두 제 값만 바꿈 · 할 수 없을 때는 해당 부분만 차단" : wrong.joined(separator: "\n\t"))
+            wrong.isEmpty
+                ? "\(count) controls each change only their own value, and only what can’t work is blocked"
+                : wrong.joined(separator: "\n\t"))
 
         guard tested == .awake || tested == .safety else { return }
         let moved = column(tested, SettingsView.width - 150, sample)
         func level(_ pick: (MenuCommand) -> Int?, _ range: ClosedRange<Int>, _ step: Int) -> String? {
-            moved.lazy.compactMap(pick).first { range.contains($0) && $0 % step == 0 }.map { "\($0) (\(step) 단위)" }
+            moved.lazy.compactMap(pick).first { range.contains($0) && $0 % step == 0 }.map {
+                "\($0) (steps of \(step))"
+            }
         }
         let options = sample.options
         let choice = sample.status.choice
@@ -492,7 +498,7 @@ enum PanelTests {
             ]
         check(
             "slider", levels.allSatisfy { $0 != nil },
-            "\(tested.title) " + levels.map { $0 ?? "없음" }.joined(separator: ", "))
+            "\(tested.title) " + levels.map { $0 ?? "none" }.joined(separator: ", "))
     }
 
     private static func asleep(_ command: MenuCommand) -> MenuCommand {
@@ -509,7 +515,7 @@ enum PanelTests {
 
     @MainActor static func window() {
         let sample = Samples.settings
-        let event = LogEvent(date: .now, kind: .on, title: "켜짐")
+        let event = LogEvent(date: .now, kind: .on, title: "Turned on")
         let stand = Stand { SettingsView(pane: .status, model: $0) }
         let heights = [(0, 0), (6, 0), (6, LogEvent.limit)].map { apps, events in
             stand.show(
@@ -525,8 +531,8 @@ enum PanelTests {
         let line = #"{"timestamp":"2026-01-01T03:04:05.000Z","event":"system_sleep","message":"\#(raw)"}"#
         check(
             "history",
-            grows && LogEvent.read(line).events.map(\.title) == ["깨어남"],
-            "빈 목록과 채운 목록 구분 · 가장 길 때 \(Int(heights[2]))pt · 원문 숨김")
+            grows && LogEvent.read(line).events.map(\.title) == ["Woke up"],
+            "empty and full lists differ, \(Int(heights[2])) pt at most, raw lines stay hidden")
 
         let afternoon = Calendar.current.date(bySettingHour: 13, minute: 45, second: 0, of: .now) ?? .now
         let clocks = inBoth {
@@ -534,23 +540,16 @@ enum PanelTests {
                 SettingsView.when(afternoon, hours: .oneToTwelve),
                 SettingsView.when(afternoon, hours: .zeroToTwentyThree)
             )
-            return twelve.contains(tr("오후 1:45", "1:45")) && day.contains("13:45") && day.hasPrefix(tr("오늘", "Today"))
+            return twelve.contains(tr("1:45", "오후 1:45")) && day.contains("13:45") && day.hasPrefix(tr("Today", "오늘"))
         }
-        check("clock", clocks, "최근 기록의 시각이 Mac의 12·24시간제를 따름")
+        check("clock", clocks, "times follow the Mac’s 12 or 24 hour clock")
 
         let tall = SettingsPane.allCases.filter { pane in
             let stand = Stand { SettingsView(pane: pane, model: $0) }
             defer { stand.close() }
             return !inBoth { stand.show(sample).height < 700 }
         }
-        check("height", tall.isEmpty, tall.isEmpty ? "모든 탭이 가장 작은 내장 화면에 들어감" : "\(tall)")
-
-        let awake = Stand { SettingsView(pane: .awake, model: $0) }
-        let notes = [true, false].map { can in
-            awake.show(Samples.snapshot { ($0.options.idleMinutes, $0.brightnessAvailable) = (0, can) }).height
-        }
-        awake.close()
-        check("brightness note", notes[1] < notes[0], "밝기를 바꿀 수 없는 화면에 0%를 약속하지 않음")
+        check("height", tall.isEmpty, tall.isEmpty ? "every tab fits the smallest built-in screen" : "\(tall)")
 
         let model = AppState()
         let window = SettingsWindow(model: model)
@@ -571,7 +570,7 @@ enum PanelTests {
             "structure",
             keys && titled && toolbar >= SettingsPane.allCases.count && window.toolbarStyle == .preference
                 && !window.styleMask.contains(.resizable) && !window.styleMask.contains(.miniaturizable),
-            "설정 탭 \(SettingsPane.allCases.count)개 · 표준 설정 창 · 한글 자판에서도 ⌘Q")
+            "\(SettingsPane.allCases.count) tabs in a standard settings window, ⌘Q with a Korean keyboard too")
 
         window.alphaValue = 0
         window.orderFrontRegardless()
@@ -591,7 +590,7 @@ enum PanelTests {
         UserDefaults.standard.removePersistentDomain(forName: ProcessInfo.processInfo.processName)
         check(
             "resize", resizing.allSatisfy(\.0) && resizing.contains(where: \.1),
-            "열린 설정 창이 탭과 항목에 맞춰 커지고 줄어듦")
+            "the open window grows and shrinks with its tab and rows")
 
         let panel = PanelWindow(model: model)
         panel.setFrameOrigin(NSPoint(x: -4000, y: -4000))
@@ -607,7 +606,9 @@ enum PanelTests {
         }
         for shown in [panel, window] { shown.orderOut(nil) }
         other.close()
-        check("click outside", open == [true, false], "설정 창을 누르면 패널이 닫힘 · 확인 창 같은 다른 창에는 열려 있음")
+        check(
+            "click outside", open == [true, false],
+            "a click on the settings closes the panel, one on another window doesn’t")
     }
 
     @MainActor static func dialogs() {
@@ -633,17 +634,17 @@ enum PanelTests {
             Dialogs.leaving(status, ending).informativeText
         }
         let warned = text(remote, .nothing) != text(Samples.holding, .nothing)
-        let after = "시간이 끝난 뒤의 동작"
+        let after = "when the time is up"
         let named = text(timed, .sleep).contains(after) && text(timed, .screen).contains(after)
         timed.lidClosed = true
         let quiet = [text(timed, .sleep), text(Samples.holding, .sleep), text(Samples.named("timer").status, .nothing)]
             .allSatisfy { !$0.contains(after) }
         let shown = Dialogs.installFailed(refusal).informativeText
         let repair =
-            shown.hasPrefix("/usr/local, /usr/local/libexec의 ") && shown.hasSuffix("\n\n" + command)
+            shown.hasPrefix("/usr/local, /usr/local/libexec can ") && shown.hasSuffix("\n\n" + command)
             && !Dialogs.installFailed("check external power").informativeText.contains("sudo")
         check(
             "dialogs", words && warned && named && quiet && repair,
-            "확인 창 6개 두 언어 · 덮은 채 끄기 경고 · 시간이 끝난 뒤의 동작 · 폴더 권한 복구 명령")
+            "6 dialogs in 2 languages, a warning with the lid closed, what stops at the end, the repair command")
     }
 }

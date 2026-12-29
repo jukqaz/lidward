@@ -27,24 +27,24 @@ extension UpdateController {
         for choice in [UpdateMode.notify, .install] {
             mode = choice
             try consider(release, manual: true)
-            precondition(buttonTitle == "0.5.0 다시 설치" && message == AppUpdate.Failure.launch.message)
+            precondition(buttonTitle == "Reinstall 0.5.0" && message == AppUpdate.Failure.launch.message)
             for _ in 0..<60 { tick() }
             precondition(!busy && rechecks == 0 && pending?.version == "0.5.0")
         }
         waitReason = { recheck in
             if recheck { rechecks += 1 }
-            return "전원을 연결하세요"
+            return "Connect power"
         }
         action()
-        precondition(!busy && rechecks == 1 && message.contains("전원"))
+        precondition(!busy && rechecks == 1 && message.contains("power"))
         AppUpdate.block(release.version)
         try consider(release, manual: true)
-        precondition(pending == nil && message.contains("건너뜀"))
+        precondition(pending == nil && message.contains("Skipping"))
     }
 
     fileprivate func checkSchedule() {
         waitReason = { _ in nil }
-        precondition(buttonTitle == "업데이트 확인")
+        precondition(buttonTitle == "Check for Updates")
         precondition(note == nil)
         message = Self.current
         precondition(note == Self.current)
@@ -56,17 +56,17 @@ extension UpdateController {
         changed = nil
         message = AppUpdate.Failure.network.message
         precondition(note == message)
-        showAvailable(.init(tagName: "v0.5.0", draft: false, prerelease: false, assets: []), reason: "전원을 연결하세요")
-        precondition(note?.contains("전원") == true)
+        showAvailable(.init(tagName: "v0.5.0", draft: false, prerelease: false, assets: []), reason: "Connect power")
+        precondition(note?.contains("power") == true)
         pending = .init(tagName: "v0.5.0", draft: false, prerelease: false, assets: [])
         schedule(after: 86_400)
         let relaunched = UpdateController()
         relaunched.restoreSchedule()
         precondition(relaunched.message.isEmpty && relaunched.nextCheck < Date())
         mode = .notify
-        precondition(buttonTitle == "0.5.0 설치" && message.hasPrefix("업데이트 0.5.0 있음"))
+        precondition(buttonTitle == "Install 0.5.0" && message.hasPrefix("Update 0.5.0 available"))
         mode = .install
-        precondition(buttonTitle == "다시 확인" && !busy)
+        precondition(buttonTitle == "Check Again" && !busy)
         var rechecks = 0
         waitReason = { recheck in
             if recheck { rechecks += 1 }
@@ -74,10 +74,10 @@ extension UpdateController {
         }
         retryInstallAfter = .now.advanced(by: .seconds(60))
         for _ in 0..<60 { tick() }
-        precondition(!busy && message.contains("잠시 후") && rechecks == 0)
-        waitReason = { _ in "전원을 연결하세요" }
+        precondition(!busy && message == "Update 0.5.0 available. Trying again shortly" && rechecks == 0)
+        waitReason = { _ in "Connect power" }
         tick()
-        precondition(!busy && message.hasPrefix("업데이트 0.5.0 있음") && message.contains("전원"))
+        precondition(!busy && message == "Update 0.5.0 available. Connect power")
         pending = nil
         defer {
             for key in ["updateCheckedVersion", "updateLanguage", "nextUpdateCheck", "updateResult"] {
@@ -98,13 +98,13 @@ extension UpdateController {
         same.mode = .notify
         same.mode = .install
         precondition(!same.busy && same.message == message)
-        Language.korean = false
-        let english = UpdateController()
-        english.restoreSchedule()
         Language.korean = true
-        precondition(english.message.isEmpty && english.nextCheck < Date())
+        let translated = UpdateController()
+        translated.restoreSchedule()
+        Language.korean = false
+        precondition(translated.message.isEmpty && translated.nextCheck < Date())
         failed(AppUpdate.Failure.installed)
-        precondition((3500...3600).contains(nextCheck.timeIntervalSinceNow) && note?.contains("태그") == true)
+        precondition((3500...3600).contains(nextCheck.timeIntervalSinceNow) && note?.contains("tag") == true)
     }
 
     fileprivate func checkFailedRestore() {
@@ -116,7 +116,7 @@ extension UpdateController {
         failed(AppUpdate.Failure.restore)
         let warning = note
         precondition(!ready && recoveryRequired && !canRunAdminTools)
-        precondition(warning?.contains("다시 설치") == true)
+        precondition(warning == AppUpdate.Failure.restore.message)
         tick()
         action()
         mode = .notify
@@ -176,7 +176,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
         if appVersion == "0.5.0" {
             guard AppHandoff.predecessor() != nil, testMode != "noStart" else { exit(5) }
         }
-        Language.korean = true
+        Language.korean = false
         let app = NSApplication.shared
         let delegate = Delegate()
         app.delegate = delegate

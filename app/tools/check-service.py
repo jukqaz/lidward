@@ -1,4 +1,3 @@
-"""Reject a stale service compatibility floor before signing or publishing."""
 from pathlib import Path
 import re
 import subprocess
