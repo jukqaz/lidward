@@ -24,7 +24,8 @@ check("a silent service hides the old state", status { $0.fresh = false }.title 
 let switchedOff = status { ($0.fresh, $0.switchedOff) = (false, true) }
 check(
     "a service switched off in System Settings is turned on there, not reinstalled",
-    switchedOff.title == "서비스 꺼짐" && switchedOff.serviceAction == "시스템 설정" && !switchedOff.holding)
+    switchedOff.title == "서비스 꺼짐" && switchedOff.serviceAction == "시스템 설정" && !switchedOff.holding
+        && switchedOff.updateWaitReason == switchedOff.summary)
 let old = status { ($0.version, $0.power) = ("0.10.1", "battery") }
 check(
     "an older service needs its update, and can be turned off without it", old.needsServiceUpdate && old.canOnlyTurnOff)
@@ -270,6 +271,17 @@ check(
 check(
     "a stop that changed nothing isn’t counted",
     usage([line("battery_low", 1), line("closed_limit", 2)], minute: 5).pauses.isEmpty)
+func stopped(_ minute: Int, restarts: Bool) -> String {
+    moment("stop", minute, "holding", "battery", "closed").replacingOccurrences(
+        of: #""event""#, with: #""restarts":\#(restarts),"event""#)
+}
+let held = flagged("holding", 0, "holding", sd: 1)
+let resumed = [flagged("snapshot", 30, "holding", sd: 0), flagged("changed", 30, "holding", sd: 1)]
+check(
+    "switching the service off and on is off and on",
+    titles([held, stopped(10, restarts: false)]) == ["꺼짐", "켜짐"]
+        && titles([held, stopped(10, restarts: false)] + resumed) == ["켜짐", "꺼짐", "켜짐"])
+check("restarting it is neither", titles([held, stopped(10, restarts: true)] + resumed) == ["켜짐"])
 let week = (0..<3_000).map { moment("snapshot", $0 % 1_200, "holding", "AC", "closed") }.joined(separator: "\n")
 let reading = Date()
 _ = LogEvent.read(week)
@@ -590,6 +602,9 @@ let justCut = status { ($0.power, $0.battery, $0.charging, $0.minutes) = ("batte
 check("the time to a full battery is not the time left", justCut.vitals.first?.full == "64%")
 
 func told(_ options: Options, _ states: DaemonStatus..., after: Double = 0) -> [Notice.Kind] {
+    told(options, after: after, states)
+}
+func told(_ options: Options, after: Double, _ states: [DaemonStatus]) -> [Notice.Kind] {
     var notices = Notices()
     return states.enumerated().flatMap { i, s in
         notices.next(s, options, now: now.addingTimeInterval(Double(i) * after)).map(\.kind)
@@ -638,6 +653,25 @@ check(
 check(
     "again after the lid was open",
     told(every, closed(234), closed(235), ready, closed(0), closed(235)) == [.limit, .limit])
+check(
+    "a missing reading, a short connection or a nearby end is no reason to say it again",
+    told(
+        every, closed(234), closed(235), closed(235) { $0.lidClosed = nil }, closed(235),
+        closed(236) { $0.power = "AC" }, closed(236)) == [.limit])
+func both(_ timer: Double, _ minutes: ClosedRange<Int>) -> [Notice.Kind] {
+    let choice = Choice(until: now.addingTimeInterval(timer))
+    return told(every, after: 30, minutes.flatMap { m in [0, 1].map { _ in closed(m) { $0.choice = choice } } })
+}
+check("a limit and an end within the same minute are one notice", both(690, 229...239) == [.limit])
+check("nothing about the end if the limit comes first", both(840, 229...239) == [.limit])
+check("nor about the limit if the end comes first", both(570, 229...239) == [.ending])
+check(
+    "but about the limit once a longer time is chosen",
+    told(
+        every, after: 20,
+        [(230, 320.0), (231, 320), (232, 320), (236, 3_600)].map { minutes, end in
+            closed(minutes) { $0.choice = Choice(until: now.addingTimeInterval(end)) }
+        }) == [.ending, .limit])
 check(
     "not on power, without a limit, or when the chosen time ends first",
     [

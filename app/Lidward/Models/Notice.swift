@@ -19,11 +19,18 @@ struct Notices {
         defer { last = s }
         let alerts = options.alerts
         let left = s.choice.until.map { max(1, Int(($0.timeIntervalSince(now) / 60).rounded(.up))) }
-        let soon = s.pause == nil && s.next(options.ending) != nil && left.map { $0 <= alerts.ending } ?? false
+        let told = limited
+        if let closing = s.closedMinutesLeft, closing <= alerts.ending {
+            let counting = s.holding && s.lidClosed == true && s.power == "battery"
+            let ends = s.choice.until != nil && warned?.until == s.choice.until
+            limited = limited || (counting && closing < left ?? .max && !ends)
+        } else {
+            limited = false
+        }
+        let soon =
+            !limited && s.pause == nil && s.next(options.ending) != nil && left.map { $0 <= alerts.ending } ?? false
         defer { if soon, let until = s.choice.until { warned = (until, alerts.ending) } }
         let warmer = isWarmer(s, alerts.heat)
-        let closing = s.closedMinutesLeft.flatMap { $0 <= alerts.ending && $0 < left ?? .max ? $0 : nil }
-        defer { limited = closing != nil }
         guard let last else { return [] }
         var list: [Notice] = []
         if alerts.paused, let pause = s.pause, last.pause == nil {
@@ -48,7 +55,7 @@ struct Notices {
                     kind: .ending, title: title,
                     body: tr("더 쓰려면 켜 둘 시간을 다시 고르세요.", "To keep it on, choose a time again.")))
         }
-        if let closing, !limited {
+        if limited, !told, let closing = s.closedMinutesLeft {
             list.append(
                 Notice(
                     kind: .limit, title: tr("\(closing)분 뒤 중지됩니다", "Pauses in \(closing) min"),

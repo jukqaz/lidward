@@ -118,8 +118,7 @@ struct DaemonStatus: Equatable {
         return s
     }
     var closedMinutesLeft: Int? {
-        guard holding, lidClosed == true, power == "battery", choice.closedHours > 0 else { return nil }
-        return max(1, choice.closedHours * 60 - closedMinutes)
+        choice.closedHours > 0 ? max(1, choice.closedHours * 60 - closedMinutes) : nil
     }
     var overheated: Bool { (thermalPressure ?? 0) >= 3 }
     var heatLimit: Int { choice.heat - (power == "battery" ? Choice.sooner : 0) }

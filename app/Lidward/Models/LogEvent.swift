@@ -99,6 +99,7 @@ struct LogEvent: Equatable {
                 continue
             }
             if flag == "1", described == nil { described = requested.replaced(by: nil) }
+            if name == "stop", described != nil { requested = describe("holding", fields) }
             guard let (kind, title) = described else { continue }
             var event = LogEvent(date: date, kind: kind, title: title)
             switch kind {
@@ -163,7 +164,8 @@ struct LogEvent: Equatable {
         let message = o["message"] as? String ?? ""
         switch event {
         case "holding": return (.on, tr("켜짐", "Turned on"))
-        case "released": return (.off, tr("꺼짐", "Turned off"))
+        case "stop" where o["restarts"] as? Bool != false || o["phase"] as? String != "holding": return nil
+        case "released", "stop": return (.off, tr("꺼짐", "Turned off"))
         case "sleep": return (.slept, tr("절전 요청", "Asked to sleep"))
         case "system_sleep": return (.woke, tr("깨어남", "Woke up"))
         case "thermal":

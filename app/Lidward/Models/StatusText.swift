@@ -35,6 +35,7 @@ extension DaemonStatus {
 
     var updateWaitReason: String? {
         guard installed else { return tr("먼저 설치하세요", "Finish setup first") }
+        if switchedOff { return summary }
         guard running, power == "AC" || power == "battery", let lidClosed else {
             return Words.checking
         }
