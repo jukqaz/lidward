@@ -74,7 +74,7 @@ fn confirmed_hold(s: &Status, actual: Option<bool>) -> bool {
 
 fn plist_text(label: &str, arg: &str, keep_alive: bool) -> String {
     let schedule = if keep_alive {
-        format!("  <key>KeepAlive</key>\n  <dict>\n    <key>PathState</key>\n    <dict>\n      <key>{}</key>\n      <false/>\n    </dict>\n  </dict>\n  <key>ProcessType</key>\n  <string>Interactive</string>\n  <key>ThrottleInterval</key>\n  <integer>5</integer>\n", files::quit_path().display())
+        format!("  <key>RunAtLoad</key>\n  <true/>\n  <key>KeepAlive</key>\n  <dict>\n    <key>PathState</key>\n    <dict>\n      <key>{}</key>\n      <false/>\n    </dict>\n  </dict>\n  <key>ProcessType</key>\n  <string>Interactive</string>\n  <key>ThrottleInterval</key>\n  <integer>5</integer>\n", files::quit_path().display())
     } else {
         "  <key>StartInterval</key>\n  <integer>60</integer>\n  <key>ProcessType</key>\n  <string>Background</string>\n".to_string()
     };
