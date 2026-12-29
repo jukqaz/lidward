@@ -68,7 +68,7 @@ for r in [
     rejects("ineligible release or invalid attachments") { _ = try r.available(after: "0.4.0") }
 }
 func answer(_ status: Int, _ body: String = "") -> Update.GitHub {
-    .init { _, _ in .init(status: status, body: Data(body.utf8)) }
+    .init { _, _, _ in .init(status: status, body: Data(body.utf8)) }
 }
 func fails(_ expected: Update.Failure, _ name: String, _ block: () throws -> Void) {
     do {
@@ -77,7 +77,7 @@ func fails(_ expected: Update.Failure, _ name: String, _ block: () throws -> Voi
     } catch { check(error as? Update.Failure == expected, name) }
 }
 var asked: [URL] = []
-let published = Update.GitHub { url, _ in
+let published = Update.GitHub { url, _, _ in
     asked.append(url)
     let body = #"{"tag_name":"v0.5.0","draft":false,"prerelease":false,"assets":[]}"#
     return .init(status: 200, body: Data(body.utf8))
@@ -159,7 +159,8 @@ var downloads = 0
 var served: [String: Data] = [:]
 for file in [archive, signature] { served[file.lastPathComponent] = try Data(contentsOf: file) }
 var downloading: () -> Void = {}
-let source = Update.GitHub { url, limit in
+var percents: [Int] = []
+let source = Update.GitHub { url, limit, received in
     let base = "https://github.com/jukqaz/lidward/releases/download/v0.5.0/"
     guard url.absoluteString.hasPrefix(base), let body = served[url.lastPathComponent], body.count <= limit else {
         return .init(status: 404)
@@ -167,6 +168,9 @@ let source = Update.GitHub { url, limit in
     if url.lastPathComponent == Update.archive {
         downloads += 1
         downloading()
+        for part in [body.count / 1_000, body.count / 2, body.count / 2, body.count] { received(part) }
+    } else {
+        received(body.count)
     }
     return .init(status: 200, body: body)
 }
@@ -180,9 +184,10 @@ func staged() throws -> Set<String> {
 let stagedBefore = try staged()
 func prepare(_ readings: String...) throws -> URL? {
     var queue = readings
-    let app = try Update.prepare(release: r, installed: old, current: "0.4.0", key: publicKey, github: source) {
-        status(queue.removeFirst())
-    }
+    percents = []
+    let app = try Update.prepare(
+        release: r, installed: old, current: "0.4.0", key: publicKey, github: source, percent: { percents.append($0) },
+        status: { status(queue.removeFirst()) })
     check(queue.isEmpty, "used the expected status readings")
     return app
 }
@@ -197,6 +202,7 @@ try Update.validate(old, version: "0.4.0", key: publicKey)
 check(try prepare(closed) == nil && downloads == 1, "no repeated download while deferred")
 guard let candidate = try prepare(onAC, onAC) else { fatalError("should resume when ready") }
 check(downloads == 2, "download resumes once after recovery")
+check(percents.count == 2 && percents.last == 100, "each new percent of the archive is told once")
 check(try staged().subtracting(stagedBefore).count == 1, "only the verified update stays staged")
 check(candidate.deletingLastPathComponent() != incoming, "download and verify in an isolated replacement directory")
 try Update.exchange(old, candidate)

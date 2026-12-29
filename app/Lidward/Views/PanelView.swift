@@ -5,6 +5,16 @@ final class AppState: ObservableObject {
     var perform: (MenuCommand) -> Void = { _ in }
 }
 
+struct Working: View {
+    private let name: String
+
+    init(_ name: String) { self.name = name }
+
+    var body: some View {
+        ProgressView().progressViewStyle(.circular).controlSize(.small).accessibilityLabel(name)
+    }
+}
+
 struct PanelView: View {
     static let (width, radius): (CGFloat, CGFloat) = (320, 26)
     static let (space, gap): (CGFloat, CGFloat) = (16, 8)
@@ -32,6 +42,7 @@ struct PanelView: View {
         .background(.black.opacity(Self.shade), in: shape)
         .glassEffect(.regular, in: shape)
         .clipShape(shape)
+        .environment(\.appearsActive, true)
     }
 
     static let settings = { tr("설정", "Settings") }
@@ -56,7 +67,9 @@ struct PanelView: View {
             HStack(spacing: 0) {
                 headline.accessibilityLabel(state.spoken).accessibilityValue(state.spokenCountdown)
                 Spacer(minLength: 8)
-                if let step = state.serviceStep {
+                if state.installing, let step = state.serviceStep {
+                    Working(step.note)
+                } else if let step = state.serviceStep {
                     Button {
                         model.perform(.service)
                     } label: {

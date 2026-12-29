@@ -35,6 +35,7 @@ final class AppModel {
     }
     private var pending = PendingChoice()
     private var saving = 0
+    private var exporting = false
     private var loginEnabled = false
     private var noticesAllowed = true
     private var screenLock: ScreenLock.Answer?
@@ -67,6 +68,7 @@ final class AppModel {
         }
         wifi.start()
         updates.changed = { [weak self] in self?.publish() }
+        updates.watched = { [weak self] in self?.settingsPane != nil && NSApp.isActive }
         updates.start { [weak self] recheck in
             guard let self, self.screen.onConsole, !self.busy, self.saving == 0, NSApp.modalWindow == nil,
                 !NSApp.windows.contains(where: { $0.attachedSheet != nil })
@@ -225,10 +227,11 @@ final class AppModel {
                 status: shown, secondsLeft: shown.secondsLeft(), panel: screen.state,
                 brightnessAvailable: screen.available, lastTime: preferences.lastTime, options: options,
                 screenLock: screenLock, login: loginEnabled, noticesAllowed: noticesAllowed,
-                updateReady: updates.ready, updateBusy: updates.busy, updateFound: updates.found,
+                updateReady: updates.ready, updateBusy: updates.busy, updatePercent: updates.percent,
+                updateFound: updates.found,
                 updateTitle: updates.buttonTitle, updateNote: updates.note, adminReady: updates.canRunAdminTools,
                 serviceAvailable: LidwardCLI.bundled != nil, busy: busy, installing: work == .installing,
-                others: activity.others, recent: activity.recent))
+                exporting: exporting, others: activity.others, recent: activity.recent))
     }
 
     func perform(_ command: MenuCommand) {
@@ -338,7 +341,8 @@ final class AppModel {
     }
 
     private func exportLog() {
-        guard let file = Dialogs.askWhere(LogExport.fileName) else { return }
+        guard !exporting, let file = Dialogs.askWhere(LogExport.fileName) else { return }
+        exporting = true
         let (external, seen) = (screen.externalDisplays, screen.seen)
         DispatchQueue.global(qos: .userInitiated).async { [seen] in
             let status = try? JSONSerialization.jsonObject(with: Data(LidwardCLI.status().output.utf8))
@@ -354,6 +358,8 @@ final class AppModel {
             let text = LogExport.text(log, macOS: slept, since: since)
             let saved = (try? Data(text.utf8).write(to: file)) != nil
             DispatchQueue.main.async {
+                self.exporting = false
+                self.publish()
                 guard saved else { return Dialogs.notExported() }
                 NSWorkspace.shared.activateFileViewerSelecting([file])
                 if !log.ok || !slept.ok { Dialogs.partlyExported() }

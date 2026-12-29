@@ -90,8 +90,9 @@ final class PanelWindow: NSPanel {
     func watchClicks() {
         let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         let outside = NSEvent.addGlobalMonitorForEvents(matching: clicks) { [weak self] click in
-            let icon = self?.button.flatMap(Self.iconWindow)?.frame ?? .zero
-            if !NSMouseInRect(click.locationInWindow, icon, false) { self?.dismiss() }
+            guard let self, !model.state.installing else { return }
+            let icon = button.flatMap(Self.iconWindow)?.frame ?? .zero
+            if !NSMouseInRect(click.locationInWindow, icon, false) { dismiss() }
         }
         if let outside { monitors.append(outside) }
         let settings = NSEvent.addLocalMonitorForEvents(matching: clicks) { [weak self] click in

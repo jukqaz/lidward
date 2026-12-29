@@ -30,7 +30,7 @@ import SwiftUI
     private struct Panels: View {
         static let shown = [
             "off", "unlimited", "timer-off", "power", "open-only", "power-off", "power-cut", "unlimited-battery",
-            "heat", "install", "heat-level", "switched-off", "refused", "old", "old-paused",
+            "heat", "install", "heat-level", "switched-off", "installing", "old", "old-paused",
         ]
         var body: some View {
             Grid(horizontalSpacing: 32, verticalSpacing: 32) {
@@ -124,6 +124,34 @@ import SwiftUI
                 window.title = pane.title
                 window.put()
                 windows.append((window, "settings-\(language)-\(pane.rawValue)"))
+            }
+            let waits: [(String, SettingsPane, (inout MenuSnapshot) -> Void)] = [
+                ("checking", .general, { ($0.updateBusy, $0.updateNote) = (true, Words.checking) }),
+                (
+                    "downloading", .general,
+                    {
+                        ($0.updateBusy, $0.updatePercent) = (true, 62)
+                        $0.updateNote = tr("0.18.0 받는 중 · 62%", "Downloading 0.18.0 · 62%")
+                    }
+                ),
+                ("loading", .status, { $0.recent = nil }), ("exporting", .status, { $0.exporting = true }),
+                ("empty", .status, { ($0.others, $0.recent) = ([], .init(events: [], complete: true)) }),
+                ("unread", .status, { ($0.others, $0.recent) = (nil, .init(events: [], complete: false)) }),
+                ("old", .awake, { $0.status.version = "0.10.1" }),
+                (
+                    "installing", .safety,
+                    { ($0.status.version, $0.busy, $0.installing) = ("0.10.1", true, true) }
+                ),
+            ]
+            for (name, pane, edit) in waits {
+                let state = AppState()
+                state.state = Samples.settings
+                edit(&state.state)
+                windows.append(
+                    (
+                        board(SettingsView(pane: pane, model: state).background(Palette.window)),
+                        "wait-\(language)-\(name)"
+                    ))
             }
             settle(0.5)
             for (window, name) in windows { shoot(window, "\(folder)/\(name).png") }

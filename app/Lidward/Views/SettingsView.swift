@@ -102,11 +102,19 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Lidward \(appVersion)").font(.headline)
                     if let note = state.updateNote {
-                        Text(note).font(.subheadline).foregroundStyle(.secondary)
+                        Text(note).font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
+                    }
+                    if state.updateBusy {
+                        ProgressView(value: state.updatePercent.map(Double.init), total: 100)
+                            .progressViewStyle(.linear).controlSize(.small).tint(Palette.on)
+                            .id(state.updatePercent == nil)
+                            .accessibilityLabel(state.updateNote ?? Words.checking)
                     }
                 }
-                Spacer()
-                Button(state.updateTitle) { model.perform(.update) }
+                if !state.updateBusy {
+                    Spacer()
+                    Button(state.updateTitle) { model.perform(.update) }
+                }
             }
             menu(
                 tr("업데이트", "Updates"), option(\.updates), UpdateMode.allCases,
@@ -181,7 +189,25 @@ struct SettingsView: View {
             })
     }
 
+    @ViewBuilder private var service: some View {
+        if let step = state.serviceStep {
+            Section {
+                LabeledContent {
+                    if state.installing {
+                        Working(step.note)
+                    } else {
+                        Button(step.title) { model.perform(.service) }.disabled(!step.enabled)
+                    }
+                } label: {
+                    Text(state.headline).foregroundStyle(state.installing ? .primary : Palette.alert)
+                    Text(step.note)
+                }
+            }
+        }
+    }
+
     @ViewBuilder private var awake: some View {
+        service
         Section {
             toggle(
                 tr("전원 연결 시 자동으로 켜기", "Turn on while plugged in"), chosen(\.onPower),
@@ -250,6 +276,7 @@ struct SettingsView: View {
     }
 
     @ViewBuilder private var safety: some View {
+        service
         Section {
             NumberSlider(
                 title: tr("중지할 배터리 잔량", "Pause below"), value: chosen(\.floor), range: Choice.floors, step: 5
@@ -329,11 +356,18 @@ struct SettingsView: View {
         Section {
             activity
             HStack {
+                let exporting = tr("내보내는 중", "Exporting")
                 label(
                     .log, tr("전체 기록", "Full log"),
-                    tr("최근 7일 · 사용자와 네트워크 이름 제외", "Last 7 days, without user or network names"))
+                    state.exporting
+                        ? exporting
+                        : tr("최근 7일 · 사용자와 네트워크 이름 제외", "Last 7 days, without user or network names"))
                 Spacer()
-                Button(tr("내보내기…", "Export…")) { model.perform(.export) }
+                if state.exporting {
+                    Working(exporting)
+                } else {
+                    Button(tr("내보내기…", "Export…")) { model.perform(.export) }
+                }
             }
             .disabled(state.busy)
         } header: {
@@ -357,14 +391,15 @@ struct SettingsView: View {
                 }
             }
         } else {
-            empty(state.others == nil ? Self.unknown() : state.recent == nil ? Words.checking : Self.none())
+            Text(state.others == nil ? Self.unknown() : Self.none()).foregroundStyle(.secondary).modifier(loading)
         }
     }
 
     private func figure(_ symbol: Icon, _ title: String, _ value: (Usage) -> String) -> some View {
-        let known = state.recent.map { $0.complete || !$0.events.isEmpty ? value($0.usage) : Self.unknown() }
+        let recent = state.recent ?? .placeholder
         return LabeledContent {
-            Text(known ?? Words.checking).monospacedDigit()
+            Text(recent.complete || !recent.events.isEmpty ? value(recent.usage) : Self.unknown())
+                .monospacedDigit().modifier(loading)
         } label: {
             label(symbol.view(18).foregroundStyle(.secondary), title)
         }
@@ -373,7 +408,8 @@ struct SettingsView: View {
     private static func lasted(_ seconds: Double) -> String { DaemonStatus.duration(Int(seconds / 60)) }
 
     @ViewBuilder private var activity: some View {
-        if let recent = state.recent, !recent.events.isEmpty {
+        let recent = state.recent ?? .placeholder
+        if !recent.events.isEmpty {
             let rows = recent.events.count > 5 ? 5.5 : CGFloat(recent.events.count)
             ScrollView {
                 LazyVStack(spacing: 0) {
@@ -391,8 +427,26 @@ struct SettingsView: View {
             }
             .frame(height: rows * Self.row)
             .padding(.vertical, -10)
+            .modifier(loading)
+        } else if recent.complete {
+            empty(.log, tr("아직 기록 없음", "No activity yet"), tr("켜거나 끄면 여기에 표시됨", "Turning it on or off shows up here"))
         } else {
-            empty(state.recent.map { $0.complete ? Self.none() : Self.unknown() } ?? Words.checking)
+            empty(.trouble, tr("기록을 읽지 못함", "Couldn’t read the log"), tr("10초마다 다시 확인", "Checks again every 10 sec"))
+        }
+    }
+
+    private var loading: Loading { Loading(active: state.recent == nil) }
+
+    private struct Loading: ViewModifier {
+        let active: Bool
+
+        func body(content: Content) -> some View {
+            if active {
+                content.redacted(reason: .placeholder).accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Words.checking)
+            } else {
+                content
+            }
         }
     }
 
@@ -401,7 +455,14 @@ struct SettingsView: View {
     private static let none = { tr("없음", "None") }
     private static let unknown = { tr("알 수 없음", "Unknown") }
 
-    private func empty(_ text: String) -> some View { Text(text).foregroundStyle(.secondary) }
+    private func empty(_ symbol: Icon, _ title: String, _ note: String) -> some View {
+        VStack(spacing: 3) {
+            symbol.view(24).padding(.bottom, 3).accessibilityHidden(true)
+            Text(title)
+            Text(note).font(.subheadline)
+        }
+        .foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.vertical, 14)
+    }
 
     private func label(_ symbol: Icon, _ title: String, _ note: String) -> some View {
         HStack(spacing: 10) {
@@ -430,6 +491,12 @@ struct SettingsView: View {
         f.doesRelativeDateFormatting = true
         return f.string(from: date)
     }
+}
+
+extension LogEvent.ReadResult {
+    fileprivate static let placeholder = Self(
+        events: (0..<6).map { LogEvent(date: .now, kind: $0 % 2 == 0 ? .on : .display, title: DaemonStatus.on) },
+        complete: true, usage: Usage(closed: 360_300, battery: 36_300, pauses: [.heat: 1]))
 }
 
 extension LogEvent.Kind {

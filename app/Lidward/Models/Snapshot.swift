@@ -44,6 +44,7 @@ struct MenuSnapshot: Equatable {
     var noticesAllowed = true
     var updateReady = true
     var updateBusy = false
+    var updatePercent: Int?
     var updateFound = false
     var updateTitle = Words.checkForUpdates
     var updateNote: String?
@@ -51,6 +52,7 @@ struct MenuSnapshot: Equatable {
     var serviceAvailable = true
     var busy = false
     var installing = false
+    var exporting = false
     var others: [String]? = []
     var recent: LogEvent.ReadResult?
 
@@ -73,6 +75,7 @@ struct MenuSnapshot: Equatable {
     }
 
     var headline: String {
+        if installing, serviceStep != nil { return Words.installing }
         if serviceStep != nil || status.issue != nil { return status.title }
         if status.pause != nil { return tr("중지됨", "Paused") }
         return countdown ?? (status.holding ? tr("켜짐", "On") : tr("꺼짐", "Off"))
@@ -93,7 +96,8 @@ struct MenuSnapshot: Equatable {
     }
 
     var spoken: String {
-        status.title + ", " + (serviceStep == nil && status.graceSeconds != nil ? status.summary : note)
+        let title = installing ? headline : status.title
+        return title + ", " + (serviceStep == nil && status.graceSeconds != nil ? status.summary : note)
     }
 
     var quoted: Reading? {
@@ -142,7 +146,10 @@ struct MenuSnapshot: Equatable {
 
     var serviceStep: ServiceStep? {
         guard let action = status.serviceAction else { return nil }
-        if installing { return ServiceStep(title: action, note: tr("설치 중", "Installing"), enabled: false) }
+        if installing {
+            let note = tr("암호를 입력하면 몇 초 안에 끝남", "Takes a few seconds after you enter the password")
+            return ServiceStep(title: action, note: note, enabled: false)
+        }
         if status.switchedOff { return ServiceStep(title: action, note: status.summary, enabled: !busy) }
         let blocked = serviceAvailable ? nil : tr("Lidward를 종료하고 다시 여세요", "Quit Lidward and open it again")
         let wait = status.running ? status.serviceWaitReason : nil
