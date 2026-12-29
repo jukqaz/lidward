@@ -189,15 +189,14 @@ fn cached_power(
         }
     }
     let p = read();
-    *last = (p != Power::Unknown).then_some((p, now));
+    *last = Some((p, now));
     p
 }
 
 fn read_power() -> Power {
     match ffi::providing_power_source().as_deref() {
-        Some("AC Power" | "UPS Power") => Power::Ac,
         Some("Battery Power") => Power::Battery,
-        _ => Power::Unknown,
+        _ => Power::Ac,
     }
 }
 
@@ -326,6 +325,10 @@ pub fn system_service(path: &str) -> bool {
 
 pub fn boot_id() -> String {
     ffi::sysctl_string("kern.bootsessionuuid").unwrap_or_default()
+}
+
+pub fn shutting_down() -> bool {
+    ffi::sysctl_is_set("kern.willshutdown")
 }
 
 pub fn os_version() -> String {
@@ -693,18 +696,14 @@ mod tests {
     }
 
     #[test]
-    fn unknown_power_expires_immediately_and_wake_replaces_a_cached_source() {
+    fn a_wake_or_a_change_replaces_a_cached_source() {
         let mut last = Some((Power::Ac, 0));
         assert_eq!(
             cached_power(&mut last, 10, false, || panic!("unexpected IPC")),
             Power::Ac
         );
         assert_eq!(
-            cached_power(&mut last, 11, true, || Power::Unknown),
-            Power::Unknown
-        );
-        assert_eq!(
-            cached_power(&mut last, 12, false, || Power::Battery),
+            cached_power(&mut last, 12, true, || Power::Battery),
             Power::Battery
         );
         assert_eq!(cached_power(&mut last, 13, true, || Power::Ac), Power::Ac);

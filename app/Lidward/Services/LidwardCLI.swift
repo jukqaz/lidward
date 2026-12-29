@@ -1,4 +1,5 @@
 import Foundation
+import ServiceManagement
 
 enum LidwardVersion {
     static func isOlder(_ current: String, than next: String) -> Bool? {
@@ -18,6 +19,11 @@ enum LidwardVersion {
 
 enum LidwardCLI {
     static let path = "/usr/local/bin/lidward"
+
+    static var switchedOff: Bool {
+        let job = URL(filePath: "/Library/LaunchDaemons/io.github.jukqaz.lidward.plist")
+        return SMAppService.statusForLegacyPlist(at: job) == .requiresApproval
+    }
 
     static var bundled: String? { Bundle.main.url(forAuxiliaryExecutable: "lidward-cli")?.path }
 

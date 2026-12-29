@@ -82,12 +82,11 @@ let published = Update.GitHub { url, _ in
     let body = #"{"tag_name":"v0.5.0","draft":false,"prerelease":false,"assets":[]}"#
     return .init(status: 200, body: Data(body.utf8))
 }
-check(try published.latest()?.version == "0.5.0", "read the latest public release")
+check(try published.latest().version == "0.5.0", "read the latest public release")
 check(
     asked.map(\.absoluteString) == ["https://api.github.com/repos/jukqaz/lidward/releases/latest"],
     "one request to the public repository, with no account lookup")
-check(try answer(404).latest() == nil, "public repository with no releases")
-for code in [0, 301, 401, 403, 429, 500] {
+for code in [0, 301, 401, 403, 404, 429, 500] {
     fails(.network, "HTTP \(code) is retried later, not treated as up to date") { _ = try answer(code).latest() }
 }
 fails(.format, "a sign-in page or damaged reply") { _ = try answer(200, "<html>").latest() }

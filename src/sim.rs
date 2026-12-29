@@ -28,7 +28,6 @@ impl Sim {
             match (k, v) {
                 ("power", "ac") => sim.power = Some(Power::Ac),
                 ("power", "battery") => sim.power = Some(Power::Battery),
-                ("power", "unknown") => sim.power = Some(Power::Unknown),
                 ("lid", "closed") => sim.lid_closed = Some(true),
                 ("lid", "open") => sim.lid_closed = Some(false),
                 ("battery", n) => sim.battery = n.parse().ok(),

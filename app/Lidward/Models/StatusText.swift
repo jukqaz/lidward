@@ -35,7 +35,7 @@ extension DaemonStatus {
 
     var updateWaitReason: String? {
         guard installed else { return tr("먼저 설치하세요", "Finish setup first") }
-        guard running, !serviceVersionUnknown, power == "AC" || power == "battery", let lidClosed else {
+        guard running, power == "AC" || power == "battery", let lidClosed else {
             return Words.checking
         }
         if power == "battery" { return tr("전원을 연결하세요", "Connect power") }
@@ -64,10 +64,9 @@ extension DaemonStatus {
 
     var issue: String? {
         guard running else { return nil }
-        if phase == "unknown-power" || (power != "AC" && power != "battery" && !protecting) { return Self.unknown }
-        guard let sleepDisabled, !serviceVersionUnknown else { return Self.unknown }
+        if power != "AC" && power != "battery" { return Self.unknown }
+        guard let sleepDisabled else { return Self.unknown }
         if wantsHold && !sleepDisabled { return refused ? Self.notOn : Self.turningOn }
-        if sleepDisabled && pendingSleepDisabled == nil && owned == nil { return Self.unknown }
         if !wantsHold && sleepDisabled && !externalHold { return refused ? Self.notOff : Self.turningOff }
         if !displayHeld && (displayRequested ?? holding) {
             return Self.screenMayTurnOff
@@ -113,6 +112,7 @@ extension DaemonStatus {
 
     var title: String {
         if !installed { return tr("설치 필요", "Setup Needed") }
+        if switchedOff { return tr("서비스 꺼짐", "Service Off") }
         if !fresh { return tr("다시 설치 필요", "Reinstall Needed") }
         if needsServiceUpdate { return tr("업데이트 필요", "Update Needed") }
         if let title = issue ?? pause?.title { return title }
@@ -122,6 +122,7 @@ extension DaemonStatus {
     }
 
     var summary: String {
+        if switchedOff { return tr("시스템 설정에서 lidward를 모두 켜세요", "Turn on both lidward items in System Settings") }
         guard running, !needsServiceUpdate else { return tr("관리자 암호 한 번 입력", "Needs an admin password once") }
         if settingsError != nil { return tr("아래에서 다시 고르세요", "Choose again below") }
         if let issue {
@@ -184,6 +185,7 @@ extension DaemonStatus {
 
     var serviceAction: String? {
         if !installed { return tr("설치", "Install") }
+        if switchedOff { return tr("시스템 설정", "System Settings") }
         if !fresh { return tr("다시 설치", "Reinstall") }
         return needsServiceUpdate ? tr("업데이트", "Update") : nil
     }

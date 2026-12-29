@@ -184,56 +184,6 @@ test("a missing lid reading keeps the dim of a display that may sleep") { r in
     r.tick(16, false)
     return r.panel.value == 0.64 && !r.session.ownsPanel
 }
-test("unknown lid preserves an idle dim until the idle timer is disabled") { r in
-    r.tick(0, false)
-    r.tick(301, false, idle: 310)
-    r.tick(302, nil)
-    guard r.panel.value == 0 else { return false }
-    r.idleMinutes = 0
-    r.tick(303, nil)
-    return r.panel.value == 0.64 && !r.session.ownsPanel
-}
-test("only input after the idle dim can restore through a missing lid reading") { r in
-    r.tick(0, false)
-    r.tick(300, false, idle: 300)
-    for t in 301...900 { r.tick(t, nil, idle: Double(t)) }
-    guard r.panel.writes == [0] else { return false }
-    r.tick(901, nil, idle: 0.4)
-    r.tick(902, nil, idle: 0)
-    return r.panel.writes == [0, 0.64] && !r.session.ownsPanel
-}
-test("a confirmed close with no panel reading survives a sensor gap and restart") { r in
-    r.tick(0, false)
-    r.tick(301, false, idle: 360)
-    r.panel.readable = false
-    r.tick(302)
-    r.panel.readable = true
-    r.tick(303, nil, idle: 0)
-    r.session = r.start()
-    r.tick(304, nil, idle: 0)
-    guard r.panel.writes == [0], r.session.ownsPanel else { return false }
-    r.tick(305, false)
-    return r.panel.writes == [0, 0.64]
-}
-test("restarting with an idle dim and missing lid waits for fresh input") { r in
-    r.tick(0, false)
-    r.tick(300, false, idle: 300)
-    r.session = r.start()
-    r.tick(301, nil, idle: 90)
-    guard r.panel.writes == [0] else { return false }
-    r.tick(302, nil, idle: 0.1)
-    return r.panel.writes == [0, 0.64] && !r.session.ownsPanel
-}
-test("input, partial restore and restart during one continuous lid outage") { r in
-    r.tick(0, false)
-    r.tick(301, false, idle: 301)
-    r.panel.echo = 0.08
-    r.tick(302, nil, idle: 0.1)
-    r.session = r.start()
-    r.panel.echo = nil
-    r.tick(303, nil, idle: 1.1)
-    return r.panel.writes == [0, 0.64, 0.64] && !r.start().ownsPanel
-}
 test("rejected re-dim reports retry and clears it when dark") { r in
     r.close()
     r.panel.acceptsWrites = false

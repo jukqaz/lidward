@@ -367,7 +367,7 @@ enum PanelTests {
             "service", wrong.isEmpty,
             wrong.isEmpty ? "설치·다시 설치·업데이트 단추 · 이전 서비스는 배터리에서도 끄기 · 할 수 없을 때 차단" : wrong.joined(separator: ", "))
 
-        let locked = ["busy", "version"].allSatisfy { press($0).isEmpty }
+        let locked = ["busy"].allSatisfy { press($0).isEmpty }
         let line = PanelView.space + PanelView.line / 2
         let gear = [false, true].map { found in
             var state = Samples.named("power")
@@ -463,10 +463,8 @@ enum PanelTests {
             ]
                 + idle
         ) { $0 = bare }
-        expect("awake unknown", .awake, [first[2]] + wifi) { $0.status.version = nil }
 
         expect("safety", .safety, [chose { $0.closedHours = 1 }])
-        expect("safety unknown", .safety, []) { $0.status.version = nil }
         expect("status", .status, [.export])
         expect("status busy", .status, []) { $0.busy = true }
         check(

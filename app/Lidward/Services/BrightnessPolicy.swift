@@ -25,7 +25,6 @@ enum BrightnessPolicy {
         willWrite: (Float) -> Void = { _ in }, write: (Float) -> Bool
     ) -> Restoration {
         guard let current = read(), (0...1).contains(current) else { return .retry(retrying) }
-        guard saved > lit, saved <= 1 else { return current > lit ? .done : .retry(nil) }
         if current > lit {
             if matches(current, saved) { return .done }
             if idle {
@@ -44,15 +43,12 @@ enum BrightnessPolicy {
     struct Inputs {
         var holding: Bool
         var displayHeld: Bool
-        var lidClosed: Bool?
+        var lidClosed: Bool
         var idleDimMinutes: Int
         var idleFloor: Float = 0
         var lidAge: TimeInterval
         var inputIdle: TimeInterval
         var dimmedByUs: Bool
-        var dimmedForLid = true
-        var idleDimAge: TimeInterval?
-        var retryIdleRestore = false
         var brightness: Float?
     }
 
@@ -67,37 +63,24 @@ enum BrightnessPolicy {
         i.idleFloor > lit ? i.idleFloor + 0.01 + Float.ulpOfOne : lit
     }
 
-    static func wantsLid(_ i: Inputs) -> Bool { i.lidClosed == true }
-
     static func wants(_ i: Inputs) -> Bool {
         let idle = min(i.lidAge, i.inputIdle)
-        let wantIdle = i.lidClosed == false && i.idleDimMinutes > 0 && idle >= Double(i.idleDimMinutes) * 60
-        return i.holding && i.displayHeld && (wantsLid(i) || wantIdle)
+        let wantIdle = !i.lidClosed && i.idleDimMinutes > 0 && idle >= Double(i.idleDimMinutes) * 60
+        return i.holding && i.displayHeld && (i.lidClosed || wantIdle)
     }
 
     static func decide(_ i: Inputs) -> Action {
         let held = i.holding && i.displayHeld
         guard wants(i) else {
             if i.dimmedByUs && !held { return .restore(reason: "hold ended") }
-            guard let closed = i.lidClosed else {
-                guard i.dimmedByUs else { return .none }
-                if !i.dimmedForLid && i.idleDimMinutes == 0 { return .restore(reason: "dimming off") }
-                if !i.dimmedForLid && i.retryIdleRestore { return .restore(reason: "retry idle restore") }
-                if !i.dimmedForLid, let age = i.idleDimAge, i.inputIdle >= 0, i.inputIdle <= age,
-                    i.inputIdle < Double(i.idleDimMinutes) * 60
-                {
-                    return .restore(reason: "input after idle dim")
-                }
-                return .none
-            }
-            if i.dimmedByUs && !closed { return .restore(reason: "input or lid opened") }
+            if i.dimmedByUs && !i.lidClosed { return .restore(reason: "input or lid opened") }
             return .none
         }
         guard let v = i.brightness, (0...1).contains(v) else { return .none }
         if !i.dimmedByUs {
-            if wantsLid(i) { return v > lit ? .dim(reason: "lid closed") : .none }
+            if i.lidClosed { return v > lit ? .dim(reason: "lid closed") : .none }
             return v > idleLimit(i) ? .dim(reason: "idle") : .none
         }
-        return v > (wantsLid(i) ? 0 : idleLimit(i)) ? .redim : .none
+        return v > (i.lidClosed ? 0 : idleLimit(i)) ? .redim : .none
     }
 }

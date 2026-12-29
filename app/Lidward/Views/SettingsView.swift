@@ -122,9 +122,10 @@ struct SettingsView: View {
         .disabled(state.busy)
         Section {
             toggle(tr("자동으로 중지되면", "When it pauses by itself"), option(\.alerts.paused))
-            menu(tr("켜 둘 시간이 끝나기 전", "Before the time is up"), option(\.alerts.ending), [0] + Alerts.endings) {
-                $0 == 0 ? Self.never() : tr("\($0)분", "\($0) min")
-            }
+            menu(
+                tr("시간이 끝나기 전", "Before the time is up"), option(\.alerts.ending), [0] + Alerts.endings,
+                note: tr("켜 둘 시간, 덮개를 닫고 배터리로 쓰는 시간", "The time you chose, or closed on battery")
+            ) { $0 == 0 ? Self.never() : tr("\($0)분", "\($0) min") }
             menu(
                 tr("닫은 Mac의 배터리 온도", "Battery temperature while closed"), option(\.alerts.heat), [0] + Alerts.heats,
                 note: state.options.alerts.heat > 0
@@ -253,9 +254,10 @@ struct SettingsView: View {
             NumberSlider(
                 title: tr("중지할 배터리 잔량", "Pause below"), value: chosen(\.floor), range: Choice.floors, step: 5
             ) { "\($0)%" }
-            menu(tr("덮개를 닫고 배터리로 쓰면", "Closed on battery"), chosen(\.closedHours), Choice.hours) {
-                $0 == 0 ? tr("시간 제한 없음", "No Time Limit") : tr("\($0)시간 뒤 중지", "Pause After \($0) hr")
-            }
+            menu(
+                tr("덮개를 닫고 배터리로 쓰면", "Closed on battery"), chosen(\.closedHours), Choice.hours,
+                note: tr("외장 화면을 써도 적용", "Even with an external display")
+            ) { $0 == 0 ? tr("시간 제한 없음", "No Time Limit") : tr("\($0)시간 뒤 중지", "Pause After \($0) hr") }
         } header: {
             Text(tr("배터리", "Battery"))
         }

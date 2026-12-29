@@ -41,7 +41,9 @@ Whatever you chose, Lidward pauses when:
 
 Your choice stays, and Lidward resumes when the cause is gone. The limits for the battery and heat can't be turned off.
 
-An external display or another app can also keep a Mac awake. If you chose **No Limit**, turn it off before the Mac goes in a bag.
+The time limit also applies while you use an external display. In the settings you can ask for a notification 1, 5 or 10 minutes before.
+
+A Mac on power with an external display stays awake with the lid closed even when Lidward is off, and so does one that another app keeps awake. If you chose **No Limit**, turn it off before the Mac goes in a bag.
 
 ## Settings
 
@@ -74,6 +76,10 @@ lidward logs --since 15m
 `lidward logs` shows what the service and the app did, in order. The logs stay on this Mac.
 
 **Settings › Status › Export** saves the last 7 days as one file, together with the times macOS really slept and woke. It has the Mac's model and macOS version, but no names of users, networks or other apps.
+
+## If the service is switched off
+
+Switching `lidward` off under **Background App Activity** in System Settings › General › Login Items also turns off Keep Awake. Press **System Settings** in the panel and switch both `lidward` items on: Lidward goes on as you chose.
 
 ## Uninstall
 

@@ -197,7 +197,6 @@ fn flag(v: Option<bool>) -> &'static str {
 
 fn flag_issue(s: &Status) -> Option<&'static str> {
     match (s.phase.as_str(), s.sleep_disabled) {
-        ("unknown-power", _) => None,
         (_, None) => Some("SleepDisabled is unreadable"),
         ("holding", Some(false)) => Some("hold requested but SleepDisabled=0"),
         ("released" | "battery-low" | "thermal" | "closed-limit", Some(true)) => {
@@ -238,10 +237,6 @@ pub fn phase_text(s: &Status) -> String {
             "awake on battery with the lid closed for {} h: released so the Mac can sleep",
             s.conditions.closed_hours
         ),
-        "unknown-power" if s.pending_sleep_disabled == Some(false) => {
-            "power source unreadable: release pending".into()
-        }
-        "unknown-power" => "power source unreadable: starting nothing new".into(),
         other => other.into(),
     }
 }
@@ -747,7 +742,6 @@ mod tests {
             "battery-low",
             "thermal",
             "closed-limit",
-            "unknown-power",
         ];
         for phase in phases {
             let hold = phase == "holding";
@@ -783,11 +777,6 @@ mod tests {
             ..Status::default()
         };
         let _ = writeln!(out, "lingering: {}", phase_text(&lingering));
-        let blind = Status {
-            phase: "unknown-power".into(),
-            ..clearing.clone()
-        };
-        let _ = writeln!(out, "no power reading, clearing: {}", phase_text(&blind));
         let plugged = Conditions::plugged_in();
         for c in [
             Conditions::default(),

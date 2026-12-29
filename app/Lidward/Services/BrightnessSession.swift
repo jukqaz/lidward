@@ -50,7 +50,6 @@ final class BrightnessSession {
     private(set) var state: State = .normal
     private var lastLid: Bool?
     private var lidChangedAt: Instant?
-    private var idleDimmedAt: Instant?
     private var missingSince: Instant?
     private var relit: Float?
     private var openSample: (at: Instant, value: Float?)?
@@ -107,13 +106,12 @@ final class BrightnessSession {
         } else {
             missingSince = nil
         }
-        let lid = status.running ? status.lidClosed : false
-        let continuing = status.running && (status.wantsHold || status.phase == "unknown-power")
+        let lid = status.running ? status.lidClosed ?? lastLid ?? false : false
+        let continuing = status.running && status.wantsHold
         let holding = status.holding || (continuing && ownsPanel)
         let settled = status.displaySettled
         let idleDelay = status.choice.display ? idleMinutes : 0
-        if lid == nil && !ownsPanel { lastLid = nil }
-        if let lid, lastLid != lid {
+        if lastLid != lid {
             lastLid = lid
             lidChangedAt = now
             relit = nil
@@ -122,43 +120,30 @@ final class BrightnessSession {
                 failure?.retryAt = now
             }
         }
-        if lid == true, saved?.forLid == false {
+        if lid, saved?.forLid == false {
             saved?.forLid = true
-            idleDimmedAt = nil
         }
-        if status.running, lid == false, !ownsPanel, let ended = givenBack, let current = panel.read() {
+        if status.running, !lid, !ownsPanel, let ended = givenBack, let current = panel.read() {
             if ended.showsIdleLevel(current) { saved = ended } else { givenBack = nil }
         }
         var input = Policy.Inputs(
             holding: holding, displayHeld: settled, lidClosed: lid, idleDimMinutes: idleDelay, idleFloor: idleFloor,
             lidAge: lidChangedAt.map { $0.duration(to: now) / .seconds(1) } ?? .infinity,
-            inputIdle: .infinity, dimmedByUs: ownsPanel, dimmedForLid: saved?.forLid ?? true, brightness: nil)
-        if holding && settled && idleDelay > 0 {
-            if lid == false {
-                input.inputIdle = sessionIdle()
-            } else if lid == nil, lastLid != true, saved?.forLid == false {
-                let start = idleDimmedAt ?? now
-                idleDimmedAt = start
-                input.idleDimAge = start.duration(to: now) / .seconds(1)
-                input.retryIdleRestore = saved?.unconfirmed?.restoring == true
-                input.inputIdle = sessionIdle()
-            }
-        }
-        if !holding || lid == nil { openSample = nil }
+            inputIdle: .infinity, dimmedByUs: ownsPanel, brightness: nil)
+        if holding && settled && idleDelay > 0 && !lid { input.inputIdle = sessionIdle() }
+        if !holding { openSample = nil }
         if !Policy.wants(input) {
             if case .restore(let reason) = Policy.decide(input) {
                 restore(reason: reason, now: now, force: false, sessionIdle: sessionIdle)
-                if status.running, lid == false { givenBack = nil }
+                if status.running, !lid { givenBack = nil }
             } else if !ownsPanel {
                 failure = nil
                 state = .normal
-                if holding && lid == false,
+                if holding && !lid,
                     openSample.map({ now >= $0.at.advanced(by: .seconds(10)) }) ?? true
                 {
                     openSample = (now, panel.read())
                 }
-            } else if lid == nil {
-                state = .normal
             }
             return
         }
@@ -175,32 +160,31 @@ final class BrightnessSession {
         switch Policy.decide(input) {
         case .dim(let reason):
             var target = current
-            if lid == true, let sample = openSample, let previous = sample.value,
+            if lid, let sample = openSample, let previous = sample.value,
                 previous > current, previous <= 1, !Policy.matches(previous, current),
                 now <= sample.at.advanced(by: .seconds(13)),
                 sessionIdle() >= sample.at.duration(to: now) / .seconds(1)
             {
                 target = previous
             }
-            idleDimmedAt = lid == false ? now : nil
-            let ended = lid == true ? givenBack : nil
+            let ended = lid ? givenBack : nil
             if let ended, ended.showsIdleLevel(current) { target = ended.level }
-            saved = Saved(level: target, forLid: lid == true, idleLevel: ended?.idleLevel)
-            let level = lid == true ? 0 : idleFloor
+            saved = Saved(level: target, forLid: lid, idleLevel: ended?.idleLevel)
+            let level = lid ? 0 : idleFloor
             if dim(now, from: current, to: level, initial: true) {
                 log("dimmed to \(level) (\(reason); restore \(target))")
             }
         case .redim:
             let closing = saved?.showsIdleLevel(current) == true
-            let level = lid == true ? 0 : idleFloor
-            if dim(now, from: current, to: level), lid == true, relit != current, let saved {
+            let level = lid ? 0 : idleFloor
+            if dim(now, from: current, to: level), lid, relit != current, let saved {
                 relit = current
                 log("dimmed to \(level) (\(closing ? "lid closed" : "it was \(current)"); restore \(saved.level))")
             }
         case .none:
             openSample = nil
-            if lid == true { leftover = false }
-            recovered(ownsPanel && (current == 0 || lid == false) ? .dark : .normal)
+            if lid { leftover = false }
+            recovered(ownsPanel && (current == 0 || !lid) ? .dark : .normal)
         case .restore:
             break
         }
@@ -249,7 +233,6 @@ final class BrightnessSession {
                 givenBack = record
             }
             saved = nil
-            idleDimmedAt = nil
             recovered(.normal)
             log("released panel (\(reason))")
         case .retry(let observed):

@@ -20,7 +20,7 @@ from pathlib import Path
 
 FIRST = (0, 10, 0)
 FACTS = ("phase", "reason", "power", "lid", "sd")
-HOLDS = ("holding", "unknown-power")
+HOLDS = ("holding",)
 GAP = 20 * 60
 LIT = 2
 SAME = 10

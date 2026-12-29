@@ -245,6 +245,9 @@ pub fn prune(dir: &Path, limits: Limits) {
     let mut total = 0u64;
     let mut kept = 0usize;
     for (path, len) in list.iter().rev() {
+        if path.with_extension("jsonl.zst").exists() {
+            continue;
+        }
         let too_old = archive_time(path)
             .is_some_and(|t| now.as_second() - t.as_second() > limits.max_age_days * 86_400);
         if kept >= limits.keep || total + len > limits.total_bytes || too_old {
@@ -719,6 +722,21 @@ mod tests {
             .map(|(p, _)| p.file_name().unwrap().to_string_lossy().to_string())
             .collect();
         assert_eq!(names, [day(2), day(1)]);
+    }
+
+    #[test]
+    fn an_archive_whose_original_is_still_there_counts_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let today = Timestamp::now().strftime("%Y%m%d");
+        for name in ["0001.jsonl.zst", "0002.jsonl", "0002.jsonl.zst"] {
+            fs::write(
+                tmp.path().join(format!("lidward-{today}T000000Z-{name}")),
+                b"x",
+            )
+            .unwrap();
+        }
+        prune(tmp.path(), Limits { keep: 2, ..small() });
+        assert_eq!(archives(tmp.path()).len(), 3);
     }
 
     #[test]

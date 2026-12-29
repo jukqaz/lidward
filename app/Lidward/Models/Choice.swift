@@ -42,8 +42,8 @@ struct Choice: Equatable {
         func flag(_ key: String, _ path: WritableKeyPath<Choice, Bool>) {
             if let value = report[key] as? Bool { c[keyPath: path] = value }
         }
-        func number(_ key: String, _ path: WritableKeyPath<Choice, Int>, _ range: ClosedRange<Int>) {
-            if let value = report[key] as? Int, range.contains(value) { c[keyPath: path] = value }
+        func number(_ key: String, _ path: WritableKeyPath<Choice, Int>) {
+            if let value = report[key] as? Int { c[keyPath: path] = value }
         }
         c.until = (report["until"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) }
         flag("unlimited", \.unlimited)
@@ -51,10 +51,10 @@ struct Choice: Equatable {
         flag("awake_closed", \.awakeClosed)
         flag("lock_on_open", \.lockOnOpen)
         flag("display", \.display)
-        number("battery_floor", \.floor, floors)
-        number("closed_hours", \.closedHours, 0...12)
-        number("heat_stop", \.heat, heats)
-        number("power_wait", \.powerWait, 0...600)
+        number("battery_floor", \.floor)
+        number("closed_hours", \.closedHours)
+        number("heat_stop", \.heat)
+        number("power_wait", \.powerWait)
         return c
     }
 

@@ -103,17 +103,17 @@ final class UpdateController {
             defer { busy = false }
             do {
                 let release = try await Task.detached(priority: .utility) { [github] in try github.latest() }.value
-                AppLog.note("update", "the latest version is \(release?.version ?? "unknown")")
+                AppLog.note("update", "the latest version is \(release.version)")
                 try consider(release, manual: manual)
                 schedule(after: 86_400)
             } catch { failed(error) }
         }
     }
 
-    private func consider(_ release: AppUpdate.Release?, manual: Bool) throws {
+    private func consider(_ release: AppUpdate.Release, manual: Bool) throws {
         pending = nil
         retryAfterRollback = false
-        guard let release, try release.available(after: appVersion) else {
+        guard try release.available(after: appVersion) else {
             message = Self.current
             return
         }

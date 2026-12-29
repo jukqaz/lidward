@@ -6,11 +6,12 @@ let statusPath = "/var/run/lidward/status.json"
 struct DaemonStatus: Equatable {
     var fresh = false
     var installed = false
+    var switchedOff = false
     var phase = "unknown"
     var sleepDisabled: Bool?
     var pendingSleepDisabled: Bool?
     var refused = false
-    var owned: Bool?
+    var owned = false
     var power = "?"
     var battery: Int?
     var discharging = false
@@ -57,23 +58,19 @@ struct DaemonStatus: Equatable {
         let updated = (o["updated_at"] as? NSNumber)?.doubleValue ?? 0
         s.fresh =
             abs(Date().timeIntervalSince1970 - updated) <= 30
-            && processExists(o["pid"] as? Int) && o["dry_run"] as? Bool == false && o["discharging"] is Bool
+            && processExists(o["pid"] as? Int) && o["dry_run"] as? Bool == false
         s.installed = s.installed || s.fresh
         s.sleepDisabled = o["sleep_disabled"] as? Bool
         s.pendingSleepDisabled = o["pending_sleep_disabled"] as? Bool
         if let error = o["last_error"] as? String, let at = o["last_error_at"] as? NSNumber {
             s.refused = error.contains("disablesleep") && updated - at.doubleValue <= 10
         }
-        if let owned = o["owned"] as? NSNumber, CFGetTypeID(owned) == CFBooleanGetTypeID() {
-            s.owned = owned.boolValue
-        }
+        s.owned = o["owned"] as? Bool ?? false
         s.phase = o["phase"] as? String ?? s.phase
         s.version = o["version"] as? String
-        if let pressure = o["thermal_pressure"] as? NSNumber, CFGetTypeID(pressure) != CFBooleanGetTypeID() {
-            s.thermalPressure = pressure as? Int
-        }
+        s.thermalPressure = o["thermal_pressure"] as? Int
         s.power = o["power"] as? String ?? s.power
-        if let value = o["battery_percent"] as? Int, (0...100).contains(value) { s.battery = value }
+        s.battery = o["battery_percent"] as? Int
         s.discharging = o["discharging"] as? Bool ?? false
         s.lidClosed = o["lid_closed"] as? Bool
         s.clamshellSleeps = o["clamshell_sleeps"] as? Bool
@@ -99,7 +96,7 @@ struct DaemonStatus: Equatable {
     var displaySettled: Bool { displayHeld || (wantsHold && displayRequested == false) }
     var holding: Bool { running && wantsHold && sleepDisabled == true }
     var protecting: Bool { ["thermal", "battery-low", "closed-limit"].contains(phase) }
-    var canChoose: Bool { running && !needsServiceUpdate && !serviceVersionUnknown }
+    var canChoose: Bool { running && !needsServiceUpdate }
     var wanted: Bool {
         choice.manual || (choice.onPower && !powerMuted && (power != "battery" || graceSeconds != nil))
     }
@@ -120,6 +117,10 @@ struct DaemonStatus: Equatable {
         s.graceSeconds = same && !off ? left.flatMap { $0 > 0 ? $0 : nil } : nil
         return s
     }
+    var closedMinutesLeft: Int? {
+        guard holding, lidClosed == true, power == "battery", choice.closedHours > 0 else { return nil }
+        return max(1, choice.closedHours * 60 - closedMinutes)
+    }
     var overheated: Bool { (thermalPressure ?? 0) >= 3 }
     var heatLimit: Int { choice.heat - (power == "battery" ? Choice.sooner : 0) }
     private var shut: Bool { lidClosed == true && clamshellSleeps != false }
@@ -128,14 +129,12 @@ struct DaemonStatus: Equatable {
         guard let until = choice.until, until > now else { return nil }
         return Int(until.timeIntervalSince(now).rounded(.up))
     }
-    var externalHold: Bool { running && sleepDisabled == true && pendingSleepDisabled == nil && owned == false }
+    var externalHold: Bool { running && sleepDisabled == true && pendingSleepDisabled == nil && !owned }
 
-    static let minimumServiceVersion = "0.15.0"
+    static let minimumServiceVersion = "0.16.0"
 
-    private var olderService: Bool? {
-        version.flatMap { LidwardVersion.isOlder($0, than: Self.minimumServiceVersion) }
+    var needsServiceUpdate: Bool {
+        running && version.flatMap { LidwardVersion.isOlder($0, than: Self.minimumServiceVersion) } != false
     }
-    var needsServiceUpdate: Bool { running && olderService == true }
-    var serviceVersionUnknown: Bool { running && olderService == nil }
-    var canOnlyTurnOff: Bool { needsServiceUpdate && holding }
+    var canOnlyTurnOff: Bool { needsServiceUpdate && (holding || pause != nil) }
 }

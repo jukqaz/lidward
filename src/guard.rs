@@ -41,6 +41,7 @@ pub fn run() -> i32 {
     if reporting() {
         return 0;
     }
+    let _restart = files::restart_lock();
     let now = files::now_s();
     let dir = files::log_dir();
     let mut gs: GuardState = files::read_small(&files::guard_state_path())
@@ -132,7 +133,10 @@ pub fn run() -> i32 {
         && files::load_runstate().ok().flatten().is_some_and(|r| {
             (r.protection.hot || r.protection.low) && r.same_boot(&macos::boot_id())
         });
-    if lock.is_ok() && owner.owned && (cleared || power == Power::Battery || ac_low || stopped) {
+    if lock.is_ok()
+        && owner.owned
+        && (cleared || owner.releasing || power == Power::Battery || ac_low || stopped)
+    {
         let result = if cleared {
             owner.owned = false;
             owner.releasing = false;

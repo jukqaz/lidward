@@ -362,7 +362,7 @@ def lock_on_open(s):
         s.set(f"power={power} lid=open")
         return mark
 
-    for power in ("ac", "unknown"):
+    for power in ("ac",):
         m = reopen(power)
         s.wait(f"locks, power {power}", lambda: s.has("action", since=m, **lock), 4)
         s.never("only once", lambda: s.count("action", since=m, **lock) > 1, 3)
@@ -390,7 +390,7 @@ def lock_on_open(s):
 
 
 def flickering_power(s):
-    """A supply that keeps coming and going uses up the 20 s, also while its reading is missing."""
+    """A supply that keeps coming and going uses up the 20 s."""
     s.conditions(on_power=True)
     s.start("power=ac lid=closed")
     s.wait("awake on AC", lambda: holding(s, "ac"), 5)
@@ -402,11 +402,7 @@ def flickering_power(s):
         time.sleep(4)
     s.set("power=battery lid=closed")
     s.wait("out again", lambda: s.status()["power"] == "battery", 4)
-    s.set("power=unknown lid=closed")
-    s.wait("lets go without a reading", lambda: s.status()["sleep_disabled"] is False, 12)
-    s.never("sleep needs a confirmed battery", lambda: s.has("action", since=m, **WOULD_SLEEP), 2)
-    s.set("power=battery lid=closed")
-    s.wait("then sleeps", lambda: s.has("action", since=m, **WOULD_SLEEP), 4)
+    s.wait("lets go and sleeps", lambda: released(s) and s.has("action", since=m, **WOULD_SLEEP), 12)
 
 
 def unplug_then_close(s):
@@ -468,21 +464,6 @@ def restart_thermal(s):
             or s.has("action", since=mark), 3)
 
 
-def restart_hot_battery(s):
-    """A temperature that can't be read right after a restart doesn't end the stop."""
-    s.start("power=ac lid=closed thermal=4 celsius=40")
-    s.wait("protected", lambda: s.phase() == "thermal" and released(s), 77)
-    s.set("power=ac lid=closed thermal=4 celsius=52")
-    s.wait("notes the higher temperature", lambda: s.saved()["protection"]["celsius"] == 52, 15)
-    s.proc.kill()
-    s.proc.wait(5)
-    mark = s.mark()
-    s.start("power=ac lid=closed thermal=0")
-    s.never("still protected", lambda: s.phase() != "thermal" or s.has("action", since=mark), 15)
-    s.set("power=ac lid=closed thermal=0 celsius=40")
-    s.wait("on again once it cooled down", lambda: holding(s, "ac"), 20)
-
-
 def full_disk(s):
     """Nothing can be written, not even the error, and an older log still waits for its compression."""
     def full():
@@ -517,19 +498,14 @@ def restart_drain(s):
     s.wait("recovery after stable charging", lambda: holding(s, "ac"), 9)
 
 
-def thermal_unknown_power(s):
-    """Heat ends both holds with no power reading. Sleep still requires confirmation."""
+def thermal_lid_bounce(s):
+    """A lid that opens for a moment does not restart a hot, closed Mac."""
     s.start("power=ac lid=closed thermal=3")
     s.wait("initial hold", lambda: holding(s, "ac"), 5)
-    s.set("power=unknown lid=closed thermal=3")
-    s.wait("unknown, preserve normal hold", lambda: s.phase() == "unknown-power"
-           and s.status()["sleep_disabled"] and s.status()["display_held"], 4)
     mark = s.mark()
-    s.wait("thermal release during outage", lambda: s.phase() == "thermal" and released(s)
-           and not s.status()["display_held"] and not s.status()["owned"], 66)
-    s.never("no sleep on unknown power", lambda: s.has("action", since=mark, **WOULD_SLEEP), 2)
-    s.set("power=ac lid=closed thermal=3")
-    s.wait("first sleep once confirmed", lambda: s.count("action", since=mark, **WOULD_SLEEP) == 1, 4)
+    s.wait("heat ends both holds and asks for sleep once", lambda: s.phase() == "thermal" and released(s)
+           and not s.status()["display_held"] and not s.status()["owned"]
+           and s.count("action", since=mark, **WOULD_SLEEP) == 1, 66)
     s.set("power=ac lid=open thermal=3")
     s.wait("one open reading", lambda: s.status()["lid_closed"] is False, 4)
     s.set("power=ac lid=closed thermal=3")
@@ -569,9 +545,6 @@ def bag_check(s):
     m = s.mark()
     s.set("power=battery lid=closed")
     s.wait("released, sleep requested", lambda: s.has("sleep", "asked macOS to sleep", m), 30)
-    s.once("power=unknown")
-    s.wait("temporary power gap", lambda: s.status()["power"] == "unknown", 4)
-    s.wait("power confirmed again", lambda: s.status()["power"] == "battery", 4)
     s.wait("retry 2 after a minute", lambda: s.has("sleep", "(2/3)", m), 75)
     s.wait("retry 3 after two minutes", lambda: s.has("sleep", "(3/3)", m), 75)
     s.never("no 4th request", lambda: s.count("sleep", since=m) > 3, 70)
@@ -932,7 +905,7 @@ def heat_in_a_bag(s):
 SCENARIOS = [fresh_install, manual_and_off, open_only, heat_choice, heat_below, heat_in_a_bag, heat_after_a_cut, lower_floor, app_in_the_trash, app_moved, app_put_back, app_on_a_dead_server, power_wait, always_on,
              timer_on_battery, timer_on_power, change_conditions, closed_limit, lid_close_unplug, power_cut, flickering_power, lock_on_open, unplug_then_close,
              battery_floor, thermal_ac, thermal_battery,
-             weak_reconnect, thermal_unknown_power, restart_thermal, restart_hot_battery, full_disk, restart_drain,
+             weak_reconnect, thermal_lid_bounce, restart_thermal, full_disk, restart_drain,
              bag_check, bag_after_sleep, conflict, release_retry, foreign_flag, close_during_release,
              restart_during_release, prior_boot_owner, missing_owner, stale_owner, stale_clear_record,
              rejected_commands]

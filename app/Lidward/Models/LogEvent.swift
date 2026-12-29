@@ -78,7 +78,7 @@ struct LogEvent: Equatable {
             if name == "stop" {
                 moment = nil
             } else if let phase = fields["phase"] as? String {
-                if !["holding", "unknown-power"].contains(phase) { requested = nil }
+                if phase != "holding" { requested = nil }
                 moment = .init(
                     date: date, on: phase == "holding" && flag != "0",
                     closed: fields["lid"] as? String == "closed",

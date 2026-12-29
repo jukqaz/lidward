@@ -143,6 +143,7 @@ struct MenuSnapshot: Equatable {
     var serviceStep: ServiceStep? {
         guard let action = status.serviceAction else { return nil }
         if installing { return ServiceStep(title: action, note: tr("설치 중", "Installing"), enabled: false) }
+        if status.switchedOff { return ServiceStep(title: action, note: status.summary, enabled: !busy) }
         let blocked = serviceAvailable ? nil : tr("Lidward를 종료하고 다시 여세요", "Quit Lidward and open it again")
         let wait = status.running ? status.serviceWaitReason : nil
         return ServiceStep(

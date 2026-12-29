@@ -21,6 +21,10 @@ func status(_ change: (inout DaemonStatus) -> Void) -> DaemonStatus {
 check("confirmed hold", ready.holding && ready.title == "절전 방지 켜짐" && ready.updateWaitReason == nil)
 check("service absent", DaemonStatus().serviceAction == "설치" && !DaemonStatus().holding)
 check("a silent service hides the old state", status { $0.fresh = false }.title == "다시 설치 필요")
+let switchedOff = status { ($0.fresh, $0.switchedOff) = (false, true) }
+check(
+    "a service switched off in System Settings is turned on there, not reinstalled",
+    switchedOff.title == "서비스 꺼짐" && switchedOff.serviceAction == "시스템 설정" && !switchedOff.holding)
 let old = status { ($0.version, $0.power) = ("0.10.1", "battery") }
 check(
     "an older service needs its update, and can be turned off without it", old.needsServiceUpdate && old.canOnlyTurnOff)
@@ -28,16 +32,11 @@ check(
     "but only while it is on, and not a current one",
     !status { ($0.version, $0.phase, $0.sleepDisabled) = ("0.10.1", "released", false) }.canOnlyTurnOff
         && !ready.canOnlyTurnOff)
+check(
+    "a pause that will end by itself can be turned off too",
+    status { ($0.version, $0.phase, $0.sleepDisabled) = ("0.10.1", "thermal", false) }.canOnlyTurnOff)
 check("do not downgrade a newer service", !status { $0.version = "9.0.0" }.needsServiceUpdate)
-check("ambiguous versions cannot force a reinstall", !status { $0.version = "0.5-beta" }.needsServiceUpdate)
 let current = DaemonStatus.minimumServiceVersion
-for version in [nil, "", "broken", "1.2", "0.01.2", "0.5.1\n"] {
-    let invalid = status { $0.version = version }
-    check(
-        "unreadable service version has a warning without a privileged action: \(String(describing: version))",
-        invalid.serviceVersionUnknown && invalid.title == "상태를 알 수 없음" && !invalid.canChoose
-            && invalid.serviceAction == nil && invalid.updateWaitReason != nil)
-}
 let pending = status {
     $0.sleepDisabled = false
     $0.pendingSleepDisabled = true
@@ -63,18 +62,13 @@ let foreign = status {
 check(
     "external hold after release explains the conflict",
     !foreign.holding && foreign.summary.contains("다른 앱") && foreign.updateWaitReason?.contains("다른 앱") == true)
-let unknownOwner = status { $0.owned = nil }
-check(
-    "missing ownership is not a confirmed external hold",
-    !unknownOwner.externalHold && unknownOwner.title == "상태를 알 수 없음")
 let overheated = status {
     $0.phase = "thermal"
-    $0.power = "unknown"
     $0.sleepDisabled = false
     $0.displayRequested = false
     $0.displayHeld = false
 }
-check("heat has priority even with missing power", overheated.title == "발열로 중지됨" && overheated.issue == nil)
+check("heat has priority", overheated.title == "발열로 중지됨" && overheated.issue == nil)
 let pausing = status {
     $0.phase = "battery-low"
     $0.choice.unlimited = true
@@ -131,7 +125,7 @@ check(
 for change in [
     { $0.lidClosed = true }, { $0.lidClosed = nil }, { $0.power = "battery" },
     { $0.discharging = true }, { $0.pendingSleepDisabled = false },
-    { $0.version = DaemonStatus.minimumServiceVersion }, { $0.version = nil }, { $0.displayRequested = true },
+    { $0.version = DaemonStatus.minimumServiceVersion }, { $0.displayRequested = true },
 ] as [(inout DaemonStatus) -> Void] {
     var s = broken
     change(&s)
@@ -268,11 +262,6 @@ check(
             == ["꺼짐"]
 )
 check(
-    "nor is it lost while the power source can’t be read",
-    titles([requested, flagged("snapshot", 1, "unknown-power", sd: 0), flagged("changed", 2, "holding", sd: 1)])
-        == ["켜짐"]
-)
-check(
     "so is one after another app turned it off",
     titles([flagged("holding", 0, "holding", sd: 1), flagged("conflict", 20, "holding", sd: 0)]) == ["켜짐"]
         && titles([flagged("conflict", 20, "holding", sd: 0), flagged("changed", 21, "holding", sd: 1)])
@@ -360,7 +349,7 @@ try FileManager.default.removeItem(at: settingsFile)
 var report: [String: Any] = [
     "pid": Int(getpid()), "dry_run": false, "updated_at": Date().timeIntervalSince1970,
     "discharging": false, "power": "AC", "phase": "holding", "display_held": true, "lid_closed": false,
-    "sleep_disabled": true, "owned": true, "battery_percent": 800, "version": current,
+    "sleep_disabled": true, "owned": true, "battery_percent": 80, "version": current,
 ]
 func loadReport() throws -> DaemonStatus {
     try JSONSerialization.data(withJSONObject: report).write(to: settingsFile, options: .atomic)
@@ -379,19 +368,12 @@ let limits = try [0, 1].map { over in
 check("reject oversized data", limits == [true, false])
 report["owned"] = false
 check("load external owner", try loadReport().externalHold)
-report.removeValue(forKey: "owned")
-check("missing owner cannot claim a hold", try loadReport().owned == nil)
-report["owned"] = 1
-check("numeric values cannot claim ownership", try loadReport().owned == nil)
 report["owned"] = true
-report["version"] = "0.5-invalid"
-check("a malformed version is unknown", try loadReport().serviceVersionUnknown)
-report["version"] = current
 report["clamshell_sleeps"] = false
 report["grace_remaining_s"] = 12
 report["power_muted"] = true
 report["closed_min"] = 30
-var saved: [String: Any] = [
+let saved: [String: Any] = [
     "until": 1_800_000_000, "off_at": 7, "unlimited": true, "on_power": true, "awake_closed": false,
     "display": false, "lock_on_open": true, "heat_stop": 42, "power_wait": 45,
     "battery_floor": 35, "closed_hours": 0,
@@ -416,16 +398,8 @@ check(
 report["readings"] = "?"
 report["grace_remaining_s"] = NSNull()
 check("measurements may be missing", try loadReport().celsius == nil && loadReport().graceSeconds == nil)
-saved = [
-    "until": NSNull(), "heat_stop": 3, "power_wait": 900, "battery_floor": 5, "closed_hours": 13,
-    "awake_closed": "no",
-    "on_power": NSNull(),
-]
-report["conditions"] = saved
-check("unknown values read as the defaults", try loadReport().choice == Choice())
 report.removeValue(forKey: "conditions")
 check("nor does a report without them have any", try loadReport().choice == Choice())
-check("invalid battery percentage is hidden", try loadReport().battery == nil)
 let link = settingsFile.appendingPathExtension("alias")
 try FileManager.default.createSymbolicLink(at: link, withDestinationURL: settingsFile)
 check("do not follow a status link", !DaemonStatus.load(path: link.path, cliPath: settingsFile.path).fresh)
@@ -444,11 +418,7 @@ let stopped = try Process.run(URL(fileURLWithPath: "/usr/bin/true"), arguments: 
 stopped.waitUntilExit()
 report["pid"] = Int(stopped.processIdentifier)
 check("a recent report from a stopped service is not live", try !loadReport().running)
-report["pid"] = Int.max
-check("invalid pid cannot authorize replacement", try !(loadReport().updateWaitReason == nil))
 report["pid"] = Int(getpid())
-report.removeValue(forKey: "discharging")
-check("unknown discharge state cannot authorize an update", try !(loadReport().updateWaitReason == nil))
 try FileManager.default.removeItem(at: settingsFile)
 
 func wanted(_ choice: Choice, muted: Bool = false) -> [Bool] {
@@ -656,6 +626,24 @@ check(
         s.choice = onBattery
         return s.heatLimit == 45 && told(every, warm(30), s) == want
     })
+func closed(_ minutes: Int, _ change: (inout DaemonStatus) -> Void = { _ in }) -> DaemonStatus {
+    status {
+        ($0.lidClosed, $0.power, $0.choice, $0.closedMinutes) = (true, "battery", onBattery, minutes)
+        change(&$0)
+    }
+}
+check(
+    "five minutes before the limit for a closed lid, once",
+    told(every, closed(234), closed(235), closed(236), closed(239)) == [.limit])
+check(
+    "again after the lid was open",
+    told(every, closed(234), closed(235), ready, closed(0), closed(235)) == [.limit, .limit])
+check(
+    "not on power, without a limit, or when the chosen time ends first",
+    [
+        closed(235) { $0.power = "AC" }, closed(235) { $0.choice.closedHours = 0 },
+        closed(235) { $0.choice = Choice(until: now.addingTimeInterval(100)) },
+    ].allSatisfy { !told(every, closed(234), $0).contains(.limit) })
 let ending = status { ($0.choice.until, $0.choice.onPower) = (now.addingTimeInterval(320), false) }
 check("five minutes before the end", told(every, ending, ending, ending, ending, after: 10) == [.ending])
 let paused = status {

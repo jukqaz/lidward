@@ -250,7 +250,8 @@ final class AppModel {
         case .open(let pane): pane.open()
         case .login(let on): setLogin(on)
         case .update: updates.action()
-        case .service: installService()
+        case .service:
+            if status.switchedOff { SMAppService.openSystemSettingsLoginItems() } else { installService() }
         case .export: exportLog()
         case .quit: quit()
         case .settings: break
@@ -318,7 +319,7 @@ final class AppModel {
     }
 
     private func turnOffOlder() {
-        guard !status.sleepsAtOnce || Dialogs.confirmSleep() else {
+        guard !status.holding || !status.sleepsAtOnce || Dialogs.confirmSleep() else {
             AppLog.note("choice", "cancelled, because the Mac would sleep")
             return
         }
