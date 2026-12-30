@@ -7,13 +7,13 @@ import SwiftUI
         override var isMainWindow: Bool { true }
         @objc func hasKeyAppearance() -> Bool { true }
         @objc func hasMainAppearance() -> Bool { true }
+    }
 
-        func put() {
-            isReleasedWhenClosed = false
-            level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
-            ignoresMouseEvents = true
-            orderFrontRegardless()
-        }
+    private static func put(_ window: NSWindow) {
+        window.isReleasedWhenClosed = false
+        window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
+        window.ignoresMouseEvents = true
+        window.orderFrontRegardless()
     }
 
     private static func settle(_ seconds: Double) { RunLoop.main.run(until: .now + seconds) }
@@ -91,12 +91,12 @@ import SwiftUI
 
     private static func board(_ view: some View) -> NSWindow {
         let host = NSHostingView(rootView: view)
-        let window = Still(
+        let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: host.fittingSize), styleMask: .borderless, backing: .buffered,
             defer: false)
         window.contentView = host
         window.appearance = .lidward
-        window.put()
+        put(window)
         return window
     }
 
@@ -110,7 +110,7 @@ import SwiftUI
                 let window = Still(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
                 window.contentView = bar()
                 window.setContentSize(window.contentView?.fittingSize ?? .zero)
-                window.put()
+                put(window)
                 windows.append((window, "menu-bar"))
             }
             let model = AppState()
@@ -122,7 +122,7 @@ import SwiftUI
                 window.styleMask = [.titled, .closable]
                 SettingsWindow.dress(window)
                 window.title = pane.title
-                window.put()
+                put(window)
                 windows.append((window, "settings-\(language)-\(pane.rawValue)"))
             }
             let waits: [(String, SettingsPane, (inout MenuSnapshot) -> Void)] = [

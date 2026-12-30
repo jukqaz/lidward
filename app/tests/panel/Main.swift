@@ -112,6 +112,15 @@ enum PanelTests {
             return window.frame.size
         }
 
+        func color(at point: NSPoint) -> NSColor? {
+            guard let view = window.contentView, let map = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+                return nil
+            }
+            view.cacheDisplay(in: view.bounds, to: map)
+            let scale = CGFloat(map.pixelsWide) / view.bounds.width
+            return map.colorAt(x: Int(point.x * scale), y: Int(point.y * scale))?.usingColorSpace(.sRGB)
+        }
+
         private func click(_ point: NSPoint) {
             if window.contentView?.hitTest(point) is NSTextView { return }
             picker.y = point.y
@@ -218,8 +227,8 @@ enum PanelTests {
     static func words() {
         let wrong = Samples.all.compactMap { item in
             let (state, story) = (item.state, item.state.story)
-            let title = story.title.isEmpty ? state.countdown ?? "" : story.title.oneLine
-            let note = story.notes.map(\.oneLine).joined(separator: ", ")
+            let title = story.title.isEmpty ? state.countdown ?? "" : story.title
+            let note = story.notes.joined(separator: ", ")
             let expected = item.note.replacingOccurrences(of: "#", with: state.status.clock ?? "")
             return (title, note, state.glyph) == (item.headline, expected, item.glyph)
                 ? nil : "\(item.name): \(title) / \(note)"
@@ -274,17 +283,14 @@ enum PanelTests {
 
         var tight: Set<String> = []
         func fit(_ text: String, _ size: CGFloat, _ weight: NSFont.Weight, _ room: CGFloat) {
-            for line in text.split(separator: "\n").map(String.init) {
-                let used = width(line, .systemFont(ofSize: size, weight: weight))
-                if used > room { tight.insert("\(line) \(Int(used))>\(Int(room))") }
-            }
+            let used = width(text, .systemFont(ofSize: size, weight: weight))
+            if used > room { tight.insert("\(text) \(Int(used))>\(Int(room))") }
         }
         _ = inBoth {
             for item in Samples.all {
-                let story = item.state.story
-                fit(story.title, 19, .semibold, 140)
-                let notes = story.notes.flatMap { $0.split(separator: "\n").map(String.init) }
-                for (i, note) in notes.enumerated() { fit(note, 12, .regular, i == notes.count - 1 ? 200 : 140) }
+                let (story, room) = (item.state.story, PanelView.width - 2 * PanelView.space)
+                fit(story.title, 19, .semibold, room)
+                fit(story.notes.joined(separator: " · "), 12, .regular, room)
             }
             let cell = (PanelView.width - 2 * PanelView.space - 4 - PanelView.last) / 4
             for minutes in Options.times + Options.earlierTimes {
@@ -295,7 +301,7 @@ enum PanelTests {
         }
         check(
             "fit", tight.isEmpty,
-            tight.isEmpty ? "no text meets the MacBook or leaves its cell" : tight.sorted().joined(separator: " / "))
+            tight.isEmpty ? "no text leaves the panel or its cell" : tight.sorted().joined(separator: " / "))
 
         let labels = inBoth {
             let titles =
@@ -326,6 +332,14 @@ enum PanelTests {
         func times(_ minutes: [Int] = Options.times, power: Bool = true) -> [MenuCommand] {
             (minutes + [0]).map { .on(.minutes($0)) } + (power ? [.on(.power)] : [])
         }
+        stand.show(Samples.named("power"))
+        RunLoop.main.run(until: .now + 0.3)
+        let track = stand.color(at: NSPoint(x: PanelView.space + 8, y: PanelView.space + 14))
+        let amber = track.map { $0.redComponent - $0.blueComponent > 0.4 } ?? false
+        check(
+            "focus", !stand.window.isKeyWindow && amber,
+            "the switch keeps its colour while another window has the focus")
+
         let wrongRows = [
             ("off", .on(.minutes(0)), true), ("unlimited", .off, true), ("timer-off", .off, true),
             ("unlimited-battery", .off, false), ("power", .off, true), ("power-off", .on(.power), true),

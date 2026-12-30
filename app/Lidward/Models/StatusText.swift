@@ -13,10 +13,6 @@ enum SafetyStop {
     }
 }
 
-extension String {
-    var oneLine: String { replacing("\n", with: " ") }
-}
-
 extension DaemonStatus {
     var serviceWaitReason: String? {
         var report = self
@@ -32,7 +28,7 @@ extension DaemonStatus {
 
     var updateWaitReason: String? {
         guard installed else { return tr("Finish setup first", "먼저 설치하세요") }
-        if switchedOff { return serviceNote.oneLine }
+        if switchedOff { return serviceNote }
         guard running, power == "AC" || power == "battery", let lidClosed else {
             return Words.checking
         }
@@ -133,7 +129,7 @@ extension DaemonStatus {
 
     var serviceNote: String {
         switchedOff
-            ? tr("Turn on both lidward\nitems in Login Items", "로그인 항목에서\nlidward를 모두 켜세요")
+            ? tr("Turn on both lidward items in Login Items", "로그인 항목에서 lidward를 모두 켜세요")
             : tr("Needs an admin password once", "관리자 암호 한 번 입력")
     }
 
