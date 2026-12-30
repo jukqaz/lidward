@@ -6,9 +6,9 @@
 
 [내려받기](https://github.com/jukqaz/lidward/releases/latest) · [English](README.md)
 
-<a href="https://cdn.jsdelivr.net/gh/jukqaz/lidward@main/docs/media/lidward-ko.mp4"><img src="docs/media/film-ko.webp" width="100%" alt="덮개를 닫으면 63%에서 멈추던 내보내기가 Lidward를 켜면 닫아도 끝나는 28초 영상"></a>
+<a href="https://cdn.jsdelivr.net/gh/jukqaz/lidward@media-1/lidward-ko.mp4"><img src="https://raw.githubusercontent.com/jukqaz/lidward/media-1/film-ko.webp" width="100%" alt="덮개를 닫으면 63%에서 멈추던 내보내기가 Lidward를 켜면 닫아도 끝나는 28초 영상"></a>
 
-[소리와 함께 보기](https://cdn.jsdelivr.net/gh/jukqaz/lidward@main/docs/media/lidward-ko.mp4)
+[소리와 함께 보기](https://cdn.jsdelivr.net/gh/jukqaz/lidward@media-1/lidward-ko.mp4)
 </div>
 
 <table>
@@ -30,10 +30,15 @@ Apple Silicon과 macOS 26 이상에서 쓰는 무료 오픈소스 메뉴 막대 
 
 ## 설치
 
-1. `Lidward.app`을 `/Applications`에 복사해 엽니다. Apple 공증을 받지 않은 앱이라 처음에는 macOS가 막습니다. **시스템 설정 › 개인정보 보호 및 보안**에서 **그래도 열기**를 누르세요. 앱이 손상되었다고 나오면 열지 말고 [Apple 안내](https://support.apple.com/ko-kr/102445)를 확인하세요.
-2. 메뉴 막대의 작은 맥북을 누르고 **설치**를 선택해 관리자 암호를 한 번 입력합니다.
+1. `Lidward-macOS-arm64.zip`을 [내려받아](https://github.com/jukqaz/lidward/releases/latest) 열고, `Lidward.app`을 응용 프로그램 폴더로 옮깁니다. 다른 곳에 두면 앱이 스스로 업데이트하거나 서비스를 지우지 못합니다.
+2. 앱을 엽니다. Apple 공증을 받지 않은 앱이라 처음에는 macOS가 막습니다. **완료**를 누른 뒤 **시스템 설정 › 개인정보 보호 및 보안**에서 **그래도 열기**를 누르세요. 한 번 더 물으면 다시 **그래도 열기**를 누르고 암호를 입력합니다. 앱이 손상되었다고 나오면 열지 말고 [Apple 안내](https://support.apple.com/ko-kr/102445)를 확인하세요.
+
+   <img src="docs/images/open-ko.jpg" width="100%" alt="macOS가 Lidward를 열지 않았다고 알리면 완료를 누르고, 개인정보 보호 및 보안에서 그래도 열기를 누릅니다">
+3. 메뉴 막대의 작은 맥북을 누르고 **설치**를 선택해 관리자 암호를 한 번 입력합니다.
 
 하루에 한 번 이곳에서 새 버전을 확인해 패널에 **업데이트 있음**으로 표시합니다. 자동으로 설치하거나 확인하지 않게 바꿀 수도 있습니다. 앱에 들어 있는 키로 서명된 버전만 설치하고, 설정은 그대로 남습니다. 서비스도 바뀐 버전이면 패널의 **업데이트**에서 암호를 다시 묻습니다.
+
+0.18.0 다음 버전부터는 GitHub에서 한 번 더 빌드해 두 결과가 같을 때만 공개합니다. 받은 ZIP은 `gh attestation verify Lidward-macOS-arm64.zip -R jukqaz/lidward`로 확인할 수 있습니다.
 
 ## 켜기
 
@@ -90,7 +95,7 @@ lidward logs --since 15m
 
 `lidward logs`는 서비스와 앱이 한 일을 보여 줍니다. 기록은 이 Mac에만 남습니다.
 
-**설정 › 상태 › 내보내기**는 최근 7일의 기록에 macOS가 실제로 절전하고 깨어난 시각을 더해 파일 하나로 저장합니다. Mac 모델과 macOS 버전은 들어가고, 사용자·네트워크·다른 앱의 이름은 들어가지 않습니다.
+**설정 › 상태 › 내보내기**는 최근 7일의 기록에 macOS가 실제로 절전하고 깨어난 시각을 더해 파일 하나로 저장합니다. Mac 모델과 macOS 버전, Lidward가 비정상 종료했다면 그 위치가 들어가고, 사용자·네트워크·다른 앱의 이름은 들어가지 않습니다.
 
 ## 서비스가 꺼졌을 때
 
@@ -102,6 +107,6 @@ lidward logs --since 15m
 
 ## 참여
 
-이슈와 PR은 한국어와 영어 모두 좋습니다. 개발 문서는 영어입니다. [빌드와 검사](CONTRIBUTING.md) · [설계](docs/DESIGN.md) · [보안 문제는 비공개로 신고](https://github.com/jukqaz/lidward/security/advisories/new)
+이슈와 PR은 한국어와 영어 모두 좋습니다. 개발 문서는 영어입니다. [빌드와 검사](CONTRIBUTING.md) · [설계](docs/DESIGN.md) · [보안 문제 신고](SECURITY.md)
 
 [MIT](LICENSE)

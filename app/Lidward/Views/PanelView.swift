@@ -35,6 +35,7 @@ struct PanelView: View {
     @ObservedObject var model: AppState
     @State private var overGear = false
     @Environment(\.accessibilityReduceMotion) private var calm
+    @Environment(\.accessibilityReduceTransparency) private var opaque
     private var state: MenuSnapshot { model.state }
 
     var body: some View {
@@ -49,9 +50,10 @@ struct PanelView: View {
         }
         .padding(Self.space)
         .frame(width: Self.width)
-        .background(Color(.sRGB, red: 0.085, green: 0.085, blue: 0.095).opacity(Self.shade), in: shape)
+        .background(Color(.sRGB, red: 0.085, green: 0.085, blue: 0.095).opacity(opaque ? 1 : Self.shade), in: shape)
         .glassEffect(.regular, in: shape)
         .clipShape(shape)
+        .overlay { shape.strokeBorder(Palette.edge) }
         .environment(\.appearsActive, true)
     }
 
@@ -126,7 +128,7 @@ struct PanelView: View {
                 configuration.isOn.toggle()
             } label: {
                 Capsule().fill(on && ring == nil ? Palette.on : .white.opacity(on ? 0 : 0.15))
-                    .strokeBorder(on ? ring ?? .clear : .clear, lineWidth: 1.5)
+                    .strokeBorder(on ? ring ?? .clear : Palette.edge, lineWidth: 1.5)
                     .overlay(alignment: on ? .trailing : .leading) {
                         Capsule().fill(.white).frame(width: 32).padding(2).shadow(
                             color: .black.opacity(0.2), radius: 1.5)
@@ -163,8 +165,8 @@ struct PanelView: View {
 
     private struct Track: ViewModifier {
         func body(content: Content) -> some View {
-            content.padding(2).background(
-                .white.opacity(0.07), in: .rect(cornerRadius: PanelView.radius - PanelView.space, style: .continuous))
+            let shape = RoundedRectangle(cornerRadius: PanelView.radius - PanelView.space, style: .continuous)
+            content.padding(2).background(.white.opacity(0.07), in: shape).overlay { shape.strokeBorder(Palette.edge) }
         }
     }
 
@@ -189,7 +191,7 @@ struct PanelView: View {
                 .font(.system(size: 13)).lineLimit(1)
                 .frame(height: PanelView.cell - 2)
                 .foregroundStyle(enabled || chosen ? .white : Palette.blocked)
-                .background(chosen ? .white.opacity(0.22) : .clear, in: shape)
+                .background(chosen ? Palette.chosen : .clear, in: shape)
                 .contentShape(shape).contentShape(.focusEffect, shape)
                 .modifier(Touch(pressed: configuration.isPressed))
         }

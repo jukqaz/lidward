@@ -112,7 +112,7 @@ Everything read ends up in [AppModel](../app/Lidward/Stores/AppModel.swift), whi
 **Look**
 
 - Always dark. Amber is for on and the next step, red for what needs a look. The rest is white in several strengths, and system colours in the settings. The accent colour is a light grey, so that amber keeps its meaning.
-- Liquid Glass is only the background of the panel, darkened so that text keeps 4.5:1 on any wallpaper.
+- Liquid Glass is only the background of the panel, darkened so that text keeps 4.5:1 on any wallpaper. With Reduce Transparency it is solid. With Increase Contrast the quiet texts become white and the controls get an outline.
 - The [menu bar](../app/Lidward/Support/MenuBarIcon.swift) has one icon of one size: open eyes for on, closed for off, a plug while it depends on power, two bars for a pause, "!" for what needs a look. The time left beside it is optional, and isn't drawn while all screens are off.
 - The [MacBook](../app/Lidward/Views/MacView.swift) moves by short HEIC clips in `Resources/Mac`, and stands still with Reduce Motion. It repeats only in the open panel before the installation.
 - [Sounds](../app/Lidward/Models/Cue.swift) for on, off, paused and closing the lid while on are off by default. Off and paused play as soon as the service decides, because a closed Mac sleeps right after macOS lets go.

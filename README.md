@@ -6,9 +6,9 @@ Keeps a closed MacBook awake, so you can reach it from anywhere or let a long jo
 
 [Download](https://github.com/jukqaz/lidward/releases/latest) · [한국어](README.ko.md)
 
-<a href="https://cdn.jsdelivr.net/gh/jukqaz/lidward@main/docs/media/lidward-en.mp4"><img src="docs/media/film-en.webp" width="100%" alt="A 28 second film: an export stops at 63% when the lid closes, and finishes with the lid closed once Lidward is on"></a>
+<a href="https://cdn.jsdelivr.net/gh/jukqaz/lidward@media-1/lidward-en.mp4"><img src="https://raw.githubusercontent.com/jukqaz/lidward/media-1/film-en.webp" width="100%" alt="A 28 second film: an export stops at 63% when the lid closes, and finishes with the lid closed once Lidward is on"></a>
 
-[Watch it with sound](https://cdn.jsdelivr.net/gh/jukqaz/lidward@main/docs/media/lidward-en.mp4)
+[Watch it with sound](https://cdn.jsdelivr.net/gh/jukqaz/lidward@media-1/lidward-en.mp4)
 </div>
 
 <table>
@@ -30,10 +30,15 @@ A free, open-source menu bar app for Apple Silicon and macOS 26 or later. No acc
 
 ## Install
 
-1. Copy `Lidward.app` to `/Applications` and open it. It isn't notarized by Apple, so macOS blocks it the first time: choose **Open Anyway** in **System Settings › Privacy & Security**. If macOS says the app is damaged, don't open it and read [Apple's advice](https://support.apple.com/102445).
-2. Click the small MacBook in the menu bar, choose **Install** and enter an administrator password once.
+1. [Download](https://github.com/jukqaz/lidward/releases/latest) `Lidward-macOS-arm64.zip`, open it, and move `Lidward.app` to the Applications folder. Elsewhere it can't update or remove itself.
+2. Open it. It isn't notarized by Apple, so macOS blocks it the first time: choose **Done**, then **Open Anyway** in **System Settings › Privacy & Security**. macOS asks once more: choose **Open Anyway** again and enter your password. If macOS says the app is damaged, don't open it and read [Apple's advice](https://support.apple.com/102445).
+
+   <img src="docs/images/open-en.jpg" width="100%" alt="macOS says that Lidward was not opened. Choose Done, then Open Anyway in Privacy & Security">
+3. Click the small MacBook in the menu bar, choose **Install** and enter an administrator password once.
 
 Lidward looks for a new version here once a day and shows **Update available** in the panel. It can also install updates by itself, or not check at all. Only releases signed with the key built into the app are installed, and your settings stay. If the service changed too, **Update** in the panel asks for the password again.
+
+GitHub builds every release after 0.18.0 a second time, and publishes it only if both builds are the same. To check your ZIP, run `gh attestation verify Lidward-macOS-arm64.zip -R jukqaz/lidward`.
 
 ## Turn it on
 
@@ -90,7 +95,7 @@ lidward logs --since 15m
 
 `lidward logs` shows what the service and the app did. The logs stay on this Mac.
 
-**Settings › Status › Export** saves the last 7 days as one file, with the times macOS really slept and woke. It has the Mac's model and macOS version, but no names of users, networks or other apps.
+**Settings › Status › Export** saves the last 7 days as one file, with the times macOS really slept and woke. It has the Mac's model and macOS version, and where Lidward crashed if it did, but no names of users, networks or other apps.
 
 ## If the service is switched off
 
@@ -102,6 +107,6 @@ Open the lid, quit the app and move it to the Trash. If it was in an Application
 
 ## Contributing
 
-Issues and pull requests are welcome in English or Korean. [Build and test](CONTRIBUTING.md) · [Design](docs/DESIGN.md) · [Report a security problem privately](https://github.com/jukqaz/lidward/security/advisories/new)
+Issues and pull requests are welcome in English or Korean. [Build and test](CONTRIBUTING.md) · [Design](docs/DESIGN.md) · [Report a security problem](SECURITY.md)
 
 [MIT](LICENSE)

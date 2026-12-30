@@ -236,8 +236,8 @@ final class AppModel {
                 status: shown, secondsLeft: shown.secondsLeft(), panel: screen.state,
                 brightnessAvailable: screen.available, lastTime: preferences.lastTime, options: options,
                 screenLock: screenLock, login: loginEnabled, noticesAllowed: noticesAllowed,
-                updateReady: updates.ready, updateBusy: updates.busy, updatePercent: updates.percent,
-                updateFound: updates.found,
+                misplaced: updates.misplaced, updateReady: updates.ready, updateBusy: updates.busy,
+                updatePercent: updates.percent, updateFound: updates.found,
                 updateTitle: updates.buttonTitle, updateNote: updates.note, adminReady: updates.canRunAdminTools,
                 serviceAvailable: LidwardCLI.bundled != nil, busy: busy, installing: work == .installing,
                 exporting: exporting, others: activity.others, recent: activity.recent))
@@ -365,7 +365,7 @@ final class AppModel {
                 ])
             let since = Date(timeIntervalSinceNow: -Double(LidwardCLI.logDays) * 86_400)
             let (log, slept) = (LidwardCLI.logs(), LidwardCLI.exec("/usr/bin/pmset", ["-g", "log"]))
-            let text = LogExport.text(log, macOS: slept, since: since)
+            let text = LogExport.text(log, macOS: slept, crashes: CrashReports.read(since: since), since: since)
             let saved = (try? Data(text.utf8).write(to: file)) != nil
             DispatchQueue.main.async {
                 self.exporting = false

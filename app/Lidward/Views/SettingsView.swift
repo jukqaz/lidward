@@ -583,7 +583,7 @@ private struct LidTiles: View {
                             .overlay {
                                 RoundedRectangle(cornerRadius: 9, style: .continuous)
                                     .strokeBorder(
-                                        chosen ? Palette.on : .white.opacity(0.08), lineWidth: chosen ? 2.5 : 1)
+                                        chosen ? Palette.on : Palette.outline, lineWidth: chosen ? 2.5 : 1)
                             }
                         Text(action.title).multilineTextAlignment(.center).font(
                             .system(size: 12, weight: chosen ? .semibold : .regular)

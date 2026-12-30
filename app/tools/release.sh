@@ -56,7 +56,8 @@ fi
 case "$draft" in ''|*[!0-9]*) echo "Expected one matching draft." >&2; exit 1 ;; esac
 digest() { shasum -a 256 "$1" | awk '{print $1}'; }
 run=$(github workflow run publish.yml --repo "$repo" --ref main -f draft="$draft" \
-  -f archive="$(digest "$work/$archive")" -f signature="$(digest "$work/$archive.sig")")
+  -f archive="$(digest "$work/$archive")" -f signature="$(digest "$work/$archive.sig")" \
+  -f xcode="$(xcodebuild -version | awk 'NR == 1 { print $2 }')" -f rust="$(rustc --version | cut -d' ' -f2)")
 finish "${run##*/}"
 for wait in 0 30 30 30; do
   sleep "$wait"

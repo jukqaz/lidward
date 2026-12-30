@@ -1,0 +1,43 @@
+name: Problem
+description: Something doesn't work as it should (한국어로 쓰셔도 됩니다)
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: Add the time if you know it. It helps to find the place in the log.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Lidward version
+      description: Settings › General
+      placeholder: 0.18.1
+    validations:
+      required: true
+  - type: input
+    id: mac
+    attributes:
+      label: Mac and macOS version
+      placeholder: MacBook Air (M4), macOS 27.3
+    validations:
+      required: true
+  - type: checkboxes
+    id: state
+    attributes:
+      label: At that time
+      options:
+        - label: The lid was closed
+        - label: Power was connected
+        - label: An external display was connected
+        - label: Another app that keeps the Mac awake was running
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: |
+        Settings › Status › Export saves the last 7 days as one file. Drag it here.
+        It has your Mac's model and macOS version, but no names of users, networks or other apps. Issues are public, so look through it first.
+        If the app doesn't open, attach the output of `lidward status` instead.

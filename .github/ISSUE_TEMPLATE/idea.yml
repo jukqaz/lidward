@@ -1,0 +1,15 @@
+name: Idea or question
+description: Something is missing or unclear (한국어로 쓰셔도 됩니다)
+labels: [enhancement]
+body:
+  - type: textarea
+    id: when
+    attributes:
+      label: When do you need it?
+      description: Describe the situation rather than the solution. Lidward stays small on purpose.
+    validations:
+      required: true
+  - type: textarea
+    id: now
+    attributes:
+      label: What do you do now, or in another app?

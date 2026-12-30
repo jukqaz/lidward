@@ -43,6 +43,11 @@ final class UpdateController {
     private static var language: String { tr("en", "ko") }
     private static var current: String { tr("Up to date", "최신 버전") }
 
+    var misplaced: Bool {
+        key != nil
+            && !["/Applications/Lidward.app", NSHomeDirectory() + "/Applications/Lidward.app"].contains(installed.path)
+    }
+
     var note: String? {
         if !message.isEmpty { return message }
         guard !ready else { return nil }
@@ -52,8 +57,7 @@ final class UpdateController {
     }
 
     func start(waitReason: @escaping (_ recheck: Bool) -> String?) {
-        guard key != nil, geteuid() != 0, Bundle.main.bundleIdentifier == AppUpdate.bundleID,
-            ["/Applications/Lidward.app", NSHomeDirectory() + "/Applications/Lidward.app"].contains(installed.path)
+        guard key != nil, !misplaced, geteuid() != 0, Bundle.main.bundleIdentifier == AppUpdate.bundleID
         else { return }
         self.waitReason = waitReason
         if defaults.string(forKey: "blockedUpdate") == appVersion {
