@@ -19,7 +19,6 @@ enum CrashReports {
         let procName: String
         let codeSigningID: String?
         let exception: Exception?
-        let asi: [String: [String]]?
         let faultingThread: Int?
         let threads: [Thread]?
         let usedImages: [Image]?
@@ -50,7 +49,6 @@ enum CrashReports {
         else { return nil }
 
         let cause = [report.exception?.type, report.exception?.signal].compactMap { $0 }.joined(separator: " ")
-        let said = (report.asi ?? [:]).sorted { $0.key < $1.key }.flatMap(\.value)
         let threads = report.threads ?? []
         let thread = report.faultingThread.flatMap { threads.indices.contains($0) ? threads[$0] : nil }
         let frames = (thread?.frames ?? []).prefix(24).map { frame in
@@ -64,8 +62,7 @@ enum CrashReports {
         let fields: [String: Any] = [
             "timestamp": stamp, "by": "macos", "event": "crash", "level": "ERROR", "process": report.procName,
             "version": header.appVersion ?? "", "macos": header.osVersion ?? "", "frames": Array(frames),
-            "message": ([cause] + said).filter { !$0.isEmpty }.joined(separator: ": ")
-                .replacing(NSHomeDirectory(), with: "~"),
+            "message": cause,
         ]
         return (try? JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys, .withoutEscapingSlashes]))
             .map { String(decoding: $0, as: UTF8.self) }

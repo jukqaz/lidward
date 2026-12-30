@@ -337,7 +337,7 @@ func crash(_ signingID: String, _ time: String = "2026-12-01 10:01:00.00 +0900",
         + "\n"
         + #"{"procName":"Lidward","codeSigningID":"\#(signingID)","crashReporterKey":"Private","#
         + #""exception":{"type":"EXC_BREAKPOINT","signal":"SIGTRAP"},"faultingThread":1,"#
-        + #""asi":{"libswiftCore.dylib":["Fatal error: no file \#(home)/a"]},"threads":[{"frames":[]},{"frames":["#
+        + #""asi":{"libswiftCore.dylib":["Fatal error: no file /Volumes/Private/a"]},"threads":[{"frames":[]},{"frames":["#
         + #"{"imageOffset":11,"imageIndex":0},{"imageOffset":22,"symbol":"start","imageIndex":1},"#
         + #"{"imageOffset":33,"symbol":"Private","imageIndex":2}]}],"usedImages":["#
         + #"{"name":"Lidward","path":"/Applications/Lidward.app/Contents/MacOS/Lidward"},{"name":"dyld","path":"/usr/lib/dyld"},"#
@@ -348,7 +348,7 @@ let crashed = CrashReports.line(crash(ours), since: oneOClock) ?? ""
 let fields = try? JSONSerialization.jsonObject(with: Data(crashed.utf8)) as? [String: Any]
 check(
     "a crash becomes one line with its cause and place, and no names",
-    fields?["message"] as? String == "EXC_BREAKPOINT SIGTRAP: Fatal error: no file ~/a"
+    fields?["message"] as? String == "EXC_BREAKPOINT SIGTRAP"
         && fields?["frames"] as? [String] == ["Lidward 11", "dyld 22 start", "? 33"]
         && fields?["version"] as? String == "0.18.1" && !crashed.contains("Private"))
 check(
