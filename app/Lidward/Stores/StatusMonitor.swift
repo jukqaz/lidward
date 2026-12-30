@@ -13,7 +13,7 @@ final class StatusMonitor {
         lastLoad = .now
         var current = DaemonStatus.load()
         current.switchedOff = current.installed && !current.fresh && !replacing && LidwardCLI.switchedOff
-        if current.fresh { started = nil }
+        if current.fresh, !current.quitting { started = nil }
         let recent = started.map { $0.duration(to: .now) < .seconds(70) } ?? false
         current.starting = recent && current.installed && !current.fresh && !current.switchedOff
         guard current != status else { return false }
