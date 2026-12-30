@@ -8,6 +8,7 @@ struct DaemonStatus: Equatable {
     var installed = false
     var switchedOff = false
     var starting = false
+    var quitting = false
     var phase = "unknown"
     var sleepDisabled: Bool?
     var pendingSleepDisabled: Bool?
@@ -81,6 +82,7 @@ struct DaemonStatus: Equatable {
         let conditions = o["conditions"] as? [String: Any] ?? [:]
         s.choice = Choice.read(conditions)
         s.offAt = conditions["off_at"] as? Int
+        s.quitting = o["quitting"] as? Bool ?? false
         s.powerMuted = o["power_muted"] as? Bool ?? false
         s.closedMinutes = o["closed_min"] as? Int ?? 0
         s.graceSeconds = o["grace_remaining_s"] as? Int

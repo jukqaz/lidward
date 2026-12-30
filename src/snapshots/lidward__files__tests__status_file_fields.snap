@@ -20,6 +20,7 @@ expression: "serde_json::to_string_pretty(&s).unwrap()"
   "reason": "ac",
   "grace_remaining_s": null,
   "power_muted": false,
+  "quitting": false,
   "closed_min": 12,
   "conditions": {
     "until": null,

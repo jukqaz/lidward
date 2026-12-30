@@ -174,7 +174,7 @@ final class AppModel {
     func refresh() {
         guard live else { return }
         monitor.reload()
-        if mayStart, !status.running, LidwardCLI.startService() {
+        if mayStart, !status.running || status.quitting, LidwardCLI.startService() {
             monitor.started = .now
             monitor.reload()
         }

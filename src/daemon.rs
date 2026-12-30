@@ -897,6 +897,7 @@ impl Daemon {
             reason: self.held().map(|r| r.label().into()),
             grace_remaining_s: self.mem.linger_left(inputs),
             power_muted: self.mem.power_muted,
+            quitting: self.quitting,
             closed_min: self.mem.closed_ms / 60_000,
             conditions: Conditions {
                 until: wanted.until.filter(|_| inputs.reasons.timer),

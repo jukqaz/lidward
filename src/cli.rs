@@ -318,18 +318,18 @@ fn choice_rows(c: &Conditions, muted: bool) -> String {
 
 fn set(choices: &Choices) -> i32 {
     let now = files::now_s();
-    let change = || -> io::Result<Conditions> {
+    let change = || -> io::Result<(Conditions, bool)> {
         let _lock = files::control_lock()?;
-        let mut previous = Conditions::load().unwrap_or_else(|_| Conditions::unreadable());
-        previous.off_at = previous.off_at.filter(|_| files::quit_at().is_none());
+        let previous = Conditions::load().unwrap_or_else(|_| Conditions::unreadable());
         let c = choices.apply(previous, now);
+        let muted = c.off_at.is_some() && (c.off_at == Some(now) || files::quit_at().is_none());
         c.save()?;
         files::remove_if_present(&files::quit_path())?;
-        Ok(c)
+        Ok((c, muted))
     };
     match change() {
-        Ok(c) => {
-            print!("Saved:\n{}", choice_rows(&c, c.off_at.is_some()));
+        Ok((c, muted)) => {
+            print!("Saved:\n{}", choice_rows(&c, muted));
             0
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
