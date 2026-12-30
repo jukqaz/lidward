@@ -318,16 +318,18 @@ fn choice_rows(c: &Conditions, muted: bool) -> String {
 
 fn set(choices: &Choices) -> i32 {
     let now = files::now_s();
-    let change = || -> io::Result<Conditions> {
+    let change = || -> io::Result<(Conditions, bool)> {
         let _lock = files::control_lock()?;
         let previous = Conditions::load().unwrap_or_else(|_| Conditions::unreadable());
         let c = choices.apply(previous, now);
+        let muted = c.off_at.is_some() && (c.off_at == Some(now) || files::quit_at().is_none());
         c.save()?;
-        Ok(c)
+        files::remove_if_present(&files::quit_path())?;
+        Ok((c, muted))
     };
     match change() {
-        Ok(c) => {
-            print!("Saved:\n{}", choice_rows(&c, c.off_at.is_some()));
+        Ok((c, muted)) => {
+            print!("Saved:\n{}", choice_rows(&c, muted));
             0
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
@@ -445,7 +447,9 @@ fn status(json: bool) -> i32 {
         let installed = files::plist_path().exists();
         println!(
             "lidward: {}",
-            if installed {
+            if files::quit_at().is_some() {
+                "stopped with the app (open it or use `lidward set` to start again)"
+            } else if installed {
                 "installed but not running (check `lidward logs`)"
             } else {
                 "not installed (sudo lidward install)"

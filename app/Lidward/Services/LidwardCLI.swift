@@ -52,8 +52,20 @@ enum LidwardCLI {
             .joined(separator: " ")
     }
 
+    private static let control = URL(filePath: "/Library/Application Support/lidward/control")
+    private static let quitNote = control.appending(path: "quit")
+
+    static var stopped: Bool { FileManager.default.fileExists(atPath: quitNote.path(percentEncoded: false)) }
+
+    static func stopService() -> Result {
+        do { try Data().write(to: quitNote) } catch { return Result(ok: false, output: error.localizedDescription) }
+        return Result(ok: true, output: "")
+    }
+
+    static func startService() -> Bool { (try? FileManager.default.removeItem(at: quitNote)) != nil }
+
     static func register(_ path: String = Bundle.main.bundlePath) {
-        let note = URL(filePath: "/Library/Application Support/lidward/control/app")
+        let note = control.appending(path: "app")
         guard let place = place(path), (try? Data(contentsOf: note)) != Data(place.utf8) else { return }
         try? Data(place.utf8).write(to: note, options: .atomic)
     }

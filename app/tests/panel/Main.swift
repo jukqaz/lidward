@@ -612,8 +612,9 @@ enum PanelTests {
     }
 
     @MainActor static func dialogs() {
-        var (remote, timed) = (Samples.holding, Samples.named("timer").status)
+        var (remote, waiting, timed) = (Samples.holding, Samples.named("off").status, Samples.named("timer").status)
         remote.lidClosed = true
+        waiting.choice.onPower = true
         let folders = "/usr/local /usr/local/libexec"
         let command = "sudo chown root:wheel \(folders) && sudo chmod 755 \(folders)"
         let refusal =
@@ -622,7 +623,7 @@ enum PanelTests {
         let words = inBoth {
             let alerts = [
                 Dialogs.leaving(Samples.holding, .sleep), Dialogs.leaving(remote, .sleep),
-                Dialogs.leaving(timed, .sleep), Dialogs.sleeping(),
+                Dialogs.leaving(timed, .sleep), Dialogs.leaving(waiting, .sleep), Dialogs.sleeping(),
             ]
             let failures = [Dialogs.installFailed(""), Dialogs.installFailed(refusal)]
             let texts =
@@ -633,7 +634,10 @@ enum PanelTests {
         func text(_ status: DaemonStatus, _ ending: Ending) -> String {
             Dialogs.leaving(status, ending).informativeText
         }
-        let warned = text(remote, .nothing) != text(Samples.holding, .nothing)
+        let warned =
+            text(remote, .nothing).contains("sleeps right away")
+            && [remote, Samples.holding].map { Dialogs.leaving($0, .nothing).buttons[0].title }
+                == ["Quit and Keep On", "Turn Off and Quit"]
         let after = "when the time is up"
         let named = text(timed, .sleep).contains(after) && text(timed, .screen).contains(after)
         timed.lidClosed = true
@@ -645,6 +649,7 @@ enum PanelTests {
             && !Dialogs.installFailed("check external power").informativeText.contains("sudo")
         check(
             "dialogs", words && warned && named && quiet && repair,
-            "6 dialogs in 2 languages, a warning with the lid closed, what stops at the end, the repair command")
+            "7 dialogs in 2 languages, a warning and a safe default with the lid closed, what stops at the end, the repair command"
+        )
     }
 }

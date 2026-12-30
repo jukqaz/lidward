@@ -16,7 +16,13 @@ expression: "plist_text(files::LABEL, \"daemon\", true)"
   <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>
-  <true/>
+  <dict>
+    <key>PathState</key>
+    <dict>
+      <key>/Library/Application Support/lidward/control/quit</key>
+      <false/>
+    </dict>
+  </dict>
   <key>ProcessType</key>
   <string>Interactive</string>
   <key>ThrottleInterval</key>

@@ -17,36 +17,59 @@ enum Dialogs {
 
     static func tell(_ title: String, _ text: String) { _ = run(make(title, text)) }
 
-    enum Leaving { case keep, turnOff, stay }
+    enum Leaving { case turnOff, keep, stay }
+
+    static func choices(_ status: DaemonStatus) -> [Leaving] {
+        status.endsSession ? [.keep, .turnOff, .stay] : [.turnOff, .keep, .stay]
+    }
 
     static func leaving(_ status: DaemonStatus, _ ending: Ending) -> NSAlert {
-        let follows = status.choice.until != nil && !status.sleepsAtOnce && status.next(ending) ?? .nothing != .nothing
-        var text = [
-            follows
-                ? tr(
-                    "Dimming, notifications, reconnecting Wi-Fi and what you chose for when the time is up all stop.",
-                    "화면 밝기 조절, 알림, Wi-Fi 다시 연결, 시간이 끝난 뒤의 동작은 멈춥니다.")
-                : tr("Dimming, notifications and reconnecting Wi-Fi stop.", "화면 밝기 조절, 알림, Wi-Fi 다시 연결은 멈춥니다.")
-        ]
-        if status.sleepsAtOnce {
-            text.append(
+        let choices = choices(status)
+        let off: String? =
+            if status.endsSession {
                 tr(
                     "The lid is closed, so turning off sleeps right away and ends any remote session.",
-                    "덮개가 닫혀 있어 끄면 바로 절전되고 원격 연결도 끊깁니다."))
-        }
+                    "덮개가 닫혀 있어 끄면 바로 절전되고 원격 연결도 끊깁니다.")
+            } else if status.needsServiceUpdate {
+                nil
+            } else if status.choice.onPower {
+                tr(
+                    "Once off, plugging in won’t turn it on until you open Lidward again.",
+                    "끄면 Lidward를 다시 열 때까지 전원을 연결해도 켜지지 않습니다.")
+            } else {
+                tr(
+                    "Turning off also stops the service until you open Lidward again.",
+                    "끄면 서비스도 멈추고, Lidward를 다시 열면 시작됩니다.")
+            }
+        let follows = status.choice.until != nil && !status.sleepsAtOnce && status.next(ending) ?? .nothing != .nothing
+        let on =
+            if !status.wanted, !status.holding {
+                tr("Left on, it still turns on when you plug in.", "켜 두면 전원을 연결할 때 켜집니다.")
+            } else if follows {
+                tr(
+                    "Left on, it no longer dims, notifies, reconnects Wi-Fi or acts when the time is up.",
+                    "켜 두면 화면 밝기 조절, 알림, Wi-Fi 다시 연결, 시간이 끝난 뒤의 동작만 멈춥니다.")
+            } else {
+                tr(
+                    "Left on, it no longer dims, notifies or reconnects Wi-Fi.",
+                    "켜 두면 화면 밝기 조절, 알림, Wi-Fi 다시 연결만 멈춥니다.")
+            }
         let alert = make(
-            tr("Your Mac stays awake after you quit", "종료해도 절전 방지는 켜져 있습니다"), text.joined(separator: "\n"),
-            tr("Quit and Keep On", "켠 채로 종료"), tr("Turn Off and Quit", "끄고 종료"), Words.cancel)
-        alert.buttons.last?.keyEquivalent = "\u{1b}"
+            tr("Turn off before quitting?", "끄고 종료할까요?"), [off, on].compactMap { $0 }.joined(separator: "\n"))
+        for choice in choices {
+            switch choice {
+            case .turnOff: alert.addButton(withTitle: tr("Turn Off and Quit", "끄고 종료"))
+            case .keep: alert.addButton(withTitle: tr("Quit and Keep On", "켠 채로 종료"))
+            case .stay: alert.addButton(withTitle: Words.cancel).keyEquivalent = "\u{1b}"
+            }
+        }
         return alert
     }
 
     static func askLeaving(_ status: DaemonStatus, _ ending: Ending) -> Leaving {
-        switch run(leaving(status, ending)) {
-        case .alertFirstButtonReturn: .keep
-        case .alertSecondButtonReturn: .turnOff
-        default: .stay
-        }
+        let answer = run(leaving(status, ending)).rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+        let choices = choices(status)
+        return choices.indices.contains(answer) ? choices[answer] : .stay
     }
 
     static func sleeping() -> NSAlert {

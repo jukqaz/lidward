@@ -7,6 +7,8 @@ struct DaemonStatus: Equatable {
     var fresh = false
     var installed = false
     var switchedOff = false
+    var starting = false
+    var quitting = false
     var phase = "unknown"
     var sleepDisabled: Bool?
     var pendingSleepDisabled: Bool?
@@ -80,6 +82,7 @@ struct DaemonStatus: Equatable {
         let conditions = o["conditions"] as? [String: Any] ?? [:]
         s.choice = Choice.read(conditions)
         s.offAt = conditions["off_at"] as? Int
+        s.quitting = o["quitting"] as? Bool ?? false
         s.powerMuted = o["power_muted"] as? Bool ?? false
         s.closedMinutes = o["closed_min"] as? Int ?? 0
         s.graceSeconds = o["grace_remaining_s"] as? Int
@@ -100,6 +103,7 @@ struct DaemonStatus: Equatable {
     var wanted: Bool {
         choice.manual || (choice.onPower && !powerMuted && (power != "battery" || graceSeconds != nil))
     }
+    var asksBeforeQuitting: Bool { holding || wanted || choice.onPower }
     var keepsAwake: Bool {
         if discharging, let battery, battery < choice.floor { return false }
         if lidClosed == true, power == "battery", choice.closedHours > 0, closedMinutes >= choice.closedHours * 60 {
@@ -124,13 +128,14 @@ struct DaemonStatus: Equatable {
     var heatLimit: Int { choice.heat - (power == "battery" ? Choice.sooner : 0) }
     private var shut: Bool { lidClosed == true && clamshellSleeps != false }
     var sleepsAtOnce: Bool { shut && !externalHold }
+    var endsSession: Bool { wanted && sleepsAtOnce }
     func secondsLeft(at now: Date = Date()) -> Int? {
         guard let until = choice.until, until > now else { return nil }
         return Int(until.timeIntervalSince(now).rounded(.up))
     }
     var externalHold: Bool { running && sleepDisabled == true && pendingSleepDisabled == nil && !owned }
 
-    static let minimumServiceVersion = "0.17.1"
+    static let minimumServiceVersion = "0.18.0"
 
     var needsServiceUpdate: Bool {
         running && version.flatMap { LidwardVersion.isOlder($0, than: Self.minimumServiceVersion) } != false

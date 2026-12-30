@@ -50,6 +50,12 @@ pub fn conditions_path() -> PathBuf {
 pub fn app_path() -> PathBuf {
     control_dir().join("app")
 }
+pub fn quit_path() -> PathBuf {
+    control_dir().join("quit")
+}
+pub fn quit_at() -> Option<i64> {
+    fs::symlink_metadata(quit_path()).ok().map(|m| m.mtime())
+}
 pub fn owner_path() -> PathBuf {
     support_dir().join("owner.json")
 }
@@ -431,6 +437,7 @@ pub struct Status {
     pub reason: Option<String>,
     pub grace_remaining_s: Option<u64>,
     pub power_muted: bool,
+    pub quitting: bool,
     pub closed_min: u64,
     pub conditions: Conditions,
     pub display_held: bool,
@@ -767,6 +774,7 @@ mod tests {
             reason: Some("ac".into()),
             grace_remaining_s: None,
             power_muted: false,
+            quitting: false,
             closed_min: 12,
             conditions: Conditions::plugged_in(),
             display_held: true,

@@ -108,6 +108,7 @@ struct Daemon {
     last_good: LastGood,
     abandoned: Abandoned,
     leaving: bool,
+    quitting: bool,
     last_tick: Option<Now>,
 
     assertion: DisplayAssertion,
@@ -203,6 +204,7 @@ impl Daemon {
             last_good: LastGood::default(),
             abandoned: Abandoned::default(),
             leaving: false,
+            quitting: false,
             last_tick: None,
             assertion: DisplayAssertion::new(),
             next_display_check: 0,
@@ -223,10 +225,16 @@ impl Daemon {
         LAST_TICK.store(now.up, Ordering::Relaxed);
         let slept = self.compare_clocks(now);
         let seen = self.read_machine(slept);
+        self.quitting = files::quit_at().is_some();
         let mut wanted = self.read_choice(now, seen.percent());
         self.leaving = self.is_abandoned(now, seen.lid);
-        if self.leaving {
-            wanted = Conditions::default();
+        if self.leaving || self.quitting {
+            wanted = Conditions {
+                until: None,
+                unlimited: false,
+                on_power: false,
+                ..wanted
+            };
         }
         if self.record_run && self.runstate.boot_id.is_empty() {
             self.resume(now);
@@ -273,6 +281,10 @@ impl Daemon {
         self.snapshot(now, &inputs, &seen, &ctx);
         let let_go = self.owner.is_some() && !self.mem.holding && !self.mem.owned;
         if self.leaving && let_go && self.leave(now) {
+            return None;
+        }
+        if self.quitting && let_go && self.mem.bag_due.is_none() {
+            self.stop(&inputs);
             return None;
         }
 
@@ -594,6 +606,7 @@ impl Daemon {
             power = inputs.power.label(),
             phase = self.last_phase.map_or("-", Phase::label),
             restarts,
+            quit = self.quitting,
             "stopping; SleepDisabled {}",
             if owner.owned {
                 "left as it is"
@@ -611,7 +624,7 @@ impl Daemon {
             info!(event = "removed", "would remove the service");
             return false;
         }
-        if let Err(e) = install::remove_service() {
+        if let Err(e) = install::remove_service(files::GUARD_LABEL) {
             error!(event = "io", error = %e, "can't remove the service; retrying");
             return false;
         }
@@ -884,6 +897,7 @@ impl Daemon {
             reason: self.held().map(|r| r.label().into()),
             grace_remaining_s: self.mem.linger_left(inputs),
             power_muted: self.mem.power_muted,
+            quitting: self.quitting,
             closed_min: self.mem.closed_ms / 60_000,
             conditions: Conditions {
                 until: wanted.until.filter(|_| inputs.reasons.timer),

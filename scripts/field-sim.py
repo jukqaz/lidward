@@ -252,6 +252,51 @@ def manual_and_off(s):
     s.wait("choosing the power counts too", lambda: holding(s, "ac"), 4)
 
 
+def quit_with_app(s):
+    """The service ends with the app. Opening the app or a new choice brings back what was chosen."""
+    s.conditions(on_power=True)
+    note = s.control.with_name("quit")
+    ended = lambda: s.proc.poll() == 0
+    s.start("power=ac lid=closed")
+    s.wait("on by power", lambda: holding(s, "ac"), 5)
+    note.touch()
+    s.wait("off, and asked to sleep", lambda: released(s) and s.has("action", **WOULD_SLEEP), 5)
+    s.wait("asked again", lambda: s.has("sleep", "(2/3)") and s.status()["quitting"], 75)
+    note.unlink()
+    s.wait("opened before it ended", lambda: holding(s, "ac"), 5)
+    note.touch()
+    s.wait("off again", lambda: released(s) and s.count("action", **WOULD_SLEEP) == 3, 5)
+    s.once("slept")
+    s.wait("ended once it slept", lambda: ended() and s.has("stop", quit=True), 5)
+    s.start("power=ac lid=closed")
+    s.wait("nothing starts it", ended, 3)
+    note.unlink()
+    s.start("power=ac lid=open")
+    s.wait("the power counts again", lambda: holding(s, "ac"), 5)
+    s.choose("--for", "off")
+    s.wait("turned off", lambda: released(s) and s.status()["power_muted"], 4)
+    note.touch()
+    s.wait("ended", ended, 3)
+    r = s.cli("set", "--floor", "30")
+    (s.fail if note.exists() or "connected again" in r.stdout else s.ok)("a new choice starts it", r.stdout)
+    s.start("power=ac lid=open")
+    s.wait("off lasted only until then", lambda: holding(s, "ac"), 5)
+    note.touch()
+    s.wait("ended while on", ended, 5)
+    s.choose("--for", "off")
+    s.start("power=ac lid=open")
+    s.never("a new off counts", lambda: holding(s, "ac"), 3)
+    s.choose("--floor", "10", "--for", "forever")
+    s.set("power=battery lid=open battery=12")
+    s.wait("on above the chosen limit", lambda: holding(s, "on"), 5)
+    note.touch()
+    s.wait("ended on battery", ended, 5)
+    (s.fail if s.saved()["protection"]["low"] else s.ok)("the chosen limit counts to the end")
+    note.unlink()
+    s.start("power=battery lid=open battery=12")
+    s.wait("on again", lambda: holding(s, "on"), 5)
+
+
 def heat_choice(s):
     """The chosen temperature stops a closed Mac after a minute, and it goes on 3 degrees below."""
     s.conditions(on_power=True, heat_stop=45)
@@ -887,7 +932,7 @@ def heat_in_a_bag(s):
     s.wait("stop and sleep", lambda: s.phase() == "thermal" and released(s) and s.has("action", **WOULD_SLEEP), 17)
 
 
-SCENARIOS = [fresh_install, manual_and_off, open_only, heat_choice, heat_below, heat_in_a_bag, heat_after_a_cut, lower_floor, app_in_the_trash, app_moved, app_put_back, app_on_a_dead_server, power_wait, always_on,
+SCENARIOS = [fresh_install, manual_and_off, quit_with_app, open_only, heat_choice, heat_below, heat_in_a_bag, heat_after_a_cut, lower_floor, app_in_the_trash, app_moved, app_put_back, app_on_a_dead_server, power_wait, always_on,
              timer_on_battery, timer_on_power, change_conditions, closed_limit, lid_close_unplug, power_cut, flickering_power, lock_on_open, unplug_then_close,
              battery_floor, thermal_ac, thermal_battery,
              weak_reconnect, thermal_lid_bounce, restart_thermal, full_disk, restart_drain,

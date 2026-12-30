@@ -45,6 +45,7 @@ Start without an external display. A3 to A5, A17 and A18 only at the Mac.
 | A16 | Repeat A1, A3, A4 and A17 with an external display. Compare `displays`, `clamshell_sleeps`, `watts` and real sleep in the exported log. |
 | A17 | Closed, unplug, plug in within 20 seconds, and open within 1 second. The brightness is the one from before closing, not the 6% macOS sets. Try opening after 5 seconds too. |
 | A18 | At the Mac, lid open and on, switch every `lidward` off in System Settings › General › Login Items. `SleepDisabled` in `pmset -g` becomes 0 and the panel shows Service Off. Switched on again, it goes on as chosen. |
+| A19 | Quit with **Turn Off and Quit**, unplug and plug in. It stays off, and `lidward status` says that the service stopped with the app. Open the app: it is on again within a few seconds, without a password. With the lid closed, Return keeps it on. |
 
 ## On a separate Mac
 
