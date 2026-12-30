@@ -173,6 +173,12 @@ final class Delegate: NSObject, NSApplicationDelegate {
 @main enum Check {
     @MainActor static func main() {
         guard Bundle.main.bundleIdentifier?.hasPrefix("io.github.jukqaz.lidward.handoff-test-") == true else { exit(1) }
+        if testMode == "together" {
+            let app = NSApplication.shared
+            if AppHandoff.anotherCameFirst() { exit(0) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { exit(0) }
+            app.run()
+        }
         if appVersion == "0.5.0" {
             guard AppHandoff.predecessor() != nil, testMode != "noStart" else { exit(5) }
         }

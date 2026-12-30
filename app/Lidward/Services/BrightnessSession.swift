@@ -1,6 +1,7 @@
 import Foundation
 
 protocol BrightnessPanel {
+    var disconnected: Bool { get }
     func read() -> Float?
     func write(_ value: Float) -> Bool
 }
@@ -245,6 +246,10 @@ final class BrightnessSession {
     }
 
     private func failed(_ now: Instant, restoring: Bool, observed: Float? = nil) {
+        if !restoring, observed == nil, lastLid == true, panel.disconnected {
+            settled(ownsPanel ? .dark : .normal)
+            return
+        }
         if failure == nil {
             let value = observed.map(String.init(describing:)) ?? "unknown"
             log("brightness \(restoring ? "restore" : "dim") unconfirmed (read \(value)); retrying")
@@ -260,9 +265,13 @@ final class BrightnessSession {
     }
 
     private func recovered(_ next: State) {
+        settled(next)
+        if saved?.unconfirmed != nil { saved?.unconfirmed = nil }
+    }
+
+    private func settled(_ next: State) {
         if let failure { log("brightness control recovered after \(failure.count) failed attempts") }
         failure = nil
-        if saved?.unconfirmed != nil { saved?.unconfirmed = nil }
         state = next
     }
 }

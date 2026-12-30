@@ -57,6 +57,7 @@ While a protection is being confirmed, a missing reading (up to 5 seconds) or an
 - A closed Mac can stay awake after unplugging, hence `pmset sleepnow`. When power returns, or a hold starts again after sleep, `caffeinate -u -t 30` reports user activity: a Mac that woke only partly doesn't reconnect to the network.
 - From macOS 26, a window sized by its content doesn't shrink, or crashes the app. The [panel](../app/Lidward/Views/PanelWindow.swift) sets its own size. A click on the menu bar icon also arrives as a click outside, and is ignored there, or the icon would open the panel again at once.
 - The built-in screen can leave the list of displays when the lid closes. Its last ID is kept, and used only while CoreGraphics still calls it built-in.
+- With an external display, macOS switches the built-in screen off when the lid closes, so its brightness can't be read. That is no failure: nothing is retried or reported until the screen is back.
 - The CLI in the app is called `lidward-cli`, because `lidward` equals `Lidward` on most volumes.
 - The service replaces the status file, so the app watches the folder. Log times are read with `Date.ISO8601FormatStyle`, as `ISO8601DateFormatter` is 50 times slower.
 
@@ -130,6 +131,7 @@ Everything read ends up in [AppModel](../app/Lidward/Stores/AppModel.swift), whi
 The [app](../app/Lidward/Stores/UpdateController.swift) downloads public releases over HTTPS, without an account or a token, and installs a ZIP only if its signature matches the key built in.
 
 - Before and after the download it compares the service's report with the real power, lid and sleep state. A closed Mac needs its own hold on sleep and display. It waits while a choice is being saved.
+- Only one app runs. A new one quits if another has finished launching or was launched earlier. If each quit on merely seeing another, several opened at once would all quit. Only the new app of an update skips this, and it waits for the old one to quit.
 - The old app leaves the confirmed brightness to the new one and is deleted, not put in the Trash. Quitting normally restores the brightness.
 - If the installed app fails the check (a custom icon, a colour tag, moved while running, replaced meanwhile), the version isn't blocked and is tried again in an hour.
 - If the new app doesn't start, the old one comes back, and only then may the same version be installed again by hand, from a new download. If that fails too, the temporary folder is kept, and updates and administrator tasks stop. See [recovery](../CONTRIBUTING.md#when-something-goes-wrong).

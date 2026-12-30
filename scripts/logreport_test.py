@@ -26,8 +26,8 @@ def snapshot(t, state, owned=True):
     return line(t, "snapshot", version="0.10.0", owned=owned, **state)
 
 
-def seen(after, lid, brightness, phase="holding"):
-    return line(9, "trace", after_s=after, seen=dict(lid=lid, brightness=brightness, phase=phase), **APP)
+def seen(after, lid, brightness, phase="holding", **more):
+    return line(9, "trace", after_s=after, seen=dict(lid=lid, brightness=brightness, phase=phase, **more), **APP)
 
 
 START = [line(0, "start", version="0.10.0", awake_s=9999), line(0, "app_start", version="0.10.0", **APP),
@@ -88,6 +88,8 @@ for name, (first, works, fails) in CASES.items():
     assert verdicts(name, first + works), f"not seen: {name}"
     assert fails is None or False in verdicts(name, first + fails), f"missed: {name}"
 
+LOST = line(6, "brightness", "brightness dim unconfirmed (read unknown); retrying", "WARN", **APP)
+AWAY, BOTH = (seen(1, "closed", "unknown", displays=[*here, "external 2560x1440 on"]) for here in ([], ["built-in 2056x1329 on"]))
 IDLE = [*OPENED, line(3, "brightness", "dimmed to 0.2 (idle; restore 0.5)", **APP), CLOSED[-1]]
 DARK, BRIGHT = (line(t, "mac", f"the displays turned {way}", **APP) for t, way in ((3, "off"), (5, "on")))
 SLEEP, WOKE = CASES["Sleeps when it ends while closed"][0], line(3999, "mac", "the Mac woke up", **APP)
@@ -116,6 +118,9 @@ for name, lines, expected, *since in [
     ("Brightness follows the lid", [DIM, seen(5, "closed", 0), seen(5, "closed", 1)], [True, False]),
     ("Brightness follows the lid", [BACK, seen(5, "open", 60), seen(5, "open", 0)], [True, False]),
     ("Brightness follows the lid", [seen(5, "open", 0)], []),
+    ("Brightness follows the lid", [*CLOSED, LOST, AWAY, *LATER], []),
+    ("Brightness follows the lid", [*CLOSED, LOST, BOTH, *LATER], [False]),
+    ("Brightness follows the lid", [*IDLE, AWAY, *LATER], []),
     ("Brightness follows the lid", [DIM, BACK, seen(3, "open", 6), seen(3, "open", 45), seen(5, "open", 6)], [False, True, True]),
     ("Brightness follows the lid", [seen(1, "open", 0), seen(5, "closed", "unknown"), seen(5, "open", 60, phase="released")], []),
     ("Sleeps when it ends while closed", [*SLEEP, WOKE, line(4000, "system_sleep", slept_s=3970)], [True]),

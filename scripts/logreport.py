@@ -69,6 +69,8 @@ class Log:
             now["display"] = e.get("held")
         elif name in ("app_start", "app_quit"):
             now.update(app=name == "app_start", booted=False, dimmed=now.get("dimmed", False))
+        elif name == "trace" and "displays" in e.get("seen", {}):
+            now["panel"] = any("built-in" in d for d in e["seen"]["displays"])
         elif name == "mac" and "displays" in text(e):
             now["screen"] = text(e).split()[-1]
         elif name == "brightness":
@@ -191,17 +193,21 @@ def locked(log):
             yield log.expect(i, 6, lambda e: e["event"] == "locked", lambda e: e["now"].get("lid") == "closed")
 
 
+def panel_off(now):
+    return now.get("lid") == "closed" and now.get("panel") is False
+
+
 def dimmed(log):
     for i, e, was in log.all("changed"):
         if was.get("lid") == "open" and e["now"]["lid"] == "closed" and was.get("app"):
-            done = log.expect(i, 10, lambda e: e["now"].get("dimmed") == "0.0",
-                              lambda e: e["now"]["lid"] != "closed" or e["now"]["phase"] not in HOLDS, "dimmed")
+            done = log.expect(i, 10, lambda e: e["now"].get("dimmed") == "0.0", lambda e: e["now"]["lid"] != "closed"
+                              or e["now"]["phase"] not in HOLDS or panel_off(e["now"]), "dimmed")
             yield done if done and (done[1] or was.get("dimmed")) else None
         if was.get("lid") == "closed" and e["now"]["lid"] == "open" and was.get("app") and was.get("dimmed"):
             yield log.expect(i, 10, lambda e: not e["now"].get("dimmed"), lambda e: e["now"]["lid"] != "open", "restored")
     for i, e, _ in log.all("brightness"):
         if "unconfirmed" in text(e):
-            yield log.expect(i, 60, lambda e: "recovered" in text(e), note=text(e))
+            yield log.expect(i, 60, lambda e: "recovered" in text(e), lambda e: panel_off(e["now"]), text(e))
     for _, e, was in log.all("trace"):
         seen, after = e["seen"], e["after_s"]
         level, lid = seen.get("brightness"), seen.get("lid")

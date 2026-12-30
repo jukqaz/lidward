@@ -3,6 +3,7 @@ import Foundation
 final class Panel: BrightnessPanel {
     var value: Float = 0.64
     var readable = true
+    var disconnected = false
     var acceptsWrites = true
     var reportsSuccess = true
     var echo: Float?
@@ -382,6 +383,25 @@ test("recovery after read failure does not lose the level or spam the log") { r 
     r.panel.readable = true
     for t in 46...51 { r.tick(t, false) }
     return r.panel.value == 0.64 && !r.session.ownsPanel && r.panel.writes == [0, 0.64]
+}
+test("no warning while an external display replaces the closed panel") { r in
+    r.close()
+    (r.panel.readable, r.panel.disconnected) = (false, true)
+    for t in 6...40 { r.tick(t) }
+    guard r.panel.logs.count == 1, r.session.canHandOff(lidClosed: true) else { return false }
+    (r.panel.readable, r.panel.disconnected) = (true, false)
+    r.tick(41, false)
+    return r.panel.writes == [0, 0.64] && !r.session.ownsPanel && r.session.state == .normal
+}
+test("a panel that returns behind a closed lid is dimmed") { r in
+    r.tick(0, false)
+    (r.panel.readable, r.panel.disconnected) = (false, true)
+    for t in 1...40 { r.tick(t) }
+    guard r.panel.logs.isEmpty, !r.session.ownsPanel else { return false }
+    (r.panel.readable, r.panel.disconnected) = (true, false)
+    r.tick(41)
+    r.tick(42, false)
+    return r.panel.writes == [0, 0.64] && !r.session.ownsPanel
 }
 test("quit bypasses restore backoff") { r in
     r.close()

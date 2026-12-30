@@ -98,16 +98,9 @@ enum Main {
 
     static func main() {
         let app = NSApplication.shared
-        if previous == nil && anotherInstanceIsRunning() { return }
+        if previous == nil && AppHandoff.anotherCameFirst() { return }
         let delegate = AppDelegate()
         app.delegate = delegate
         withExtendedLifetime(delegate) { app.run() }
-    }
-
-    static func anotherInstanceIsRunning() -> Bool {
-        guard let id = Bundle.main.bundleIdentifier else { return false }
-        let me = ProcessInfo.processInfo.processIdentifier
-        return NSRunningApplication.runningApplications(withBundleIdentifier: id)
-            .contains { $0.processIdentifier != me && !$0.isTerminated }
     }
 }

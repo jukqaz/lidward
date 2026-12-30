@@ -14,7 +14,7 @@ body:
     attributes:
       label: Lidward version
       description: Settings › General
-      placeholder: 0.18.1
+      placeholder: 0.18.2
     validations:
       required: true
   - type: input
