@@ -99,7 +99,9 @@ Everything read ends up in [AppModel](../app/Lidward/Stores/AppModel.swift), whi
 - The title says what is true now, the line below when it changes. Neither repeats what the chosen time already says. The battery appears only when the Mac runs on it.
 - The switch uses the last time chosen, or "If Plugged In" if that option is on and power is connected. "If Plugged In" also turns the option on, and can't be newly chosen on battery. A time chosen in an older version keeps its place until another is chosen.
 - An older service that is on or paused can be turned off before it is updated.
-- It stays open under the password window, and always looks active, because the focus doesn't come back from there. Opening the app again shows the panel, in case the menu bar has no room for the icon.
+- It stays open under the password window, and always looks active, because the focus doesn't come back from there. macOS greys its own switch all the same, so the panel draws one itself.
+- It keeps one height, so the times don't move under the pointer. A closed MacBook moves up to the middle of its space. Titles and notes fit on one line in both languages.
+- Opening the app again shows the panel, in case the menu bar has no room for the icon.
 
 **Settings**
 

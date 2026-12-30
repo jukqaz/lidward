@@ -33,6 +33,8 @@ struct PanelView: View {
     private static let shade = 0.88
 
     @ObservedObject var model: AppState
+    @State private var overGear = false
+    @Environment(\.accessibilityReduceMotion) private var calm
     private var state: MenuSnapshot { model.state }
 
     var body: some View {
@@ -59,42 +61,42 @@ struct PanelView: View {
     static let turnOff = { tr("Turn Off", "끄기") }
 
     private var scene: some View {
-        ZStack(alignment: .bottomTrailing) {
-            MacView(pose: state.pose, tour: model.panelOpen && !state.status.installed)
-                .frame(width: 188, height: 188 * MacView.ratio)
-                .offset(x: 21, y: 8)
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 8) {
-                    if state.serviceStep == nil { toggle }
-                    Text(state.serviceStep == nil ? Self.keep() : "Lidward").font(.system(size: 13)).foregroundStyle(
-                        Palette.quiet)
-                    Spacer(minLength: 0)
-                    gear
-                }
-                .frame(height: 28)
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                if state.serviceStep == nil { toggle }
+                Text(state.serviceStep == nil ? Self.keep() : "Lidward").font(.system(size: 13, weight: .medium))
                 Spacer(minLength: 0)
-                story
+                gear
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(height: 28)
+            mac
+            story.frame(height: 48)
         }
-        .frame(height: 164)
+    }
+
+    private var mac: some View {
+        let closed = state.pose.lid == .closed
+        return MacView(pose: state.pose, tour: model.panelOpen && !state.status.installed)
+            .frame(width: 188, height: 188 * MacView.ratio)
+            .animation(calm ? nil : .easeInOut(duration: 0.7)) {
+                $0.visualEffect { mac, _ in mac.offset(x: closed ? 5 : -1, y: closed ? -24 : 4) }
+            }
+            .frame(height: 134, alignment: .top)
     }
 
     private var story: some View {
         let story = state.story
-        return VStack(alignment: .leading, spacing: 3) {
+        return VStack(spacing: 3) {
             if let digits = story.title.isEmpty ? state.countdown : nil {
                 let seconds = Text(digits.suffix(3)).foregroundStyle(digits.hasPrefix("0:") ? .white : Palette.quiet)
                 Text("\(Text(digits.dropLast(3)))\(seconds)")
-                    .font(.system(size: digits.count > 7 ? 28 : 34)).monospacedDigit().kerning(-0.8).padding(
-                        .leading, -2
-                    )
-                    .padding(.bottom, -2)
+                    .font(.system(size: 30)).monospacedDigit().kerning(-0.8).padding(.bottom, -2)
             } else {
-                Text(story.title).font(.system(size: 19, weight: .semibold)).lineSpacing(1).padding(.bottom, 1)
+                Text(story.title).font(.system(size: 19, weight: .semibold)).padding(.bottom, 1)
             }
-            ForEach(story.notes, id: \.self) {
-                Text($0).font(.system(size: 12)).lineSpacing(3).foregroundStyle(Palette.quiet).monospacedDigit()
+            if !story.notes.isEmpty {
+                Text(story.notes.joined(separator: " · ")).font(.system(size: 12)).foregroundStyle(Palette.quiet)
+                    .monospacedDigit()
             }
         }
         .fixedSize()
@@ -103,19 +105,39 @@ struct PanelView: View {
     }
 
     private var toggle: some View {
-        let (wanted, holding) = (state.isOn, state.status.holding)
+        let wanted = state.isOn
+        let ring = state.status.holding ? nil : state.status.pause == nil ? Palette.on : Palette.alert
         return Toggle(
             Self.keep(), isOn: Binding(get: { wanted }, set: { model.perform($0 ? .on(state.span) : .off) })
         )
-        .labelsHidden().toggleStyle(.switch).controlSize(.regular).tint(holding ? Palette.on : .clear)
-        .overlay {
-            if wanted && !holding {
-                Capsule().strokeBorder(state.status.pause == nil ? Palette.on : Palette.alert, lineWidth: 1.5)
-                    .allowsHitTesting(false)
-            }
-        }
+        .toggleStyle(Switch(ring: ring, moves: !calm))
         .disabled(!state.canChoose)
         .help(wanted ? tr("Turn off", "끄기") : tr("Turn on", "켜기"))
+    }
+
+    private struct Switch: ToggleStyle {
+        let ring: Color?
+        let moves: Bool
+        @Environment(\.isEnabled) private var enabled
+
+        func makeBody(configuration: Configuration) -> some View {
+            let on = configuration.isOn
+            Button {
+                configuration.isOn.toggle()
+            } label: {
+                Capsule().fill(on && ring == nil ? Palette.on : .white.opacity(on ? 0 : 0.15))
+                    .strokeBorder(on ? ring ?? .clear : .clear, lineWidth: 1.5)
+                    .overlay(alignment: on ? .trailing : .leading) {
+                        Capsule().fill(.white).frame(width: 32).padding(2).shadow(
+                            color: .black.opacity(0.2), radius: 1.5)
+                    }
+                    .frame(width: 54, height: 24)
+                    .contentShape(.capsule).contentShape(.focusEffect, .capsule)
+                    .animation(moves ? .snappy(duration: 0.2) : nil, value: on)
+            }
+            .buttonStyle(Bare()).opacity(enabled ? 1 : 0.5)
+            .accessibilityRepresentation { Toggle(isOn: configuration.$isOn) { configuration.label } }
+        }
     }
 
     private var times: some View {
@@ -177,7 +199,7 @@ struct PanelView: View {
         VStack(spacing: 8) {
             if state.installing {
                 ProgressView().progressViewStyle(.linear).tint(Palette.on).frame(height: 36)
-                    .accessibilityLabel(step.note.oneLine)
+                    .accessibilityLabel(step.note)
             } else {
                 Button {
                     model.perform(.service)
@@ -225,12 +247,13 @@ struct PanelView: View {
                         Palette.on
                     ).fixedSize()
                 }
-                Icon.gear.view(16).foregroundStyle(state.updateFound ? Palette.on : .white)
-                    .frame(width: 28, height: 28).background(Palette.button, in: .circle)
+                Icon.gear.view(17).foregroundStyle(state.updateFound ? Palette.on : overGear ? .white : Palette.quiet)
+                    .frame(width: 28, height: 28).background(overGear ? Palette.button : .clear, in: .circle)
             }
             .contentShape(.rect)
         }
-        .buttonStyle(Bare())
+        .buttonStyle(Bare()).onHover { overGear = $0 }
+        .padding(.trailing, -5.5)
         .accessibilityLabel(state.updateFound ? tr("Settings, update available", "설정, 업데이트 있음") : Self.settings())
         .help(Self.settings())
     }

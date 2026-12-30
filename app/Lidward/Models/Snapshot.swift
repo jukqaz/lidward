@@ -78,23 +78,23 @@ struct MenuSnapshot: Equatable {
 
     var story: (title: String, notes: [String]) {
         if let step = serviceStep {
-            return (Self.twoLines(step.name), [step.note])
+            return (step.name, [step.note])
         }
-        if let issue = status.issue { return (Self.twoLines(issue), [status.issueNote]) }
+        if let issue = status.issue { return (issue, [status.issueNote]) }
         if let pause = status.pause {
             let limit = status.choice.closedHours
             let title =
                 switch status.phase {
                 case "thermal":
                     if let celsius = status.celsius, celsius >= status.heatLimit - Choice.cooled {
-                        tr("Paused\nat \(celsius)°C", "배터리 \(celsius)°C라\n중지됨")
+                        tr("Paused at \(celsius)°C", "배터리 \(celsius)°C라 중지됨")
                     } else {
-                        tr("Paused\nby heat", "발열로\n중지됨")
+                        tr("Paused by heat", "발열로 중지됨")
                     }
                 case "battery-low":
-                    status.battery.map { tr("Paused at\n\($0)% battery", "배터리 \($0)%라\n중지됨") }
-                        ?? tr("Paused, battery\nunreadable", "배터리를 못 읽어\n중지됨")
-                default: tr("Paused after\n\(limit) hr closed", "닫은 지 \(limit)시간\n지나 중지됨")
+                    status.battery.map { tr("Paused at \($0)% battery", "배터리 \($0)%라 중지됨") }
+                        ?? tr("Paused, battery unreadable", "배터리를 못 읽어 중지됨")
+                default: tr("Paused after \(limit) hr closed", "닫은 지 \(limit)시간 지나 중지됨")
                 }
             return (title, [pause.resume])
         }
@@ -111,8 +111,8 @@ struct MenuSnapshot: Equatable {
                 }
             return ("", [after] + charge)
         }
-        let stays = tr("Stays on with\nthe lid closed", "덮개를 닫아도\n켜짐")
-        let sleeps = tr("Sleeps when\nthe lid closes", "덮개를 닫으면\n절전")
+        let stays = tr("Stays on with the lid closed", "덮개를 닫아도 켜짐")
+        let sleeps = tr("Sleeps when the lid closes", "덮개를 닫으면 절전")
         if status.holding {
             guard status.choice.awakeClosed else { return (sleeps, [tr("Stays on while open", "열어 둔 동안 켜짐")]) }
             if status.power == "AC" {
@@ -121,7 +121,7 @@ struct MenuSnapshot: Equatable {
             return (stays, charge + [tr("Pauses below \(status.choice.floor)%", "\(status.choice.floor)% 미만이면 중지")])
         }
         if status.externalHold { return (stays, [tr("Another app keeps it on", "다른 앱이 절전 방지 중")]) }
-        if status.wanted, !status.keepsAwake { return (tr("Turns on when\nthe lid opens", "덮개를 열면\n켜짐"), []) }
+        if status.wanted, !status.keepsAwake { return (tr("Turns on when the lid opens", "덮개를 열면 켜짐"), []) }
         if status.clamshellSleeps == false { return (stays, [tr("External display connected", "외장 화면 연결됨")]) }
         guard status.choice.onPower else { return (sleeps, []) }
         return (
@@ -131,10 +131,6 @@ struct MenuSnapshot: Equatable {
                     ? tr("On when plugged in again", "전원을 다시 연결하면 켜짐") : tr("On when plugged in", "전원을 연결하면 켜짐")
             ]
         )
-    }
-
-    private static func twoLines(_ title: String) -> String {
-        title.count <= (Language.korean ? 10 : 11) ? title : title.replacing(" ", with: "\n", maxReplacements: 1)
     }
 
     var spoken: String {
@@ -147,7 +143,7 @@ struct MenuSnapshot: Equatable {
             } else {
                 [status.title] + shown
             }
-        return parts.filter { !$0.isEmpty }.map(\.oneLine).joined(separator: ", ")
+        return parts.filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
     var spokenInMenuBar: String {
@@ -204,7 +200,7 @@ struct MenuSnapshot: Equatable {
     var serviceStep: ServiceStep? {
         guard let action = status.serviceAction else { return nil }
         if installing {
-            let note = tr("A few seconds after\nyou enter the password", "암호를 입력하면\n몇 초 안에 끝남")
+            let note = tr("A few seconds after you enter the password", "암호를 입력하면 몇 초 안에 끝남")
             return ServiceStep(name: Words.installing, action: action, note: note, enabled: false)
         }
         if status.switchedOff {

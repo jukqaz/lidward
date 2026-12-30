@@ -194,13 +194,13 @@ struct SettingsView: View {
             Section {
                 LabeledContent {
                     if state.installing {
-                        Working(step.note.oneLine)
+                        Working(step.note)
                     } else {
                         Button(step.action) { model.perform(.service) }.disabled(!step.enabled)
                     }
                 } label: {
                     Text(step.name).foregroundStyle(state.installing ? .primary : Palette.alert)
-                    Text(step.note.oneLine)
+                    Text(step.note)
                 }
             }
         }
