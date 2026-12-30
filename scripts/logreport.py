@@ -261,6 +261,8 @@ def running(log):
         for i, e, _ in log.all(name):
             if e.get("same_boot", True):
                 yield e["t"], False, text(e)
+    for i, e, _ in log.all("crash"):
+        yield e["t"], False, f"{e.get('process')} {e.get('version')} crashed: {text(e)}".replace("  ", " ")
     for i, e, was in log.all("app_start"):
         if was.get("app") and not was.get("booted"):
             yield e["t"], False, "the app started again without having quit"

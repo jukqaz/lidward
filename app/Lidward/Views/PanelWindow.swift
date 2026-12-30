@@ -82,8 +82,10 @@ final class PanelWindow: NSPanel {
         place()
         makeKeyAndOrderFront(nil)
         makeFirstResponder(nil)
-        DispatchQueue.main.async { [weak self] in
-            if self?.isVisible == true { button.highlight(true) }
+        if #unavailable(macOS 27) {
+            DispatchQueue.main.async { [weak self] in
+                if self?.isVisible == true { button.highlight(true) }
+            }
         }
         watchClicks()
     }

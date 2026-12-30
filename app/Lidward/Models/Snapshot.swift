@@ -42,6 +42,7 @@ struct MenuSnapshot: Equatable {
     var screenLock: ScreenLock.Answer?
     var login = false
     var noticesAllowed = true
+    var misplaced = false
     var updateReady = true
     var updateBusy = false
     var updatePercent: Int?
@@ -208,8 +209,11 @@ struct MenuSnapshot: Equatable {
         }
         let blocked = serviceAvailable ? nil : tr("Quit Lidward and open it again", "Lidward를 종료하고 다시 여세요")
         let wait = status.running ? status.serviceWaitReason : nil
+        let move =
+            misplaced && !status.installed
+            ? tr("Move Lidward to Applications first to get updates", "업데이트를 받으려면 먼저 응용 프로그램 폴더로 옮기세요") : nil
         return ServiceStep(
-            name: status.title, action: action, note: blocked ?? wait ?? status.serviceNote,
+            name: status.title, action: action, note: blocked ?? wait ?? move ?? status.serviceNote,
             enabled: !busy && blocked == nil && wait == nil && adminReady && !updateBusy)
     }
 }

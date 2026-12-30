@@ -6,10 +6,11 @@ enum LogExport {
         return "Lidward \(day).log"
     }
 
-    static func text(_ log: LidwardCLI.Result, macOS: LidwardCLI.Result, since: Date) -> String {
+    static func text(_ log: LidwardCLI.Result, macOS: LidwardCLI.Result, crashes: [String], since: Date) -> String {
         let iso = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
         var lines: [(date: Date, text: String)] = []
-        for line in log.output.replacing(NSHomeDirectory(), with: "~").split(separator: "\n") {
+        let own = log.output.replacing(NSHomeDirectory(), with: "~").split(separator: "\n")
+        for line in own + crashes.map({ $0[...] }) {
             let fields = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any]
             let date = (fields?["timestamp"] as? String).flatMap { try? iso.parse($0) }
             lines.append((date ?? lines.last?.date ?? since, String(line)))

@@ -181,6 +181,9 @@ enum Samples {
                 $0.status.battery = 60
             },
             Item("install", .alert, "Setup Needed", password) { $0.status = DaemonStatus() },
+            Item("install-elsewhere", .alert, "Setup Needed", "Move Lidward to Applications first to get updates") {
+                ($0.status, $0.misplaced) = (DaemonStatus(), true)
+            },
             Item("installing", .alert, "Installing", installing) {
                 $0.status = DaemonStatus()
                 ($0.busy, $0.installing) = (true, true)

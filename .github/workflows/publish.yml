@@ -15,24 +15,75 @@ on:
         description: SHA-256 of the detached signature
         required: true
         type: string
+      xcode:
+        description: Xcode version of the signing Mac
+        required: true
+        type: string
+      rust:
+        description: Rust version of the signing Mac
+        required: true
+        type: string
 
-permissions:
-  actions: read
-  contents: write
+permissions: {}
 
 concurrency: publish-lidward
 
 jobs:
-  publish:
+  rebuild:
     if: github.ref == 'refs/heads/main' && github.actor == github.repository_owner
-    runs-on: ubuntu-slim
-    timeout-minutes: 3
+    runs-on: xcode-27
+    timeout-minutes: 10
+    permissions:
+      contents: read
     steps:
-      - name: Publish only the tested commit and the two approved assets
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the commit again with the same tools
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
-          DRAFT: ${{ inputs.draft }}
+          XCODE: ${{ inputs.xcode }}
+          RUST: ${{ inputs.rust }}
+        run: |
+          [[ "$XCODE" =~ ^[0-9]+(\.[0-9]+){1,2}$ && "$RUST" =~ ^[0-9]+(\.[0-9]+){2}$ ]] ||
+            { echo '::error::Invalid tool version.'; exit 1; }
+          export DEVELOPER_DIR="/Applications/Xcode_$XCODE.app/Contents/Developer" RUSTUP_TOOLCHAIN="$RUST" DITTONORSRC=1
+          [ -d "$DEVELOPER_DIR" ] || { echo "::error::The runner has no Xcode $XCODE."; exit 1; }
+          rustup toolchain install "$RUST" --profile minimal
+          keys="$HOME/Library/Application Support/Lidward"
+          mkdir -p "$keys"
+          sed -n 's/.*publishedKey = "\(.*\)"/\1/p' app/tools/verify-update.swift | tr -d '\n' > "$keys/UpdateKey.pub"
+          sh app/build.sh
+          ditto -c -k --keepParent app/build/Lidward.app "$RUNNER_TEMP/rebuilt.zip"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rebuilt
+          path: ${{ runner.temp }}/rebuilt.zip
+          retention-days: 1
+
+  publish:
+    needs: rebuild
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DRAFT: ${{ inputs.draft }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rebuilt
+          path: rebuilt
+      - name: Accept only the tested commit and the two approved assets
+        shell: bash
+        env:
           ARCHIVE: ${{ inputs.archive }}
           SIGNATURE: ${{ inputs.signature }}
         run: |
@@ -61,4 +112,14 @@ jobs:
               (.assets | length == 2 and all(.[]; .state == "uploaded") and
                 any(.[]; .name == "Lidward-macOS-arm64.zip" and .digest == $zip and .size > 0 and .size <= 16777216) and
                 any(.[]; .name == "Lidward-macOS-arm64.zip.sig" and .digest == $sig and .size == 88))'
-          gh api --method PATCH "$repo/releases/$DRAFT" -F draft=false -f make_latest=true --jq .html_url
+
+          echo "Comparing the signed build with the one built here"
+          zip=$(gh api "$repo/releases/$DRAFT" --jq '.assets[] | select(.name == "Lidward-macOS-arm64.zip") | .id')
+          gh api "$repo/releases/assets/$zip" -H 'Accept: application/octet-stream' > Lidward-macOS-arm64.zip
+          echo "$ARCHIVE  Lidward-macOS-arm64.zip" | sha256sum -c -
+          python3 -B app/tools/same-build.py Lidward-macOS-arm64.zip rebuilt/rebuilt.zip
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: Lidward-macOS-arm64.zip
+      - name: Publish
+        run: gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$DRAFT" -F draft=false -f make_latest=true --jq .html_url

@@ -123,6 +123,7 @@ for name, lines, expected, *since in [
     ("Sleeps when it ends while closed", [*SLEEP, WOKE, snapshot(4000, OFF)], [False]),
     ("Service and app keep running", RESTARTED, [True] * 4),
     ("Service and app keep running", [*RESTARTED, line(40, "app_start", version="0.10.0", **APP)], [False] + [True] * 5),
+    ("Service and app keep running", [line(9, "crash", "EXC_BREAKPOINT SIGTRAP", "ERROR", process="Lidward", by="macos")], [False, True, True]),
     ("Acts when the time is up", [DARK, ended("screen"), *LATER], [True]),
     ("Acts when the time is up", [DARK, BRIGHT, ended("screen"), *LATER], [False]),
     ("Acts when the time is up", [DARK, ended("sleep"), *LATER], [False]),

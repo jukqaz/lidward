@@ -332,20 +332,43 @@ let pmset = [
 ]
 let oneOClock = ISO8601DateFormatter().date(from: "2026-12-01T01:00:00Z") ?? .distantPast
 let home = NSHomeDirectory()
+func crash(_ signingID: String, _ time: String = "2026-12-01 10:01:00.00 +0900", kind: String = "309") -> String {
+    #"{"app_name":"Lidward","timestamp":"\#(time)","app_version":"0.18.1","bug_type":"\#(kind)","os_version":"macOS 27.3"}"#
+        + "\n"
+        + #"{"procName":"Lidward","codeSigningID":"\#(signingID)","crashReporterKey":"Private","#
+        + #""exception":{"type":"EXC_BREAKPOINT","signal":"SIGTRAP"},"faultingThread":1,"#
+        + #""asi":{"libswiftCore.dylib":["Fatal error: no file /Volumes/Private/a"]},"threads":[{"frames":[]},{"frames":["#
+        + #"{"imageOffset":11,"imageIndex":0},{"imageOffset":22,"symbol":"start","imageIndex":1},"#
+        + #"{"imageOffset":33,"symbol":"Private","imageIndex":2}]}],"usedImages":["#
+        + #"{"name":"Lidward","path":"/Applications/Lidward.app/Contents/MacOS/Lidward"},{"name":"dyld","path":"/usr/lib/dyld"},"#
+        + #"{"name":"Private","path":"/Library/Private"}]}"#
+}
+let ours = "io.github.jukqaz.lidward.app"
+let crashed = CrashReports.line(crash(ours), since: oneOClock) ?? ""
+let fields = try? JSONSerialization.jsonObject(with: Data(crashed.utf8)) as? [String: Any]
+check(
+    "a crash becomes one line with its cause and place, and no names",
+    fields?["message"] as? String == "EXC_BREAKPOINT SIGTRAP"
+        && fields?["frames"] as? [String] == ["Lidward 11", "dyld 22 start", "? 33"]
+        && fields?["version"] as? String == "0.18.1" && !crashed.contains("Private"))
+check(
+    "crashes of test builds, older crashes and other reports are left out",
+    [crash("lidward-55554944"), crash(ours, "2026-12-01 09:59:00.00 +0900"), crash(ours, kind: "298"), "{}"]
+        .allSatisfy { CrashReports.line($0, since: oneOClock) == nil })
 func export(_ log: [String], ok: Bool = true, macOS: Bool = true) -> [String] {
     LogExport.text(
         .init(ok: ok, output: log.joined(separator: "\n")),
         macOS: .init(ok: macOS, output: macOS ? pmset.joined(separator: "\n") : "no answer within 30.0 s"),
-        since: oneOClock
+        crashes: [crashed], since: oneOClock
     ).split(separator: "\n").map(String.init)
 }
 let exported = export([line("holding", 10), "not a line in \(home)/Apps", line("released", 40)])
 check(
-    "an exported log has macOS’s sleep between Lidward’s lines, and nobody’s name",
+    "an exported log has macOS’s sleep and crashes between Lidward’s lines, and nobody’s name",
     exported.map { text in
-        let fields = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: String]
-        return fields.map { ($0["by"] ?? "-") + " " + ($0["event"] ?? "") } ?? text
-    } == ["- holding", "not a line in ~/Apps", "macos Sleep", "- released", "macos DarkWake"]
+        let fields = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
+        return fields.map { "\($0["by"] ?? "-") \($0["event"] ?? "")" } ?? text
+    } == ["- holding", "not a line in ~/Apps", "macos Sleep", "- released", "macos crash", "macos DarkWake"]
         && !exported.joined().contains("Private"))
 check(
     "an exported log still reads like the log",

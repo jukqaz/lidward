@@ -3,13 +3,12 @@ name: ci
 on:
   push:
     branches: [main]
-    paths-ignore: &docs
+    paths-ignore:
       - '**/*.md'
       - 'docs/**'
       - 'LICENSE'
       - '.github/workflows/publish.yml'
   pull_request:
-    paths-ignore: *docs
   schedule:
     - cron: '17 3 * * 1'
   workflow_dispatch:
@@ -65,7 +64,11 @@ jobs:
       - run: cargo test --locked
 
   app:
-    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26, xcode-27]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -74,6 +77,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-bin: 'false'
+          key: ${{ matrix.runner }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: >-
           swift format lint --strict -r app/Lidward app/tests
