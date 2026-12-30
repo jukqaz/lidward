@@ -230,6 +230,15 @@ enum AppHandoff {
     static let flag = "--update-from"
     static let reopen = "--settings"
 
+    static func anotherCameFirst() -> Bool {
+        let me = NSRunningApplication.current
+        let mine = (me.launchDate ?? .distantFuture, me.processIdentifier)
+        return NSRunningApplication.runningApplications(withBundleIdentifier: me.bundleIdentifier ?? "").contains {
+            $0.processIdentifier != me.processIdentifier && !$0.isTerminated
+                && ($0.isFinishedLaunching || ($0.launchDate ?? .distantPast, $0.processIdentifier) < mine)
+        }
+    }
+
     @MainActor
     static func launch(_ installed: URL, version: String, reopen: Bool = false) async throws {
         let config = NSWorkspace.OpenConfiguration()

@@ -28,14 +28,19 @@ final class Brightness: BrightnessPanel {
 
     private var lastBuiltin: CGDirectDisplayID?
 
-    func builtin() -> CGDirectDisplayID? {
+    private func online() -> [CGDirectDisplayID]? {
         let limit: UInt32 = 16
         var ids = [CGDirectDisplayID](repeating: 0, count: Int(limit))
         var n: UInt32 = 0
         // It writes at most `limit` IDs into the buffer.
-        if unsafe CGGetOnlineDisplayList(limit, &ids, &n) == .success,
-            let d = ids.prefix(Int(n)).first(where: { CGDisplayIsBuiltin($0) == 1 })
-        {
+        guard unsafe CGGetOnlineDisplayList(limit, &ids, &n) == .success else { return nil }
+        return Array(ids.prefix(Int(n)))
+    }
+
+    var disconnected: Bool { online().map { !$0.isEmpty && !$0.contains { CGDisplayIsBuiltin($0) == 1 } } ?? false }
+
+    func builtin() -> CGDirectDisplayID? {
+        if let d = online()?.first(where: { CGDisplayIsBuiltin($0) == 1 }) {
             lastBuiltin = d
             return d
         }

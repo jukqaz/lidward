@@ -17,7 +17,7 @@ import pathlib, plistlib, shutil, subprocess, sys, time, uuid
 
 root = pathlib.Path(sys.argv[1]).resolve()
 settings = pathlib.Path.home() / "Library/Preferences"
-for mode in ["missing", "normal", "earlyCrash", "wrong", "noStart", "restore"]:
+for mode in ["together", "missing", "normal", "earlyCrash", "wrong", "noStart", "restore"]:
     base = root / mode
     identity = "io.github.jukqaz.lidward.handoff-test-" + str(uuid.uuid4())
     for folder, version in [("installed", "0.4.0"), ("candidate", "0.5.0")]:
@@ -32,6 +32,19 @@ for mode in ["missing", "normal", "earlyCrash", "wrong", "noStart", "restore"]:
                     LSUIElement=True, Fixture=str(base), TestMode=mode)
         (contents / "Info.plist").write_bytes(plistlib.dumps(info))
         subprocess.run(["codesign", "--force", "--sign", "-", app], check=True, stderr=subprocess.DEVNULL)
+    if mode == "together":
+        copies = [base / "installed/Test.app", base / "candidate/Test.app"]
+        for app in [*copies, *copies]:
+            subprocess.Popen(["open", "-n", "-g", app])
+        time.sleep(2)
+        for app in [None, *copies]:
+            if app:
+                subprocess.run(["open", "-n", "-g", app], check=True)
+                time.sleep(0.5)
+            running = subprocess.run(["pgrep", "-f", f"{base}/"], capture_output=True, text=True).stdout.split()
+            assert len(running) == 1, (mode, running)
+        print("PASS  handoff", mode)
+        continue
     installed = base / "installed/Test.app/Contents"
     subprocess.run([installed / "MacOS/HandoffTest"], timeout=35, check=True)
     events = base / "events"
