@@ -27,7 +27,7 @@ final class LogSharer {
         run()
     }
 
-    static func preview() -> [Report] { read(id: fresh(), since: .distantPast) }
+    static func preview() -> [Report]? { read(id: fresh(), since: .distantPast) }
 
     private static func fresh() -> String { UUID().uuidString.replacing("-", with: "").lowercased() }
 
@@ -36,8 +36,10 @@ final class LogSharer {
         return "macOS \(version.majorVersion).\(version.minorVersion).\(version.patchVersion)"
     }
 
-    private static func read(id: String, since: Date) -> [Report] {
-        LidwardCLI.logs().output.split(separator: "\n")
+    private static func read(id: String, since: Date) -> [Report]? {
+        let log = LidwardCLI.logs()
+        guard log.ok else { return nil }
+        return log.output.split(separator: "\n")
             .compactMap { Report($0, id: id, version: appVersion, macOS: macOS) }.filter { $0.date > since }
     }
 
@@ -63,11 +65,11 @@ final class LogSharer {
 
     static func work(
         _ door: LogDoor, _ preferences: Preferences, crashes: (Date) -> [String] = CrashReports.read,
-        logs: (String, Date) -> [Report] = read
+        logs: (String, Date) -> [Report]? = read
     ) async {
         for id in preferences.forgetting {
             guard await door.forget(id) != .later else { return }
-            preferences.forgetting.removeAll { $0 == id }
+            await MainActor.run { preferences.forgetting.removeAll { $0 == id } }
         }
         let since = preferences.crashesUntil ?? .now
         let found = crashes(since).compactMap { Report($0, id: nil, version: appVersion, macOS: macOS) }
@@ -76,9 +78,10 @@ final class LogSharer {
             guard await door.send(batch) != .later else { return }
             preferences.crashesUntil = batch.last?.date
         }
-        guard let id = preferences.shareID, preferences.sharedAt?.timeIntervalSinceNow ?? -.infinity < -86_400
+        guard let id = preferences.shareID, preferences.sharedAt?.timeIntervalSinceNow ?? -.infinity < -86_400,
+            let found = logs(id, preferences.sharedUntil ?? .distantPast)
         else { return }
-        for batch in Report.batches(logs(id, preferences.sharedUntil ?? .distantPast)) {
+        for batch in Report.batches(found) {
             guard preferences.shareID == id, await door.send(batch) != .later else { return }
             if preferences.shareID == id { preferences.sharedUntil = batch.last?.date }
         }

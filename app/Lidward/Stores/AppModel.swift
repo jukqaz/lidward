@@ -387,10 +387,14 @@ final class AppModel {
         guard !preparing else { return }
         preparing = true
         DispatchQueue.global(qos: .userInitiated).async {
-            let lines = LogSharer.preview().reversed().map(\.line)
+            let lines = LogSharer.preview()?.reversed().map(\.line)
             DispatchQueue.main.async {
                 self.preparing = false
-                if Dialogs.confirmSharing(lines) { self.sharer.turn(on: true) }
+                if let lines {
+                    if Dialogs.confirmSharing(lines) { self.sharer.turn(on: true) }
+                } else {
+                    Dialogs.notRead()
+                }
                 self.publish()
             }
         }

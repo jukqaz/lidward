@@ -43,9 +43,9 @@ final class Door: URLProtocol {
     }
 
     static func take() -> [Asked] {
-        state.withLock {
-            defer { $0.asked = [] }
-            return $0.asked
+        state.withLock { state in
+            defer { state.asked = [] }
+            return state.asked
         }
     }
 }
@@ -98,6 +98,17 @@ check(
     "the same line has the same mark, another line another",
     report(crash)?.line == report(crash)?.line
         && fields(report(line("wifi", 1)))["run"] as? String != fields(report(line("wifi", 2)))["run"] as? String)
+let bare = fields(report(line("crash", 6, ["by": "macos", "version": ""])))
+check("a crash of the service, which has no version, isn't refused", bare["ver"] as? String == "unknown", bare)
+check(
+    "what the service decides is sent",
+    ["power", "holding", "released", "sleep", "battery_low", "thermal", "closed_limit", "guard_release"]
+        .allSatisfy { report(line($0, 0)) != nil })
+let paths = [
+    "/Users/kim/John's Stuff/a, b.txt": "<path>", "no /Applications/Other App.app/x: denied": "no <path>: denied",
+    "~/a@b.c/x\nnext": "<path>\nnext", "1/2 of a/b": "1/2 of a/b",
+]
+check("whole paths are hidden", paths.allSatisfy { Report.hide($0) == $1 }, paths.keys.map(Report.hide))
 let long = (0..<900).compactMap { report(line("io", Double($0), ["message": String(repeating: "x", count: 300)])) }
 let batches = Report.batches(long)
 check(
@@ -107,7 +118,7 @@ check(
 
 var log = [line("wifi", 1), line("network", 2)]
 var crashes: [String] = []
-func work() async -> [Door.Asked] {
+@MainActor func work() async -> [Door.Asked] {
     let (crashes, made) = (crashes, log.compactMap { report($0, id: preferences.shareID) })
     await LogSharer.work(
         door, preferences, crashes: { _ in crashes }, logs: { _, since in made.filter { $0.date > since } })

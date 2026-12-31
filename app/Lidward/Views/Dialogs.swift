@@ -94,7 +94,7 @@ enum Dialogs {
         scroll.frame = NSRect(x: 0, y: 0, width: 460, height: 200)
         if let text = scroll.documentView as? NSTextView {
             text.string =
-                lines.isEmpty ? tr("Nothing yet", "아직 없음") : lines.prefix(300).joined(separator: "\n\n")
+                lines.isEmpty ? tr("Nothing yet", "아직 없음") : lines.joined(separator: "\n\n")
             text.isEditable = false
             text.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
             text.setAccessibilityLabel(tr("What would be sent", "보낼 내용"))
@@ -104,6 +104,12 @@ enum Dialogs {
     }
 
     static func confirmSharing(_ lines: [String]) -> Bool { run(sharing(lines)) == .alertFirstButtonReturn }
+
+    static func notRead() {
+        tell(
+            tr("The log can't be read", "기록을 읽지 못했습니다"),
+            tr("Nothing is sent. Try again in a moment.", "아무것도 보내지 않습니다. 잠시 뒤 다시 시도해 주세요."))
+    }
 
     static func askWhere(_ name: String) -> URL? {
         let panel = NSSavePanel()
