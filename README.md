@@ -26,7 +26,7 @@ Keeps a closed MacBook awake, so you can reach it from anywhere or let a long jo
 
 <img src="docs/images/panel-en.jpg" width="100%" alt="The Lidward panel turned off, and turned on for 2 hours">
 
-A free, open-source menu bar app for Apple Silicon and macOS 26 or later. No account, no ads, no data collected. You bring your own remote access app.
+A free, open-source menu bar app for Apple Silicon and macOS 26 or later. No account, no ads, and [no logs sent unless you agree](#what-is-sent). You bring your own remote access app.
 
 ## Install
 
@@ -93,9 +93,17 @@ lidward set --help
 lidward logs --since 15m
 ```
 
-`lidward logs` shows what the service and the app did. The logs stay on this Mac.
+`lidward logs` shows what the service and the app did. The logs stay on this Mac unless you agree to send them.
 
 **Settings › Status › Export** saves the last 7 days as one file, with the times macOS really slept and woke. It has the Mac's model and macOS version, and where Lidward crashed if it did, but no names of users, networks or other apps.
+
+## What is sent
+
+**Crash reports** go to the developer the next time Lidward runs: the version of Lidward and macOS, the cause and the place in the code. They have no name, number or path that would tell whose Mac it was.
+
+**The log** is sent only if you turn on **Settings › Status › Send the log to the developer**, which first shows you exactly what would go. Once a day it sends what Lidward did, its settings, battery, heat and errors, with a random number made for this. Names of users, networks and other apps, file paths and email addresses are left out. Turning it off deletes what was sent.
+
+Your IP address isn't stored. Everything is deleted after a year at the latest. An app you build yourself sends nothing.
 
 ## If the service is switched off
 

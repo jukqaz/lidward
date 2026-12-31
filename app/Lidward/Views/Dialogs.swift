@@ -83,6 +83,28 @@ enum Dialogs {
 
     static func confirmSleep() -> Bool { run(sleeping()) == .alertSecondButtonReturn }
 
+    static func sharing(_ lines: [String]) -> NSAlert {
+        let alert = make(
+            tr("Send the log to the developer?", "개발자에게 기록을 보낼까요?"),
+            tr(
+                "Once a day, with a random number instead of your name. This is what would be sent now. Turning it off deletes what was sent.",
+                "하루 한 번, 이름 대신 임의 번호를 붙여 보냅니다. 아래가 지금 보낼 내용입니다. 끄면 보낸 기록도 지웁니다."),
+            tr("Send", "보내기"), Words.cancel)
+        let scroll = NSTextView.scrollableTextView()
+        scroll.frame = NSRect(x: 0, y: 0, width: 460, height: 200)
+        if let text = scroll.documentView as? NSTextView {
+            text.string =
+                lines.isEmpty ? tr("Nothing yet", "아직 없음") : lines.prefix(300).joined(separator: "\n\n")
+            text.isEditable = false
+            text.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+            text.setAccessibilityLabel(tr("What would be sent", "보낼 내용"))
+        }
+        alert.accessoryView = scroll
+        return alert
+    }
+
+    static func confirmSharing(_ lines: [String]) -> Bool { run(sharing(lines)) == .alertFirstButtonReturn }
+
     static func askWhere(_ name: String) -> URL? {
         let panel = NSSavePanel()
         panel.appearance = .lidward

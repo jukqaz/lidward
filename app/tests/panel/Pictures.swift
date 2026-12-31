@@ -135,6 +135,7 @@ import SwiftUI
                     }
                 ),
                 ("loading", .status, { $0.recent = nil }), ("exporting", .status, { $0.exporting = true }),
+                ("sharing", .status, { ($0.canShare, $0.shares) = (true, true) }),
                 ("empty", .status, { ($0.others, $0.recent) = ([], .init(events: [], complete: true)) }),
                 ("unread", .status, { ($0.others, $0.recent) = (nil, .init(events: [], complete: false)) }),
                 ("old", .awake, { $0.status.version = "0.10.1" }),
@@ -154,6 +155,16 @@ import SwiftUI
                         "wait-\(language)-\(name)"
                     ))
             }
+            let asking = Dialogs.sharing([
+                #"{"app":"lidward","event":"wifi","level":"warn","msg":"turning it on failed","time":"2026-12-31T05:30:51.145Z"}"#
+            ])
+            asking.layout()
+            let paper = Still(
+                contentRect: asking.window.frame, styleMask: .borderless, backing: .buffered, defer: false)
+            paper.contentView = asking.window.contentView
+            paper.appearance = .lidward
+            put(paper)
+            windows.append((paper, "sharing-\(language)"))
             settle(0.5)
             for (window, name) in windows { shoot(window, "\(folder)/\(name).png") }
             for (window, _) in windows { window.orderOut(nil) }

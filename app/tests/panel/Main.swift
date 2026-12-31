@@ -483,6 +483,9 @@ enum PanelTests {
         expect("safety", .safety, [chose { $0.floor = 50 }, chose { $0.closedHours = 1 }, chose { $0.heat = 55 }])
         expect("status", .status, [.export])
         expect("status busy", .status, []) { $0.busy = true }
+        expect("sharing off", .status, [.export, .share(true)]) { $0.canShare = true }
+        expect("sharing on", .status, [.export, .share(false)]) { ($0.canShare, $0.shares) = (true, true) }
+        expect("sharing asked", .status, [.export]) { ($0.canShare, $0.preparing) = (true, true) }
         check(
             tested.rawValue, wrong.isEmpty,
             wrong.isEmpty
