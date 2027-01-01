@@ -115,6 +115,12 @@ check(
     "a long log goes in small parts that miss nothing",
     batches.count > 2 && batches.flatMap { $0 } == long && Report.batches([]).isEmpty
         && batches.allSatisfy { $0.count <= 400 && $0.map(\.line.utf8.count).reduce($0.count, +) <= Report.size })
+let twins = (0..<900).compactMap { report(line("io", Double($0 / 3), ["message": "\($0)"])) }
+let parts = Report.batches(twins)
+check(
+    "lines of the same moment stay together, as only their time is remembered",
+    parts.count > 2 && parts.flatMap { $0 } == twins
+        && zip(parts, parts.dropFirst()).allSatisfy { $0.last?.date != $1.first?.date }, parts.map(\.count))
 
 var log = [line("wifi", 1), line("network", 2)]
 var crashes: [String] = []

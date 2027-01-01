@@ -55,7 +55,8 @@ struct Report: Equatable {
         var (all, size) = ([[Report]](), Self.size)
         for report in reports {
             let more = report.line.utf8.count + 1
-            if size + more > Self.size || all.last?.count == 400 {
+            let full = size + more > Self.size || (all.last?.count ?? 0) >= 400
+            if full, report.date != all.last?.last?.date {
                 all.append([])
                 size = 0
             }
