@@ -5,7 +5,7 @@ folder=
 cd "$(dirname "$0")/.."
 out=$(mktemp -d "${TMPDIR:-/tmp}/lidward-app-tests.XXXXXXXX")
 cleanup() {
-  for binary in panel brightness-policy brightness-session status updates wifi; do
+  for binary in panel brightness-policy brightness-session share status updates wifi; do
     rm -f "$out/$binary" "$out/$binary.log"
   done
   rm -f "$out"/*.heic
@@ -52,6 +52,9 @@ build status $status Lidward/Models/Cue.swift Lidward/Models/LogEvent.swift Lidw
   Lidward/Support/AppLog.swift Lidward/Support/Preferences.swift Lidward/Services/LidwardCLI.swift Lidward/Services/CrashReports.swift Lidward/Services/LogExport.swift Lidward/Services/RecentLog.swift Lidward/Services/ScreenLock.swift \
   Lidward/Support/Language.swift tests/status/main.swift
 build wifi Lidward/Services/WiFi.swift tests/wifi/main.swift
+build share Lidward/Models/Report.swift Lidward/Services/LogDoor.swift Lidward/Services/CrashReports.swift \
+  Lidward/Services/LidwardCLI.swift Lidward/Stores/LogSharer.swift Lidward/Support/Preferences.swift Lidward/Support/Language.swift \
+  Lidward/Models/Options.swift tests/share/main.swift
 build updates Lidward/Services/LidwardCLI.swift Lidward/Services/AppUpdate.swift Lidward/Services/FileSwap.swift \
   Lidward/Support/Language.swift tests/updates/main.swift
 sh tests/handoff.sh compile &

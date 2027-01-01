@@ -9,6 +9,7 @@ enum MenuCommand: Equatable {
     case login(Bool)
     case update, quit
     case export
+    case share(Bool)
     case open(SystemPane)
     case settings(SettingsPane?)
 }
@@ -54,6 +55,9 @@ struct MenuSnapshot: Equatable {
     var busy = false
     var installing = false
     var exporting = false
+    var canShare = false
+    var shares = false
+    var preparing = false
     var others: [String]? = []
     var recent: LogEvent.ReadResult?
 

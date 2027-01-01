@@ -365,6 +365,16 @@ struct SettingsView: View {
         } header: {
             Self.heading(tr("Recent activity", "최근 기록"))
         }
+        if state.canShare {
+            Section {
+                toggle(
+                    tr("Send the log to the developer", "개발자에게 기록 보내기"),
+                    Binding(get: { state.shares }, set: { model.perform(.share($0)) }),
+                    note: tr("Once a day. Crash reports are always sent.", "하루 한 번. 비정상 종료 기록은 항상 보냅니다.")
+                )
+                .disabled(state.busy || state.preparing)
+            }
+        }
     }
 
     @ViewBuilder private var otherApps: some View {

@@ -53,6 +53,31 @@ struct Preferences {
         nonmutating set { store.set(newValue, forKey: "wifiOffAt") }
     }
 
+    var shareID: String? {
+        get { store.string(forKey: "shareID") }
+        nonmutating set { store.set(newValue, forKey: "shareID") }
+    }
+
+    var forgetting: [String] {
+        get { store.stringArray(forKey: "forgetting") ?? [] }
+        nonmutating set { store.set(newValue.isEmpty ? nil : newValue, forKey: "forgetting") }
+    }
+
+    var sharedAt: Date? {
+        get { store.object(forKey: "sharedAt") as? Date }
+        nonmutating set { store.set(newValue, forKey: "sharedAt") }
+    }
+
+    var sharedUntil: Date? {
+        get { store.object(forKey: "sharedUntil") as? Date }
+        nonmutating set { store.set(newValue, forKey: "sharedUntil") }
+    }
+
+    var crashesUntil: Date? {
+        get { store.object(forKey: "crashesUntil") as? Date }
+        nonmutating set { store.set(newValue, forKey: "crashesUntil") }
+    }
+
     var lastTime: Int {
         get {
             (store.object(forKey: "timerMinutes") as? Int).flatMap {

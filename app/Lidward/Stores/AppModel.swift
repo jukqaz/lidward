@@ -17,6 +17,7 @@ final class AppModel {
     private let preferences = Preferences()
     private let recentLog = RecentLog()
     private lazy var wifi = WiFiKeeper(preferences)
+    private lazy var sharer = LogSharer(preferences)
     private var notices = Notices()
     private var timeUp = TimeUp()
     private var cues = Cues()
@@ -37,6 +38,7 @@ final class AppModel {
     private var pending = PendingChoice()
     private var saving = 0
     private var exporting = false
+    private var preparing = false
     private var loginEnabled = false
     private var noticesAllowed = true
     private var screenLock: ScreenLock.Answer?
@@ -110,6 +112,7 @@ final class AppModel {
         followChange()
         wifi.tick(after: options.wifiMinutes, needed: screen.onConsole && status.holding && status.lidClosed == true)
         if screen.onConsole { updates.tick() }
+        sharer.tick()
         if let activityDue, .now >= activityDue { loadActivity() }
     }
 
@@ -240,7 +243,8 @@ final class AppModel {
                 updatePercent: updates.percent, updateFound: updates.found,
                 updateTitle: updates.buttonTitle, updateNote: updates.note, adminReady: updates.canRunAdminTools,
                 serviceAvailable: LidwardCLI.bundled != nil, busy: busy, installing: work == .installing,
-                exporting: exporting, others: activity.others, recent: activity.recent))
+                exporting: exporting, canShare: sharer.available, shares: preferences.shareID != nil,
+                preparing: preparing, others: activity.others, recent: activity.recent))
     }
 
     func perform(_ command: MenuCommand) {
@@ -265,6 +269,7 @@ final class AppModel {
         case .service:
             if status.switchedOff { SMAppService.openSystemSettingsLoginItems() } else { installService() }
         case .export: exportLog()
+        case .share(let on): share(on)
         case .quit: quit()
         case .settings: break
         }
@@ -373,6 +378,24 @@ final class AppModel {
                 guard saved else { return Dialogs.notExported() }
                 NSWorkspace.shared.activateFileViewerSelecting([file])
                 if !log.ok || !slept.ok { Dialogs.partlyExported() }
+            }
+        }
+    }
+
+    private func share(_ on: Bool) {
+        guard on else { return sharer.turn(on: false) }
+        guard !preparing else { return }
+        preparing = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let lines = LogSharer.preview()?.reversed().map(\.line)
+            DispatchQueue.main.async {
+                self.preparing = false
+                if let lines {
+                    if Dialogs.confirmSharing(lines) { self.sharer.turn(on: true) }
+                } else {
+                    Dialogs.notRead()
+                }
+                self.publish()
             }
         }
     }

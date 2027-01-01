@@ -73,6 +73,12 @@ if [ -f "$keyfile" ]; then
   printf '%s\n' "$key" | grep -Eq '^[A-Za-z0-9+/]{43}=$' || { echo "Invalid update key" >&2; exit 1; }
   plutil -insert LidwardUpdateKey -string "$key" "$out/Contents/Info.plist"
 fi
+doorfile="$HOME/Library/Application Support/Lidward/LogURL"
+if [ -f "$doorfile" ]; then
+  door=$(cat "$doorfile")
+  printf '%s\n' "$door" | grep -Eq '^https://[a-z0-9.-]+/v1/logs$' || { echo "Invalid log address" >&2; exit 1; }
+  plutil -insert LidwardLogURL -string "$door" "$out/Contents/Info.plist"
+fi
 codesign --force --sign - "$out"
 codesign --verify --deep --strict "$out"
 echo "$commit" > "$here/build/commit"
