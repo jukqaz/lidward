@@ -8,3 +8,4 @@ Lidward is a public open-source app that keeps a closed Apple Silicon MacBook re
 - Start with the isolated simulations. Change the real power, lock, network or installation state, or send anything outside, only as far as the user has approved.
 - After a change to the interface or its texts, run `sh app/tests/run.sh --panel <folder>` and look at the saved pictures in both languages. Follow the [interface rules](docs/DESIGN.md#interface).
 - Report separately what changed, which checks ran, and what is still unconfirmed on a real Mac. Building isn't installing, and asking for a recovery isn't recovering: confirm each.
+- Follow [CI and recovery](CONTRIBUTING.md#ci-and-recovery) before retrying a job. Keep source checks on GitHub-hosted runners. Do not add another provider, paid capacity or a deployment to unblock a check.

@@ -23,6 +23,12 @@ sh app/tests/run.sh --panel <folder> pictures
 
 `--panel` puts simulated states into the real panel and settings window, checks them, and saves pictures in both languages. It doesn't touch the installed app or service. Opening the app you built does control the real service and screen, so follow the [field tests](docs/FIELD-TESTS.md).
 
+## CI and recovery
+
+Check documentation locally as described above. For code, run the relevant checks before opening a PR. [CI](.github/workflows/ci.yml) and [CodeQL](.github/workflows/codeql.yml) run on PRs, on matching pushes to `main` and weekly. The PR scan covers Actions, Python and Rust. The main and weekly scans also cover Swift.
+
+Before retrying, compare the run's commit with the PR head and check for a queued or running job. Fix test failures in the branch. If GitHub cannot start a job, keep local results separate, wait for capacity and rerun only the missing or failed checks on the current commit. Keep the [merge and release requirements](#pull-requests-and-releases) in place.
+
 ## Code and texts
 
 - English comes first: `tr("English", "한국어")`. The [Korean guide](README.ko.md) is the only document in Korean. Keep it equal to the [README](README.md).
